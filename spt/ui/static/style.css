@@ -29,18 +29,32 @@ button.danger:hover { border-color: var(--bad); }
 .chip button { padding: 0 6px; border: none; background: none; color: var(--muted); }
 .chip button:hover { color: var(--bad); }
 main { flex: 1; display: flex; min-height: 0; }
+/* Panes: each scrolls on its own; the splitters between them resize them (sizes kept). */
+.pane { background: var(--panel); padding: 8px 12px; overflow: auto; min-height: 0; }
+#jobs-pane { width: 250px; flex: none; }
+#side { width: 380px; flex: none; display: flex; flex-direction: column; min-height: 0; }
+#job-pane { height: 50%; flex: none; }
+#project-pane { flex: 1; }
+.splitter { flex: none; background: var(--line); }
+.splitter.split-x { width: 5px; cursor: col-resize; }
+.splitter.split-y { height: 5px; cursor: row-resize; }
+.splitter:hover, .splitter.dragging { background: var(--accent); }
+body.resizing { user-select: none; }
+body.resizing img { pointer-events: none; }
+/* Camera views: a grid that fits the area (no scrolling), each picture scaled to fit. */
 #views {
-  flex: 1; display: grid; gap: 6px; padding: 6px; overflow: auto;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); align-content: start;
+  flex: 1; min-width: 160px; display: grid; gap: 6px; padding: 6px; overflow: hidden;
+  grid-template-columns: 1fr; grid-auto-rows: 1fr;
 }
-.view { position: relative; background: #000; border: 1px solid var(--line); cursor: zoom-in; }
-.view img { display: block; width: 100%; height: auto; }
+#no-views { align-self: start; }
+.view { position: relative; background: #000; border: 1px solid var(--line); cursor: zoom-in; min-width: 0; min-height: 0; overflow: hidden; }
+.view img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.view.hidden-by-big { display: none; }
 .view .caption {
   position: absolute; left: 0; top: 0; padding: 2px 8px; background: rgba(0, 0, 0, 0.6); font-size: 12px;
 }
-.view.big { grid-column: 1 / -1; cursor: zoom-out; }
-aside { width: 330px; border-left: 1px solid var(--line); background: var(--panel); padding: 8px 12px; overflow: auto; }
-aside h2 { font-size: 15px; margin: 4px 0 8px; }
+.view.big { cursor: zoom-out; }
+.pane h2 { font-size: 15px; margin: 4px 0 8px; }
 #jobs label { display: block; padding: 2px 0; }
 #jobs label.coming { color: var(--muted); }
 .buttons { display: flex; gap: 6px; margin: 10px 0; }
@@ -49,7 +63,7 @@ aside h2 { font-size: 15px; margin: 4px 0 8px; }
 footer { border-top: 1px solid var(--line); background: var(--panel); padding: 6px 10px; }
 #hint { font-size: 15px; color: var(--accent); min-height: 20px; }
 #log {
-  height: 110px; overflow: auto; font-family: Consolas, monospace; font-size: 12px; color: var(--muted);
+  height: 110px; min-height: 30px; overflow: auto; font-family: Consolas, monospace; font-size: 12px; color: var(--muted);
   white-space: pre-wrap; margin-top: 4px;
 }
 .view img.mirrored { transform: scaleX(-1); }
@@ -57,7 +71,7 @@ footer { border-top: 1px solid var(--line); background: var(--panel); padding: 6
 #job-form { margin-top: 10px; display: grid; gap: 5px; }
 #job-form label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 #job-form span { color: var(--muted); }
-#job-form select, #job-form input { width: 160px; }
+#job-form select, #job-form input { width: 58%; min-width: 110px; }
 button.ready { border-color: var(--ok); background: #1f3a2c; }
 #points { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
 #points th { text-align: left; color: var(--muted); font-weight: normal; border-bottom: 1px solid var(--line); }
@@ -70,7 +84,7 @@ button.ready { border-color: var(--ok); background: #1f3a2c; }
 #frame-form { display: grid; gap: 5px; margin: 6px 0; }
 #frame-form label { display: flex; justify-content: space-between; gap: 8px; }
 #frame-form span { color: var(--muted); }
-#frame-form select { width: 160px; }
+#frame-form select { width: 58%; min-width: 110px; }
 #project-pick { flex: 1; }
 .small { font-size: 12px; margin-top: 4px; }
 #points input.rename { width: 100%; padding: 1px 4px; }

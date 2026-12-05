@@ -47,7 +47,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 ### Next session
 
 0. UI: Preview, Pivot, Digitize and Measure tried on hardware (work); Map probe,
-   Calibrate camera and projects not yet (jobs grouped with descriptions; Digitize overlay
+   Calibrate camera and projects not yet (resizable panes, views fit; points in Preview;
+   first try showed no points: no reference board was in view; jobs grouped with descriptions; Digitize overlay
    of the tip and points with eye toggles; first project try: fixed no-car wording, no
    mirroring, Preview always on, no name prompts, reference coordinates shown). Seat-plate test parked (user, 2026-12-05). Heat: 0.12 is installed; run `phone-heat` with defaults, then `--no-roi --camera-fps 30`.
 1. Touch test on the Kamvas with the ball (2026-12-05) is **not valid** (the ball slides

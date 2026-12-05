@@ -31,6 +31,7 @@ from ..display import Scene
 from ..markermap import MarkerDetector, MarkerMap
 from ..measure import PointMeasurer
 from ..pivot_session import PivotCam, PivotConfig, PivotSession
+from ..pose import estimate_pose
 from ..prism import DESIGNS
 from ..probe import load_probe
 
@@ -98,6 +99,7 @@ class PreviewJob(Job):
         self._markers = MarkerDetector()
         self._boards = {name: BoardDetector(spec) for name, spec in BOARDS.items()}
         self._seen: dict[str, dict] = {}  # source key -> latest numbers and detections
+        self._ref_pose: dict[float | None, BoardDetector] = {}  # for the project's points, by square size
 
     def process(self, source, number: int, data) -> None:
         t0 = time.perf_counter()
@@ -113,9 +115,27 @@ class PreviewJob(Job):
             h, w = data.shape[:2]
             centre = data[h // 4: 3 * h // 4, w // 4: 3 * w // 4]
             sharp = float(cv2.Laplacian(centre, cv2.CV_64F).var())
+        ref = self._reference_pose(source, boards.get("reference"))
         with self.lock:
             self._seen[source.key] = {"markers": markers, "boards": boards, "ms": ms, "sharp": sharp,
-                                      "phone_ms": getattr(data, "detect_ms", None)}
+                                      "phone_ms": getattr(data, "detect_ms", None), "ref": ref}
+
+    def _points(self) -> list:
+        """The open project's visible points, if the overlay shows points."""
+        hub = self.hub
+        if hub is None or getattr(hub, "project", None) is None or not getattr(hub, "overlay", {}).get("points", True):
+            return []
+        return hub.project.overlay_points()
+
+    def _reference_pose(self, source, det):
+        """The reference board's pose in a calibrated camera (to place the project's
+        points), with the square size the captures were measured with."""
+        if det is None or getattr(source, "calib", None) is None or not self._points():
+            return None
+        square = self.hub.project.reference_square_mm()
+        if square not in self._ref_pose:
+            self._ref_pose[square] = BoardDetector(REFERENCE.scaled(square))
+        return estimate_pose(self._ref_pose[square], det, source.calib)
 
     def draw(self, source, view: np.ndarray, scale: float) -> None:
         with self.lock:
@@ -131,6 +151,9 @@ class PreviewJob(Job):
             color = BOARD_COLORS.get(name, (255, 255, 255))
             for x, y in np.asarray(d.corners).reshape(-1, 2):
                 cv2.circle(view, (round(x * scale), round(y * scale)), 3, color, -1, cv2.LINE_AA)
+        points = self._points()
+        if seen.get("ref") is not None and points:
+            digitize.draw_points(view, source.calib, seen["ref"], points, scale)
 
     def state(self) -> dict:
         with self.lock:
@@ -144,6 +167,8 @@ class PreviewJob(Job):
             numbers[key] = line
         hint = "show markers or boards to the cameras" if not any(s["markers"] for s in seen.values()) else \
             "detections drawn on each view: markers yellow, board corners by board"
+        if self._points() and not any(s.get("ref") is not None for s in seen.values()):
+            hint += "; the project's points show when a calibrated camera sees the reference board"
         return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers}
 
 
@@ -453,7 +478,8 @@ class DigitizeJob(Job):
         point.label = p.current
         p.record(p.current, Capture([round(float(v), 4) for v in point.xyz], round(point.spread, 4),
                                     len(point.samples), time.strftime("%Y-%m-%d %H:%M:%S"), self.src.label,
-                                    self.probe_name, self.tip_text, self.points_csv.name))
+                                    self.probe_name, self.tip_text, self.points_csv.name,
+                                    self.session.reference.square_mm))
         self.hub.log(f"project {p.name}: {point.label} captured; next "
                      + (p.current or "a new point"))
 
@@ -471,7 +497,8 @@ class DigitizeJob(Job):
             step = self.step
             hint = self.message if time.perf_counter() < self.message_until else digitize.hint(step)
             p = self.project
-            if p is not None and step.state in ("none", "moving") and time.perf_counter() >= self.message_until:
+            waiting = step.state == "moving" or (step.state == "none" and not step.reason)
+            if p is not None and waiting and time.perf_counter() >= self.message_until:
                 hint = (f"touch {p.current} and hold still" if p.current
                         else f"touch a new point and hold still (it becomes {p.new_name()})")
             tip_line, points_line = digitize.status_lines(self.session, step)

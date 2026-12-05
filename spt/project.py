@@ -45,6 +45,7 @@ class Capture:
     probe: str = ""
     tip: str = ""  # "ball r5" / "sharp"
     session: str = ""  # the digitize log it came from
+    ref_square_mm: float | None = None  # the reference board's square size it was measured with
 
     def to_json(self) -> dict:
         return dict(self.__dict__)
@@ -202,6 +203,12 @@ class Project:
         with self.lock:
             return [(p.name, p.xyz, p.name == self.current) for p in self.points
                     if p.xyz is not None and not p.hidden]
+
+    def reference_square_mm(self) -> float | None:
+        """The reference board square size of the latest capture that recorded one."""
+        with self.lock:
+            caps = [c for p in self.points for c in p.captures if c.ref_square_mm]
+        return max(caps, key=lambda c: c.time).ref_square_mm if caps else None
 
     def import_csv(self, text: str) -> list[str]:
         """Add the points of a point-list CSV (name[, group][, x, y, z]); existing names

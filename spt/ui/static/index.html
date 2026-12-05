@@ -35,12 +35,18 @@
   </div>
 </header>
 <main>
+  <aside id="jobs-pane" class="pane">
+    <h2>Jobs</h2>
+    <div id="jobs"></div>
+  </aside>
+  <div class="splitter split-x" data-size="jobs-pane" data-axis="x" data-sign="1" title="drag to resize; double-click to reset"></div>
   <section id="views">
     <p id="no-views" class="muted">No camera open. Pick one above (a calibration opens its camera with it) and press Open.</p>
   </section>
-  <aside>
-    <h2>Job</h2>
-    <div id="jobs"></div>
+  <div class="splitter split-x" data-size="side" data-axis="x" data-sign="-1" title="drag to resize; double-click to reset"></div>
+  <div id="side">
+  <section id="job-pane" class="pane">
+    <h2 id="job-heading">Job settings</h2>
     <div id="job-form" hidden></div>
     <div class="buttons">
       <button id="start-btn">Start</button>
@@ -50,11 +56,14 @@
     <div id="job-actions" class="buttons"></div>
     <div id="job-title" class="muted">no job running</div>
     <dl id="numbers"></dl>
-    <div id="overlay-row" class="buttons" title="what Digitize draws on the camera view">
+    <div id="overlay-row" class="buttons" title="what Preview and Digitize draw on the camera views">
       <span class="muted">On the view:</span>
       <button id="eye-tip" class="eye-btn" aria-pressed="true"></button>
       <button id="eye-points" class="eye-btn" aria-pressed="true"></button>
     </div>
+  </section>
+  <div class="splitter split-y" data-size="job-pane" data-axis="y" data-sign="1" title="drag to resize; double-click to reset"></div>
+  <section id="project-pane" class="pane">
     <h2>Project</h2>
     <div class="buttons">
       <select id="project-pick" aria-label="Project"></select>
@@ -89,8 +98,10 @@
       <div class="muted small">Click a point to capture it next; double-click a name to rename it. With no point
         waiting, a capture becomes a new point P1, P2, ... A capture of a captured point replaces it; Undo takes it back.</div>
     </div>
-  </aside>
+  </section>
+  </div>
 </main>
+<div class="splitter split-y" data-size="log" data-axis="y" data-sign="-1" title="drag to resize; double-click to reset"></div>
 <footer>
   <div id="hint">&nbsp;</div>
   <div id="log"></div>

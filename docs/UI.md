@@ -24,6 +24,12 @@ board screen.
   on that monitor), Show / Hide. The window stays open while the layout changes; each
   layout shown is saved as `output/scenes/scene_<layout>.json` like `show`. If Windows
   scales the window, the line turns red: the boards are not the size the scene file says.
+- **Layout:** the job list on the left, the camera views in the middle, the chosen
+  job's settings (Start / Save / Stop, numbers) above the project on the right, the hint
+  and log at the bottom. Drag the bars between them to resize (double-click a bar to
+  reset); the sizes are kept in the browser. The camera views always fit their area
+  (no scrolling): the number of columns is picked so the pictures are as large as
+  possible; click a view to show it alone, again to go back.
 - **Job list:** in three groups, in the order they are done, each with a line saying
   what it is for: **Camera calibration** (Calibrate camera), **Wand calibration** (Map
   probe, then Pivot) and **General use** (Preview, Digitize, Measure test).
@@ -75,11 +81,13 @@ board screen.
   commands succeed): the cameras open last (a **Reopen** button when none is open; the
   phone's camera never starts by itself), the board screen's monitor, layout and
   pitch, the last job and each job's options, the project open last.
-- **Overlay (Digitize):** the camera view shows the wand's tip (red crosshair, "tip")
-  and every captured point where it is in space (cyan dot with its name; yellow for the
-  point selected to capture again). The points follow the reference board, so they stay
-  in place as the camera or the object moves, and show even while the wand is out of
-  view. Eyes (as in Blender) switch them: one beside each point in the project list,
+- **Overlay:** Digitize shows the wand's tip (red crosshair, "tip") whenever the wand
+  is seen, and every captured point of the project where it is in space (cyan dot with
+  its name; yellow for the point selected to capture again). Preview shows the points
+  too, in every calibrated camera. **The points need the reference board in view**:
+  they are measured from it, and placed by it (with the square size they were measured
+  with), so they stay in place as the camera or the object moves. Without the board,
+  Digitize says so in the hint. Eyes (as in Blender) switch them: one beside each point in the project list,
   one for all points (in the list's header, and "points" under the job) and one for
   the tip ("tip" under the job). A point's eye is kept in project.json; the other two in
   the settings.

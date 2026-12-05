@@ -105,6 +105,8 @@ async function loadOptions() {
 // The chosen job's options, from its field list (values kept per job while the page is open).
 const jobValues = {};
 function renderJobForm() {
+  const chosen = options.jobs.find((j) => j.name === chosenJob);
+  $("job-heading").textContent = chosen ? `${chosen.title}: settings` : "Job settings";
   const job = options.jobs.find((j) => j.name === chosenJob);
   const form = $("job-form");
   form.replaceChildren();
@@ -218,12 +220,15 @@ function render(s) {
         localStorage.setItem(mirrorKey, img.classList.toggle("mirrored") ? "1" : "0");
       });
       const view = el("div", { class: "view" }, img, el("span", { class: "caption" }, src.label, " ", mirror));
-      view.addEventListener("click", () => view.classList.toggle("big"));
+      view.addEventListener("click", () => { bigView = bigView === src.key ? null : src.key; fitViews(); });
+      img.addEventListener("load", fitViews, { once: true });
       $("views").append(view);
       openViews.set(src.key, view);
     }
+    openViews.get(src.key).dataset.aspect = src.size && src.size[1] ? src.size[0] / src.size[1] : "";
   }
   $("no-views").hidden = s.sources.length > 0;
+  fitViews();
   if (s.sources.length === 0 && lastSourceCount > 0) loadSettings().then(() => renderReopen(state.sources));
   lastSourceCount = s.sources.length;
   renderReopen(s.sources);
@@ -347,6 +352,111 @@ async function reopen(ev) {
     log(`opening ${cameraName(spec)}...`);
     try { await post("/api/camera/open", spec); } catch (e) { /* logged; go on with the others */ }
   }
+}
+
+// -- camera views: a grid that fits the area -----------------------------------------------
+let bigView = null; // the view clicked to fill the area
+let viewSig = "";
+
+// Pick the number of columns that makes the pictures largest, so every view fits
+// without scrolling (a clicked view fills the area alone).
+function fitViews() {
+  const box = $("views");
+  const views = [...openViews.entries()];
+  if (bigView && !openViews.has(bigView)) bigView = null;
+  const shown = bigView ? views.filter(([k]) => k === bigView) : views;
+  for (const [k, v] of views) {
+    v.classList.toggle("hidden-by-big", !!bigView && k !== bigView);
+    v.classList.toggle("big", k === bigView);
+  }
+  const n = shown.length;
+  if (!n) return;
+  const gap = 6;
+  const W = box.clientWidth - 12, H = box.clientHeight - 12;
+  const aspect = (v) => {
+    const img = v.querySelector("img");
+    return parseFloat(v.dataset.aspect) || (img.naturalWidth ? img.naturalWidth / img.naturalHeight : 16 / 9);
+  };
+  const a = shown.reduce((sum, [, v]) => sum + aspect(v), 0) / n;
+  let best = 1, bestArea = -1;
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols);
+    const w = (W - gap * (cols - 1)) / cols, h = (H - gap * (rows - 1)) / rows;
+    const pw = Math.min(w, h * a);
+    const area = pw * (pw / a);
+    if (area > bestArea + 1) { best = cols; bestArea = area; }
+  }
+  const sig = `${best}|${Math.ceil(n / best)}`;
+  if (sig !== viewSig) {
+    viewSig = sig;
+    box.style.gridTemplateColumns = `repeat(${best}, minmax(0, 1fr))`;
+    box.style.gridTemplateRows = `repeat(${Math.ceil(n / best)}, minmax(0, 1fr))`;
+  }
+}
+
+// -- resizable panes ------------------------------------------------------------------------
+const LAYOUT_KEY = "spt-layout";
+const PANE_LIMITS = { "jobs-pane": [140, 0.4], side: [240, 0.6], "job-pane": [80, 0.85], log: [30, 0.6] };
+
+function paneEl(name) {
+  return name === "log" ? $("log") : $(name);
+}
+
+function applyLayout() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}"); } catch (e) { saved = {}; }
+  for (const [name, px] of Object.entries(saved)) {
+    const pane = paneEl(name);
+    if (!pane || typeof px !== "number") continue;
+    if (name === "job-pane" || name === "log") pane.style.height = px + "px";
+    else pane.style.width = px + "px";
+  }
+}
+
+function wireSplitters() {
+  applyLayout();
+  for (const bar of document.querySelectorAll(".splitter")) {
+    const name = bar.dataset.size, vertical = bar.dataset.axis === "y", sign = Number(bar.dataset.sign);
+    bar.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      const pane = paneEl(name);
+      const start = vertical ? ev.clientY : ev.clientX;
+      const size0 = vertical ? pane.getBoundingClientRect().height : pane.getBoundingClientRect().width;
+      const [min, maxFrac] = PANE_LIMITS[name];
+      const room = vertical ? (name === "log" ? window.innerHeight : $("side").clientHeight) : window.innerWidth;
+      bar.setPointerCapture(ev.pointerId);
+      bar.classList.add("dragging");
+      document.body.classList.add("resizing");
+      const move = (e) => {
+        const d = ((vertical ? e.clientY : e.clientX) - start) * sign;
+        const px = Math.round(Math.max(min, Math.min(room * maxFrac, size0 + d)));
+        pane.style[vertical ? "height" : "width"] = px + "px";
+        fitViews();
+      };
+      const up = () => {
+        bar.removeEventListener("pointermove", move);
+        bar.classList.remove("dragging");
+        document.body.classList.remove("resizing");
+        let saved = {};
+        try { saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}"); } catch (e) { saved = {}; }
+        const r = pane.getBoundingClientRect();
+        saved[name] = Math.round(vertical ? r.height : r.width);
+        localStorage.setItem(LAYOUT_KEY, JSON.stringify(saved));
+      };
+      bar.addEventListener("pointermove", move);
+      bar.addEventListener("pointerup", up, { once: true });
+      bar.addEventListener("pointercancel", up, { once: true });
+    });
+    bar.addEventListener("dblclick", () => {
+      paneEl(name).style[vertical ? "height" : "width"] = "";
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}"); } catch (e) { saved = {}; }
+      delete saved[name];
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(saved));
+      fitViews();
+    });
+  }
+  new ResizeObserver(() => fitViews()).observe($("views"));
 }
 
 // -- eyes: what is drawn on the views (like Blender's) --------------------------------------
@@ -537,6 +647,7 @@ function wireProject() {
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
+  wireSplitters();
   wireProject();
   wire();
   await loadOptions();

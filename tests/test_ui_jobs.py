@@ -401,3 +401,45 @@ def test_digitize_overlay_shows_the_points_and_the_tip_with_their_eyes(out):
     view = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
     digitize.draw(view, job.session, job.step)
     assert np.all(view == digitize.POINT_COLOR, axis=2).sum() > 20
+
+    # Preview shows the project's points too, placed by the reference board, with the
+    # square size the captures were measured with.
+    from spt.boards import REFERENCE
+    from spt.ui.jobs import PreviewJob
+
+    assert project.reference_square_mm() == pytest.approx(REFERENCE.square_mm)
+    hub.overlay = {"points": True, "tip": True}
+    preview = PreviewJob()
+    preview.start(hub)
+    preview.process(hub.sources["cam"], 1, img)
+    view = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
+    preview.draw(hub.sources["cam"], view, 1.0)
+    assert np.all(view == digitize.POINT_COLOR, axis=2).sum() > 20
+    hub.overlay["points"] = False
+    view[:] = 0
+    preview.draw(hub.sources["cam"], view, 1.0)
+    assert np.all(view == digitize.POINT_COLOR, axis=2).sum() == 0
+
+
+def test_digitize_shows_the_tip_without_the_reference_board(out):
+    from synth import look_at, render
+
+    from spt import digitize
+    from spt.pose import Pose
+
+    probe_file = out / "probes" / "s23.probe.json"
+    probe = calibrated_probe()
+    probe.save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    job = DigitizeJob({"probe": str(probe_file), "frames": 5})
+    job.start(hub)
+    R, t = look_at(np.zeros(3), 10, -10, 480)
+    img = render([(probe.board, R, t)], px_per_mm=10)  # the wand only
+    job.process(hub.sources["cam"], 1, img)
+    assert "reference board isn't in view" in job.state()["hint"]
+    view = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
+    job.draw(hub.sources["cam"], view, 1.0)
+    assert np.all(view == digitize.TIP_COLOR, axis=2).sum() > 20
+    tip_px = digitize._project_cam(job.session.calib, [Pose(R, t).apply(job.session.tip_offset)])[0]
+    near = view[round(tip_px[1]) - 6: round(tip_px[1]) + 7, round(tip_px[0]) - 6: round(tip_px[0]) + 7]
+    assert np.all(near == digitize.TIP_COLOR, axis=2).any()  # drawn where the tip is

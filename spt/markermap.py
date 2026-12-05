@@ -221,6 +221,8 @@ def locate(mmap: MarkerMap, obs: Observation, calib, min_points: int = 4) -> Pos
     rvec, tvec = cv2.solvePnPRefineLM(o, i, K, dist, rvec, tvec)
     proj, jac = cv2.projectPoints(o, rvec, tvec, K, dist)
     rms = float(np.sqrt(np.mean(np.sum((proj.reshape(-1, 2) - i) ** 2, axis=1))))
+    if not (np.isfinite(rms) and np.all(np.isfinite(rvec)) and np.all(np.isfinite(tvec))):
+        return None
     return Pose(cv2.Rodrigues(rvec)[0], tvec.reshape(3).astype(np.float64), rms, len(o),
                 _pose_covariance(jac[:, :6], rms, len(o)))
 

@@ -62,8 +62,9 @@ class Point:
 
     @property
     def xyz(self) -> np.ndarray | None:
-        """The latest capture (reference frame); a re-capture replaces what is used."""
-        return None if not self.captures else np.asarray(self.captures[-1].xyz, float)
+        """The latest usable capture (reference frame); a re-capture replaces what is used."""
+        good = [c for c in self.captures if np.all(np.isfinite(c.xyz))]
+        return np.asarray(good[-1].xyz, float) if good else None
 
     def to_json(self) -> dict:
         return {"name": self.name, "group": self.group, "nominal": self.nominal, "hidden": self.hidden,
@@ -265,6 +266,8 @@ class Project:
     def record(self, name: str, capture: Capture) -> str | None:
         """Add a capture to `name`; the next point to capture becomes current. Refuses a
         capture measured from something else than the project's other captures."""
+        if not np.all(np.isfinite(capture.xyz)):
+            raise ValueError("not recorded: the position is not a number (a bad frame)")
         with self.lock:
             base = self.base_frame()
             if base is not None and capture.frame != base:
@@ -344,7 +347,7 @@ class Project:
             if p.xyz is not None:
                 xyz = p.xyz if tf is None else tf[0] @ (p.xyz - tf[1])
                 row["xyz"] = [round(float(v), 3) for v in xyz]
-                row["spread_mm"] = round(p.captures[-1].spread_mm, 3)
+                row["spread_mm"] = round(next(c for c in reversed(p.captures) if np.all(np.isfinite(c.xyz))).spread_mm, 3)
                 if p.nominal is not None:
                     row["deviation_mm"] = [round(float(a - b), 3) for a, b in zip(xyz, p.nominal)]
             out.append(row)

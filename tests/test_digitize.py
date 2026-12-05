@@ -95,3 +95,46 @@ def test_undo_drops_the_last_point_and_rearms():
     states = [s.update("f", img).state for _ in range(4)]
     assert states[-1] == "captured"  # re-armed without moving away
     assert s.undo() is not None and s.undo() is None
+
+
+def test_wand_fit_limit_is_looser_than_the_boards_and_nan_never_passes():
+    target = SCENE.target_points()["T1"]
+    img = photo_touching(target)
+    s = session(frames=5)
+    real = s.tracker.pose
+    for rms, ok in ((1.5, True), (2.5, False), (float("nan"), False)):
+        def pose(det, calib, min_points, rms=rms):
+            p = real(det, calib, min_points)
+            return Pose(p.R, p.t, rms, p.corners)
+        s.tracker.pose = pose
+        sample, why = s.locate("f", img)
+        assert (sample is not None) == ok, (rms, why)
+        if not ok:
+            assert why.startswith("wand fit")
+
+
+def test_auto_capture_off_only_tracks_until_capture_now():
+    target = SCENE.target_points()["T1"]
+    img = photo_touching(target)
+    s = session(frames=5)
+    s.auto_capture = False
+    assert {s.update("f", img).state for _ in range(8)} == {"tracking"} and not s.points
+    p = s.capture_now()
+    assert p is not None and len(p.samples) == 5 and np.linalg.norm(p.error) < 1.0
+
+
+def test_pose_smoother_steadies_and_follows_real_moves():
+    from spt.pose import PoseSmoother
+
+    rng = np.random.default_rng(1)
+    sm = PoseSmoother(8)
+    R = rot(10, 20, 30)
+    raw, out = [], []
+    for _ in range(40):
+        t = np.array([0.0, 0.0, 600.0]) + rng.normal(0, 1.0, 3)
+        raw.append(t)
+        out.append(sm.update(Pose(rot(*rng.normal(0, 0.2, 3)) @ R, t)).t)
+    assert np.std(np.array(out[10:]), axis=0).max() < np.std(np.array(raw[10:]), axis=0).max() / 2
+    moved = sm.update(Pose(R, np.array([100.0, 0.0, 600.0])))  # a real move: no averaging across it
+    assert moved.t[0] == pytest.approx(100.0)
+    assert sm.update(None) is None and sm.poses == []

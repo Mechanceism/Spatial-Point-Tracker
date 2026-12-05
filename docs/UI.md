@@ -38,6 +38,10 @@ board screen.
   runs its settings form is hidden, so its numbers (tip x y z, points) show.
 - **Colours:** the wand's markers are green in every job (outlined, with their IDs),
   the reference board blue, other markers yellow.
+- **Reference board per job:** Digitize, Calibrate camera and Measure take the board
+  screen's board automatically when it is showing (its real square size), and the
+  settings say which board and size will be used. Jobs that want a particular layout
+  suggest it with a button to show it (Calibrate: calib, Measure: measure).
 - **Job list:** in three groups, in the order they are done, each with a line saying
   what it is for: **Camera calibration** (Calibrate camera), **Wand calibration** (Map
   probe, then Pivot) and **General use** (Preview, Digitize, Measure test).
@@ -64,9 +68,14 @@ board screen.
   the board screen's board when the screen is showing (its real square size: the
   `measure` layout's are 24.48 mm at pitch 0.153, not the printed 30 mm), else the
   printed one; or pick printed, or a layout. The log says the square size used. **The
-  size must be right**: a wrong size makes every point move as the camera moves. Touch a
-  point and hold still, or press **Add point here** (also the Project panel's **Add
-  point**) to record a new point where the tip is now; each point is saved as it is
+  size must be right**: a wrong size makes every point move as the camera moves. Press
+  **Add point here** (also the Project panel's **Add point**) to record a new point
+  where the tip is now (the average of the frames since it last moved). **Auto-capture**
+  (off by default; a setting, and a button to switch it while running) also records a
+  point whenever the tip is held still. Fit limits: the reference board 1.0 px, the wand
+  2.0 px (its marker corners fit to ~0.8 px, more while moving). The overlay and the live
+  tip numbers are steadied over the last 8 frames (*view smoothing*; started again when
+  the camera or the wand really moves); captures average their own frames; each point is saved as it is
   captured (`output/measurements/points/points_<time>.csv` + `_frames.csv`, or the
   project's folder). **Undo last point** removes a bad touch. Finish or Stop ends it
   with the summary in the log.

@@ -47,7 +47,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 ### Next session
 
 0. UI: Preview, Pivot, Digitize and Measure tried on hardware (work); Map probe,
-   Calibrate camera and projects not yet (Test 1 points moved with the camera: board screen
+   Calibrate camera and projects not yet (smoothing 8 frames, wand fit 2 px, auto-capture off by default
+   + toggle, board auto per job, NaN guard: a NaN capture froze the page. Test 1 points moved with the camera: board screen
    measure layout is 24.48 mm squares, Digitize assumed 30 mm; now automatic. Add point = record
    where the tip is now. Digitize "measure from: the camera" + live tip xyz
    without the board (user chose both); resizable panes, views fit; points in Preview;

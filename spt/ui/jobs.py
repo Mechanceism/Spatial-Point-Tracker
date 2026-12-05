@@ -31,12 +31,31 @@ from ..display import Scene
 from ..markermap import MarkerDetector, MarkerMap
 from ..measure import PointMeasurer
 from ..pivot_session import PivotCam, PivotConfig, PivotSession
-from ..pose import estimate_pose
+from ..pose import PoseSmoother, estimate_pose, relative_pose
 from ..prism import DESIGNS
 from ..probe import REFERENCE_COLOR, WAND_COLOR, draw_detection, load_probe
 
 
 GROUPS = ("Camera calibration", "Wand calibration", "General use")
+SMOOTH_FRAMES = 8  # frames the overlay's poses are averaged over (display only)
+
+
+def board_scene(hub, choice: str | None) -> str | None:
+    """The scene file whose reference board a job uses: '' = automatic (the board
+    screen's when it is showing, else the printed board: None), 'printed' = None, or a
+    scene file."""
+    if choice == "printed":
+        return None
+    if choice:
+        return choice
+    shown = getattr(hub, "screen_state", lambda: None)()
+    return shown.get("scene") if shown else None
+
+
+def board_choices(scenes: list) -> list:
+    return ([["", "automatic: the board screen's when it is showing, else printed"],
+             ["printed", "printed (30 mm squares, or the size given)"]]
+            + [[str(p), f"board screen: {p.stem.removeprefix('scene_')} layout"] for p in scenes])
 
 
 class Job:
@@ -44,6 +63,7 @@ class Job:
     title = "Job"
     group = "General use"  # one of GROUPS: where the page lists it
     can_stop = True  # Preview: no (it is what runs when nothing else does)
+    screen_layout: str | None = None  # the board screen layout this job suggests
     save_label = "Save"  # the Save button's word (Digitize: Finish - its points are saved as they come)
     description = ""  # what it is for, for the page
 
@@ -105,6 +125,7 @@ class PreviewJob(Job):
         self._boards = {name: BoardDetector(spec) for name, spec in BOARDS.items()}
         self._seen: dict[str, dict] = {}  # source key -> latest numbers and detections
         self._ref_pose: dict[float | None, BoardDetector] = {}  # for the project's points, by square size
+        self._smooth: dict[str, PoseSmoother] = {}  # per camera: the reference pose, steadied
 
     def process(self, source, number: int, data) -> None:
         t0 = time.perf_counter()
@@ -120,7 +141,8 @@ class PreviewJob(Job):
             h, w = data.shape[:2]
             centre = data[h // 4: 3 * h // 4, w // 4: 3 * w // 4]
             sharp = float(cv2.Laplacian(centre, cv2.CV_64F).var())
-        ref = self._reference_pose(source, boards.get("reference"))
+        ref = self._smooth.setdefault(source.key, PoseSmoother(SMOOTH_FRAMES)).update(
+            self._reference_pose(source, boards.get("reference")))
         with self.lock:
             self._seen[source.key] = {"markers": markers, "boards": boards, "ms": ms, "sharp": sharp,
                                       "phone_ms": getattr(data, "detect_ms", None), "ref": ref}
@@ -408,20 +430,22 @@ class DigitizeJob(Job):
     def fields(cls) -> list[dict]:
         probes, tips = probe_choices()
         probes = [[p, f"{t} - {tips[p]}"] for p, t in probes]
-        scenes = [[str(p), f"board screen: {p.stem.removeprefix('scene_')} layout"] for p in list_scenes()]
         return [
             camera_field(),
             {"name": "probe", "label": "probe", "type": "select", "choices": probes,
              "default": probes[0][0] if probes else None},
             {"name": "scene", "label": "reference board", "type": "select", "default": "",
-             "choices": [["", "automatic: the board screen's when it is showing, else printed"],
-                         ["printed", "printed (30 mm squares, or the size below)"]] + scenes},
+             "choices": board_choices(list_scenes())},
             {"name": "ref_square_mm", "label": "reference square (mm)", "type": "number", "default": "", "step": 0.001,
              "placeholder": "from the scene / nominal"},
             {"name": "frames", "label": "frames per point", "type": "number", "default": 15, "step": 1},
             {"name": "measure_from", "label": "measure from", "type": "select", "default": "reference",
              "choices": [["reference", "the reference board (recommended)"],
                          ["camera", "the camera: no board, the camera must not move"]]},
+            {"name": "auto_capture", "label": "auto-capture", "type": "select", "default": "off",
+             "choices": [["off", "off: only Add point records"], ["on", "on: holding still records a point"]]},
+            {"name": "smooth", "label": "view smoothing (frames)", "type": "number", "default": SMOOTH_FRAMES,
+             "step": 1},
         ]
 
     def start(self, hub) -> None:
@@ -438,8 +462,8 @@ class DigitizeJob(Job):
         # board's 30 mm, and a wrong size moves every point as the camera moves.
         shown = getattr(hub, "screen_state", lambda: None)()
         scene_file = o.get("scene") or ""
-        if scene_file == "" and not self.camera_frame and shown and shown.get("scene"):
-            scene_file = shown["scene"]
+        if scene_file == "" and not self.camera_frame and board_scene(hub, ""):
+            scene_file = board_scene(hub, "")
             hub.log(f"digitize: the board screen shows '{shown['layout']}': using its reference board")
         elif scene_file == "printed" and shown and not self.camera_frame:
             hub.log(f"digitize: the board screen is showing '{shown['layout']}', but the printed board's size "
@@ -453,7 +477,11 @@ class DigitizeJob(Job):
             targets = scene.target_points()
         self.session = digitize.DigitizeSession(self.src.calib, REFERENCE.scaled(ref_square), probe, targets,
                                                 frames_per_point=_num(o, "frames", int),
-                                                camera_frame=self.camera_frame)
+                                                camera_frame=self.camera_frame,
+                                                auto_capture=o.get("auto_capture") == "on")
+        n = _num(o, "smooth", int) if o.get("smooth") not in (None, "") else SMOOTH_FRAMES
+        self.smooth_ref, self.smooth_probe = PoseSmoother(n), PoseSmoother(n)
+        self.ref_s = self.probe_s = None  # the steadied poses (overlay, live numbers)
         self.base = f"camera: {self.src.label}" if self.camera_frame else "reference"
         if not self.camera_frame:
             hub.log(f"digitize: reference board squares {self.session.reference.square_mm:.3f} mm")
@@ -490,6 +518,8 @@ class DigitizeJob(Job):
         with self.lock:
             step = self.session.update(f"f{number}", data)
             self.step = step
+            self.ref_s = self.smooth_ref.update(self.session.last_ref)
+            self.probe_s = self.smooth_probe.update(self.session.last_probe)
             if step.state == "captured":
                 try:
                     self._to_project(step.point)
@@ -529,25 +559,29 @@ class DigitizeJob(Job):
         points = self.project.overlay_points() if self.project is not None else None
         with self.lock:
             digitize.draw(view, self.session, self.step, scale, points=points,
-                          show_points=overlay.get("points", True), show_tip=overlay.get("tip", True))
+                          show_points=overlay.get("points", True), show_tip=overlay.get("tip", True),
+                          ref_pose=self.ref_s, probe_pose=self.probe_s)
 
     def state(self) -> dict:
         with self.lock:
             step = self.step
             hint = self.message if time.perf_counter() < self.message_until else digitize.hint(step)
             p = self.project
-            waiting = step.state == "moving" or (step.state == "none" and not step.reason)
+            waiting = self.session.auto_capture and (step.state == "moving" or (step.state == "none" and not step.reason))
             if p is not None and waiting and time.perf_counter() >= self.message_until:
                 hint = (f"touch {p.current} and hold still" if p.current
                         else f"touch a new point and hold still (it becomes {p.new_name()})")
             tip_line, points_line = digitize.status_lines(self.session, step)
             numbers = {"tip": tip_line.removeprefix("tip").strip(" :"), "points": points_line.removeprefix("points ")}
+            if step.sample is not None and self.ref_s is not None and self.probe_s is not None:
+                t = relative_pose(self.ref_s, self.probe_s).apply(self.session.tip_offset)  # steadied
+                numbers["tip"] = f"x {t[0]:7.1f}  y {t[1]:7.1f}  z {t[2]:6.1f} mm"
             if self.camera_frame:
                 numbers["measured from"] = "the camera (keep it still)"
             probe = self.session.last_probe
             if step.sample is None and probe is not None:
                 # The wand is seen but there is no board: its tip in the camera's frame.
-                t = probe.apply(self.session.tip_offset)
+                t = (self.probe_s or probe).apply(self.session.tip_offset)
                 numbers["tip, camera frame (not recorded)"] = f"x {t[0]:7.1f}  y {t[1]:7.1f}  z {t[2]:6.1f} mm"
             if p is not None:
                 numbers["next point"] = p.current or "-"
@@ -555,8 +589,11 @@ class DigitizeJob(Job):
                 numbers[p.name] = (f"x {p.xyz[0]:.1f}  y {p.xyz[1]:.1f}  z {p.xyz[2]:.1f}  (spread {p.spread:.2f})"
                                    + (f"  err xy {np.linalg.norm(p.error[:2]):.2f} z {p.error[2]:+.2f}"
                                       if p.error is not None else ""))
+        auto = self.session.auto_capture
+        actions = [self.actions[0], {"name": "auto", "label": f"Auto-capture: {'on' if auto else 'off'}",
+                                     "pressed": auto}, self.actions[1]]
         return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers, "done": False,
-                "actions": self.actions}
+                "actions": actions}
 
     def add_here(self) -> list[str]:
         """Add a new point where the wand's tip is now (no holding still needed)."""
@@ -585,6 +622,11 @@ class DigitizeJob(Job):
     def action(self, name: str) -> list[str]:
         if name == "add":
             return self.add_here()
+        if name == "auto":
+            with self.lock:
+                self.session.auto_capture = not self.session.auto_capture
+                on = self.session.auto_capture
+            return [f"auto-capture {'on: holding still records a point' if on else 'off: only Add point records'}"]
         if name != "undo":
             return super().action(name)
         with self.lock:
@@ -619,6 +661,7 @@ class CalibrateJob(Job):
 
     name = "calibrate"
     title = "Calibrate camera"
+    screen_layout = "calib"
     group = "Camera calibration"
     description = ("Do this first for each camera, and again after changing its focus or resolution: "
                    "move the reference board around the view, holding still now and then. Save writes "
@@ -626,12 +669,11 @@ class CalibrateJob(Job):
 
     @classmethod
     def fields(cls) -> list[dict]:
-        scenes = [[str(p), f"{p.name} (square size)"] for p in list_scenes()]
-        calib_scene = next((v for v, _ in scenes if Path(v).name == "scene_calib.json"), "")
+        scenes = list_scenes()
         return [
             camera_field(any_camera=True),
-            {"name": "scene", "label": "board shown with", "type": "select", "default": calib_scene,
-             "choices": [["", "printed board (nominal size)"]] + scenes},
+            {"name": "scene", "label": "reference board", "type": "select", "default": "",
+             "choices": board_choices(scenes)},
             {"name": "min_views", "label": "views needed", "type": "number", "default": 15, "step": 1},
             {"name": "coverage", "label": "coverage goal (0-1)", "type": "number", "default": 0.8, "step": 0.05},
             {"name": "max_rms", "label": "error goal (px)", "type": "number", "default": 0.6, "step": 0.05},
@@ -644,8 +686,9 @@ class CalibrateJob(Job):
         o = self.options
         self.src = pick_source(hub, o.get("camera"), any_camera=True)
         square = None
-        if o.get("scene"):
-            placed = Scene.load(o["scene"]).board("reference")
+        scene_file = board_scene(hub, o.get("scene") or "")
+        if scene_file:
+            placed = Scene.load(scene_file).board("reference")
             square = placed.spec.square_mm if placed else None
         self.spec = REFERENCE.scaled(square)
         self.cfg = guided.GuideConfig(min_views=_num(o, "min_views", int), target_coverage=_num(o, "coverage"),
@@ -792,15 +835,16 @@ class MeasureJob(Job):
 
     name = "measure"
     title = "Measure (test)"
+    screen_layout = "measure"
     description = ("Accuracy test: measures the board screen's target corner and compares it with "
                    "the exact truth of the 'measure' layout.")
 
     @classmethod
     def fields(cls) -> list[dict]:
-        scenes = [[str(p), p.name] for p in list_scenes()]
-        default = next((v for v, _ in scenes if Path(v).name == "scene_measure.json"), scenes[0][0] if scenes else None)
+        scenes = [[str(p), f"board screen: {p.stem.removeprefix('scene_')} layout"] for p in list_scenes()]
         return [
-            {"name": "scene", "label": "board screen scene", "type": "select", "default": default, "choices": scenes},
+            {"name": "scene", "label": "board screen scene", "type": "select", "default": "",
+             "choices": [["", "automatic: what the board screen shows"]] + scenes},
             {"name": "frames", "label": "frames per capture", "type": "number", "default": "", "step": 1,
              "placeholder": "15 (one camera), 8 (several)"},
             {"name": "weighting", "label": "fusion weighting", "type": "select", "default": "cov",
@@ -812,9 +856,12 @@ class MeasureJob(Job):
     def start(self, hub) -> None:
         super().start(hub)
         o = self.options
-        if not o.get("scene"):
-            raise ValueError("no scene: show the boards with the measure layout first")
-        self.scene = Scene.load(o["scene"])
+        scene_file = board_scene(hub, o.get("scene") or "")
+        if not scene_file and Path(paths.scene("measure")).exists():
+            scene_file = str(paths.scene("measure"))  # the last measure layout shown
+        if not scene_file:
+            raise ValueError("show the measure layout on the board screen first (it is the truth measured against)")
+        self.scene = Scene.load(scene_file)
         ref_b, tgt_b = self.scene.board("reference"), self.scene.board("target")
         if ref_b is None or tgt_b is None:
             raise ValueError("the scene must show both boards (layout measure)")

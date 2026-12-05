@@ -88,7 +88,9 @@ class DigitizeSession:
     jump_mm: float = 4.0  # a sample this far from the window mean restarts the window
     rearm_mm: float = 10.0  # move this far from the last point before the next capture
     snap_mm: float = 15.0  # a point within this of a target is matched to it
-    max_rms_px: float = 1.0
+    max_rms_px: float = 1.0  # the reference board's fit (ChArUco corners: ~0.2 px)
+    max_probe_rms_px: float = 2.0  # the wand's (marker corners on a printed prism: ~0.8 px, more when moving)
+    auto_capture: bool = True  # holding still captures a point (else only capture_now)
     min_probe_points: int = MIN_POSE_CORNERS  # board corners, or marker corners for a map probe
     camera_frame: bool = False  # measure in the camera's own frame (no reference board; the camera must not move)
     samples: list[tuple[int, TipSample]] = field(default_factory=list)  # (point number or 0, sample)
@@ -121,9 +123,9 @@ class DigitizeSession:
             return None, "reference board not found"
         if probe is None:
             return None, "probe not found"
-        for label, pose in (("reference", ref), ("probe", probe)):
-            if pose.rms_px > self.max_rms_px:
-                return None, f"{label} fit {pose.rms_px:.2f} px - glare or blur?"
+        for label, pose, limit in (("reference board", ref, self.max_rms_px), ("wand", probe, self.max_probe_rms_px)):
+            if not pose.rms_px <= limit:  # (NaN fails too)
+                return None, f"{label} fit {pose.rms_px:.2f} px (limit {limit:g}) - glare or blur?"
         tip = relative_pose(ref, probe).apply(self.tip_offset)
         return TipSample(name, tip, ref, probe), ""
 
@@ -146,6 +148,9 @@ class DigitizeSession:
         if self._window and np.linalg.norm(sample.tip - np.mean([s.tip for s in self._window], axis=0)) > self.jump_mm:
             self._window.clear()
         self._window.append(sample)
+        if not self.auto_capture:  # only Add point records; the window is what it averages
+            self.samples.append((0, sample))
+            return DigitizeStep("tracking", sample, nearest=nearest)
         if not self._armed:
             self.samples.append((0, sample))
             return DigitizeStep("move", sample, reason="captured - move to the next point", nearest=nearest)
@@ -177,7 +182,7 @@ class DigitizeSession:
         """Capture the tip where it is now, without waiting to hold still: the average of
         the frames since it last moved (up to frames_per_point). None if the tip isn't
         located in the latest frame."""
-        window = list(self._window)
+        window = [s for s in self._window if np.all(np.isfinite(s.tip))]
         if not window:
             return None
         point = CapturedPoint(len(self.points) + 1, window)
@@ -225,8 +230,10 @@ HINTS = {
     "moving": "touch a point and hold still",
     "holding": "hold still...",
     "move": "move to the next point",
+    "tracking": "the tip is found: press Add point to record a point where it is",
 }
-STATE_COLORS = {"captured": (0, 220, 0), "holding": (0, 220, 255), "none": (0, 0, 200), "move": (255, 160, 0)}
+STATE_COLORS = {"captured": (0, 220, 0), "holding": (0, 220, 255), "none": (0, 0, 200), "move": (255, 160, 0),
+                "tracking": (200, 200, 0)}
 
 
 MISSING = {
@@ -309,13 +316,14 @@ def _label(image: np.ndarray, text: str, at: tuple[int, int], color: tuple, size
 
 def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale: float = 1.0,
          points: list[tuple[str, np.ndarray, bool]] | None = None, show_points: bool = True,
-         show_tip: bool = True) -> None:
+         show_tip: bool = True, ref_pose: Pose | None = None, probe_pose: Pose | None = None) -> None:
     """Draw on the camera picture (in place; `scale` = picture pixels per camera pixel):
     reference board (blue) and wand (green) markers, targets (magenta crosses, should sit on
     the screen's crosshairs), the overlay - the captured points where they are in space
     (cyan, named; `points` = (name, reference xyz, current), default the session's;
     needs the reference board) and the wand's tip (red crosshair; needs only the wand) -
-    and a border by state with the hold-still progress."""
+    and a border by state with the hold-still progress. ``ref_pose`` / ``probe_pose``:
+    steadied poses to place the overlay with (default the latest frame's)."""
     calib = session.calib
     h, w = image.shape[:2]
     dot = max(3, w // 320)
@@ -323,7 +331,7 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
     ref_det, probe_det = session.last_detections
     draw_detection(image, ref_det, REFERENCE_COLOR, scale)
     draw_detection(image, probe_det, WAND_COLOR, scale)
-    ref = step.sample.ref if step.sample is not None else session.last_ref
+    ref = ref_pose or (step.sample.ref if step.sample is not None else session.last_ref)
     if ref is not None and session.targets:
         for q in _project(calib, ref, list(session.targets.values())):
             if q is not None:
@@ -333,7 +341,7 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
         if points is None:
             points = [(p.name, p.xyz, False) for p in session.points]
         draw_points(image, calib, ref, points, scale)
-    probe = step.sample.probe if step.sample is not None else session.last_probe
+    probe = probe_pose or (step.sample.probe if step.sample is not None else session.last_probe)
     if probe is not None and show_tip:
         q = _project_cam(calib, [probe.apply(session.tip_offset)])[0]
         if q is not None:

@@ -242,6 +242,8 @@ def test_open_camera_run_preview_and_watch(server):
     assert all(j["group"] in opts["job_groups"] and len(j["description"]) > 40 for j in jobs.values())
     assert jobs["calibrate"]["group"] == "Camera calibration" and jobs["pivot"]["group"] == "Wand calibration"
     assert jobs["digitize"]["group"] == "General use"
+    assert isinstance(opts["scenes"], dict)  # each scene's layout and board size, for the page
+    assert jobs["calibrate"]["screen_layout"] == "calib" and jobs["measure"]["screen_layout"] == "measure"
 
     status, _, body = request(server, "POST", "/api/camera/open", {"camera": "nexigo"})
     assert status == 200 and json.loads(body)["opened"] == "nexigo"
@@ -482,3 +484,10 @@ def test_preview_draws_the_wand_green_and_other_markers_yellow():
     assert np.all(view[95:106, 140:160] == WAND_COLOR, axis=2).any()
     assert np.all(view[95:106, 440:460] == MARKER_COLOR, axis=2).any()
     assert not np.all(view[95:106, 140:160] == MARKER_COLOR, axis=2).any()
+
+
+def test_nan_never_reaches_the_page():
+    from spt.ui.server import to_json
+
+    text = to_json({"xyz": [float("nan"), 1.0, float("inf")], "n": (2, float("-inf"))})
+    assert json.loads(text) == {"xyz": [None, 1.0, None], "n": [2, None]}

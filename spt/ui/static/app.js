@@ -271,13 +271,15 @@ function render(s) {
   // The job's own buttons (e.g. Undo last point), only while it runs.
   const actions = (job && job.actions) || [];
   const box = $("job-actions");
-  const sig = actions.map((a) => a.name).join(",");
+  const sig = actions.map((a) => a.name + ":" + a.label).join(",");
   if (box.dataset.sig !== sig) {
     box.dataset.sig = sig;
     box.replaceChildren(...actions.map((a) => el("button", {
+      class: a.pressed ? "ready" : "",
       onclick: (ev) => busy(ev.target, () => post("/api/job/action", { action: a.name })),
     }, a.label)));
   }
+  renderBoardLine(s);
 
   renderProject(s.project);
   renderOverlay(s.overlay);
@@ -516,8 +518,37 @@ function setEye(button, open, what, text) {
 
 function renderOverlay(o) {
   if (!o) return;
-  setEye($("eye-tip"), o.tip, "the wand's tip", "tip");
-  setEye($("eye-points"), o.points, "all points", "points");
+  setEye($("eye-tip"), o.tip, "the wand's tip", o.tip ? "tip" : "tip hidden");
+  setEye($("eye-points"), o.points, "all points", o.points ? "points" : "points hidden");
+}
+
+// Which reference board the chosen job will use (its real size matters), and the board
+// screen layout it suggests, with a button to show it.
+function renderBoardLine(s) {
+  const box = $("job-board");
+  const job = options && options.jobs.find((j) => j.name === chosenJob);
+  const field = job && (job.fields || []).find((f) => f.name === "scene");
+  const sc = s.screen;
+  const parts = [];
+  if (field) {
+    const v = (jobValues[job.name] || {}).scene ?? field.default ?? "";
+    const scenes = options.scenes || {};
+    let file = v === "printed" ? null : v || (sc && sc.scene) || null;
+    const info = file ? scenes[file] || Object.entries(scenes).find(([k]) => k.endsWith(file.split(/[\\/]/).pop()))?.[1] : null;
+    if (file && info) parts.push(`Reference board: the board screen's ${info.layout} layout, squares ${info.ref_square_mm} mm`);
+    else if (file) parts.push("Reference board: the board screen's");
+    else parts.push("Reference board: printed, 30 mm squares" + (sc ? ` (the board screen shows ${sc.layout}: pick automatic if that is the board in view)` : ""));
+  }
+  const want = job && job.screen_layout;
+  const key = parts.join("|") + "|" + (want && (!sc || sc.layout !== want) ? want : "");
+  if (box.dataset.sig === key) return;
+  box.dataset.sig = key;
+  box.replaceChildren(...parts.map((t) => el("div", { class: "muted" }, t)));
+  if (want && (!sc || sc.layout !== want)) {
+    const btn = el("button", {}, `Show the ${want} layout`);
+    btn.addEventListener("click", () => { $("layout").value = want; $("show-btn").click(); });
+    box.append(el("div", { class: "warn suggest" }, `Suggested: the ${want} layout on the board screen `, btn));
+  }
 }
 
 // -- project -------------------------------------------------------------------------------

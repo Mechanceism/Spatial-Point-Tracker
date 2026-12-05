@@ -64,7 +64,40 @@ def estimate_pose(
     projected, jac = cv2.projectPoints(obj, rvec, tvec, K, dist)
     rms = float(np.sqrt(np.mean(np.sum((projected.reshape(-1, 2) - img) ** 2, axis=1))))
     R, _ = cv2.Rodrigues(rvec)
+    if not (np.isfinite(rms) and np.all(np.isfinite(R)) and np.all(np.isfinite(tvec))):
+        return None  # a degenerate fit (e.g. corners nearly in a line)
     return Pose(R, tvec.reshape(3).astype(np.float64), rms, len(obj), _pose_covariance(jac[:, :6], rms, len(obj)))
+
+
+def mean_pose(poses: list[Pose]) -> Pose:
+    """The average of poses close together: mean translation, and the rotation nearest
+    the mean rotation matrix."""
+    U, _, Vt = np.linalg.svd(np.mean([p.R for p in poses], axis=0))
+    d = np.sign(np.linalg.det(U @ Vt))
+    R = U @ np.diag([1.0, 1.0, d]) @ Vt
+    return Pose(R, np.mean([p.t for p in poses], axis=0), float(np.mean([p.rms_px for p in poses])),
+                poses[-1].corners)
+
+
+class PoseSmoother:
+    """Steadies a pose for display: the average of the last ``n`` frames, started again
+    when the pose jumps (the camera or the object really moved)."""
+
+    def __init__(self, n: int = 8, jump_mm: float = 15.0, jump_deg: float = 5.0):
+        self.n, self.jump_mm, self.jump_deg = max(1, int(n)), jump_mm, jump_deg
+        self.poses: list[Pose] = []
+
+    def update(self, pose: Pose | None) -> Pose | None:
+        if pose is None:
+            self.poses.clear()
+            return None
+        if self.poses:
+            last = self.poses[-1]
+            turn = np.degrees(np.arccos(np.clip((np.trace(last.R.T @ pose.R) - 1) / 2, -1.0, 1.0)))
+            if np.linalg.norm(pose.t - last.t) > self.jump_mm or turn > self.jump_deg:
+                self.poses.clear()
+        self.poses = (self.poses + [pose])[-self.n:]
+        return mean_pose(self.poses)
 
 
 def _pose_covariance(J: np.ndarray, rms: float, n: int) -> np.ndarray | None:

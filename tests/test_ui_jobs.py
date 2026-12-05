@@ -104,7 +104,7 @@ def test_digitize_job_captures_saves_as_it_goes_and_undoes(out):
     SCENE.save(scene_file)
     calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
     hub = FakeHub([source("cam", calib)])
-    job = DigitizeJob({"probe": str(probe_file), "scene": str(scene_file), "frames": 5})
+    job = DigitizeJob({"auto_capture": "on", "probe": str(probe_file), "scene": str(scene_file), "frames": 5})
     job.start(hub)
     src = hub.sources["cam"]
     name, target = next(iter(SCENE.target_points().items()))
@@ -112,7 +112,7 @@ def test_digitize_job_captures_saves_as_it_goes_and_undoes(out):
     for n in range(8):
         job.process(src, n, img)
     st = job.state()
-    assert name in st["numbers"] and [a["name"] for a in st["actions"]] == ["add", "undo"]
+    assert name in st["numbers"] and [a["name"] for a in st["actions"]] == ["add", "auto", "undo"]
     assert any(line.startswith("captured") for line in hub.lines)
     rows = job.points_csv.read_text().splitlines()
     assert len(rows) == 2  # header + the point, written as it was captured
@@ -239,7 +239,7 @@ def _measure_job(out, sources, **options):
     from spt.ui.jobs import MeasureJob
     scene_file = out / "scenes" / "scene_measure.json"
     MEASURE_SCENE.save(scene_file)
-    assert MeasureJob.fields()[0]["default"] == str(scene_file)
+    assert MeasureJob.fields()[0]["default"] == ""  # automatic: the screen's, else the last measure scene
     hub = FakeHub(sources)
     job = MeasureJob(options)
     job.start(hub)
@@ -306,7 +306,7 @@ def test_digitize_job_captures_into_the_open_project(out):
     project = Project.create("part", out / "projects")
     project.import_csv("name,group\nfl_upper,front left\nfl_lower,front left\n")
     hub.project = project
-    job = DigitizeJob({"probe": str(probe_file), "frames": 5})
+    job = DigitizeJob({"auto_capture": "on", "probe": str(probe_file), "frames": 5})
     job.start(hub)
     assert job.points_csv.parent == project.folder
     assert job.state()["hint"] == "touch fl_upper and hold still"
@@ -331,7 +331,7 @@ def test_digitize_job_makes_a_new_point_when_none_is_waiting(out):
     hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
     project = Project.create("empty", out / "projects")
     hub.project = project
-    job = DigitizeJob({"probe": str(probe_file), "frames": 5})
+    job = DigitizeJob({"auto_capture": "on", "probe": str(probe_file), "frames": 5})
     job.start(hub)
     assert job.state()["hint"] == "touch a new point and hold still (it becomes P1)"
     _, target = next(iter(SCENE.target_points().items()))
@@ -372,7 +372,7 @@ def test_digitize_overlay_shows_the_points_and_the_tip_with_their_eyes(out):
     hub.overlay = {"points": True, "tip": True}
     project = Project.create("overlay", out / "projects")
     hub.project = project
-    job = DigitizeJob({"probe": str(probe_file), "frames": 5})
+    job = DigitizeJob({"auto_capture": "on", "probe": str(probe_file), "frames": 5})
     job.start(hub)
     _, target = next(iter(SCENE.target_points().items()))
     img = photo_touching(target)
@@ -431,7 +431,7 @@ def test_digitize_shows_the_tip_without_the_reference_board(out):
     probe = calibrated_probe()
     probe.save(probe_file)
     hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
-    job = DigitizeJob({"probe": str(probe_file), "frames": 5})
+    job = DigitizeJob({"auto_capture": "on", "probe": str(probe_file), "frames": 5})
     job.start(hub)
     R, t = look_at(np.zeros(3), 10, -10, 480)
     img = render([(probe.board, R, t)], px_per_mm=10)  # the wand only
@@ -464,7 +464,7 @@ def test_digitize_can_measure_from_the_camera_without_the_board(out):
     hub.overlay = {"points": True, "tip": True}
     project = Project.create("no board", out / "projects")
     hub.project = project
-    job = DigitizeJob({"probe": str(probe_file), "frames": 5, "measure_from": "camera"})
+    job = DigitizeJob({"auto_capture": "on", "probe": str(probe_file), "frames": 5, "measure_from": "camera"})
     job.start(hub)
     R, t = look_at(np.zeros(3), 10, -10, 480)
     img = render([(probe.board, R, t)], px_per_mm=10)  # the wand only, held still
@@ -480,7 +480,7 @@ def test_digitize_can_measure_from_the_camera_without_the_board(out):
     with pytest.raises(ValueError, match="measured from the camera Fake cam"):
         project.record("P1", Capture([0.0, 0.0, 0.0], 0.1, 5, "t", frame="reference"))
     with pytest.raises(ValueError, match="pick that in 'measure from'"):
-        DigitizeJob({"probe": str(probe_file)}).start(hub)
+        DigitizeJob({"auto_capture": "on", "probe": str(probe_file)}).start(hub)
     # Preview shows the points in that camera, no board needed.
     preview = PreviewJob()
     preview.start(hub)
@@ -502,7 +502,7 @@ def test_add_point_here_records_where_the_tip_is_now(out):
     project = Project.create("here", out / "projects")
     project.import_csv("name\nwaiting\n")  # a listed point waits: Add point still makes a new one
     hub.project = project
-    job = DigitizeJob({"probe": str(probe_file), "frames": 15})
+    job = DigitizeJob({"auto_capture": "on", "probe": str(probe_file), "frames": 15})
     job.start(hub)
     _, target = next(iter(SCENE.target_points().items()))
     img = photo_touching(target)
@@ -521,7 +521,7 @@ def test_add_point_here_records_where_the_tip_is_now(out):
     # Measuring from the camera, no board is needed.
     cam_project = Project.create("here cam", out / "projects")
     hub.project = cam_project
-    cam_job = DigitizeJob({"probe": str(probe_file), "measure_from": "camera"})
+    cam_job = DigitizeJob({"auto_capture": "on", "probe": str(probe_file), "measure_from": "camera"})
     cam_job.start(hub)
     cam_job.process(hub.sources["cam"], 11, render([(probe.board, R, t)], px_per_mm=10))
     cam_job.action("add")
@@ -538,15 +538,50 @@ def test_digitize_uses_the_board_screens_real_board_size(out, tmp_path):
     scene.save(scene_file)
     hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
     hub.screen_state = lambda: {"layout": "measure", "scene": str(scene_file)}
-    job = DigitizeJob({"probe": str(probe_file)})  # automatic (also what older settings had)
+    job = DigitizeJob({"auto_capture": "on", "probe": str(probe_file)})  # automatic (also what older settings had)
     job.start(hub)
     real = scene.board("reference").spec.square_mm
     assert job.session.reference.square_mm == pytest.approx(real) and abs(real - 30.0) > 1
-    printed = DigitizeJob({"probe": str(probe_file), "scene": "printed"})
+    printed = DigitizeJob({"auto_capture": "on", "probe": str(probe_file), "scene": "printed"})
     printed.start(hub)
     assert printed.session.reference.square_mm == pytest.approx(30.0)
     assert any("printed board's size is used" in line for line in hub.lines)
     hub.screen_state = lambda: None  # nothing shown: the printed board
-    job = DigitizeJob({"probe": str(probe_file)})
+    job = DigitizeJob({"auto_capture": "on", "probe": str(probe_file)})
     job.start(hub)
     assert job.session.reference.square_mm == pytest.approx(30.0)
+
+
+def test_auto_capture_toggles_while_digitize_runs(out):
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    job = DigitizeJob({"probe": str(probe_file), "frames": 5})  # auto-capture off by default
+    job.start(hub)
+    _, target = next(iter(SCENE.target_points().items()))
+    img = photo_touching(target)
+    for n in range(8):
+        job.process(hub.sources["cam"], n, img)
+    st = job.state()
+    assert not job.session.points and "press Add point" in st["hint"]
+    assert [a["label"] for a in st["actions"]][1] == "Auto-capture: off"
+    job.action("auto")
+    assert job.state()["actions"][1]["label"] == "Auto-capture: on"
+    for n in range(8, 16):
+        job.process(hub.sources["cam"], n, img)
+    assert len(job.session.points) == 1
+    assert "tip" in job.state()["numbers"] and job.ref_s is not None  # the steadied view
+
+
+def test_calibrate_takes_the_board_screens_board_automatically(out, tmp_path):
+    from spt.display import make_scene
+    from spt.ui.jobs import CalibrateJob, board_scene
+
+    scene_file = tmp_path / "scene_measure.json"
+    make_scene(1920, 1080, 0.153, "measure").save(scene_file)
+    hub = FakeHub([source("cam", None)])
+    hub.screen_state = lambda: {"layout": "measure", "scene": str(scene_file)}
+    assert board_scene(hub, "") == str(scene_file) and board_scene(hub, "printed") is None
+    assert CalibrateJob.screen_layout == "calib" and CalibrateJob.fields()[1]["default"] == ""
+    hub.screen_state = lambda: None
+    assert board_scene(hub, "") is None

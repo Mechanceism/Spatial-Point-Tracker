@@ -101,3 +101,6 @@ svg.eye { width: 16px; height: 16px; display: block; }
   background: #1f3a2c; color: var(--ok); border: 1px solid var(--ok); }
 #job-title { margin: 4px 0; }
 #job-pane.running #job-form { display: none; }
+.eye-btn.off:not(.bare) { color: var(--warn); border-color: var(--warn); border-style: dashed; }
+#job-board { margin: 4px 0 6px; }
+#job-board .suggest { display: flex; align-items: center; gap: 8px; margin-top: 4px; }

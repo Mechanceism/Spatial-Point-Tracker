@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import math
 import secrets
 import threading
 import time
@@ -28,7 +29,8 @@ from .. import paths
 from ..display import LAYOUTS
 from ..project import Project, list_projects
 from .hub import CameraHub, SourceSpec, list_calibrations
-from .jobs import GROUPS, JOBS
+from ..display import Scene
+from .jobs import GROUPS, JOBS, list_scenes
 from .settings import Settings
 
 STATIC = Path(__file__).parent / "static"
@@ -51,6 +53,22 @@ class ApiError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
         self.status = status
+
+
+def _finite(obj):
+    """NaN / infinity become null: the page's JSON can't hold them (one bad number
+    would stop every update)."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _finite(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_finite(v) for v in obj]
+    return obj
+
+
+def to_json(obj) -> str:
+    return json.dumps(_finite(obj), allow_nan=False)
 
 
 def _text_arg(body: dict, key: str) -> str:
@@ -155,11 +173,25 @@ class UIServer:
             "layouts": list(LAYOUTS),
             "projects": list_projects(self.projects_root),
             "job_groups": list(GROUPS),
+            "scenes": self.scene_boards(),
             "jobs": [{"name": j.name, "title": j.title, "group": j.group, "description": j.description,
-                      "ready": True, "fields": j.fields()} for j in JOBS.values()]
+                      "screen_layout": j.screen_layout, "ready": True, "fields": j.fields()} for j in JOBS.values()]
                     + [{"name": n, "title": t, "group": "General use", "description": "", "ready": False}
                        for n, t in COMING_JOBS],
         }
+
+    @staticmethod
+    def scene_boards() -> dict:
+        """Each saved board screen scene: its layout and reference board square size."""
+        out = {}
+        for p in list_scenes():
+            try:
+                ref = Scene.load(p).board("reference")
+            except Exception:  # noqa: BLE001 - an unreadable file: leave it out
+                continue
+            out[str(p)] = {"layout": p.stem.removeprefix("scene_"),
+                           "ref_square_mm": round(ref.spec.square_mm, 3) if ref else None}
+        return out
 
     # -- commands ------------------------------------------------------------------------
     def command(self, path: str, body: dict) -> dict:
@@ -347,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, status: int, obj) -> None:
-        self._send(status, json.dumps(obj).encode(), "application/json")
+        self._send(status, to_json(obj).encode(), "application/json")
 
     def _text(self, status: int, text: str) -> None:
         self._send(status, text.encode(), "text/plain; charset=utf-8")
@@ -416,7 +448,7 @@ class Handler(BaseHTTPRequestHandler):
                 log = app.hub.log_since(last_log)
                 if log:
                     last_log = log[-1]["id"]
-                msg = json.dumps({"state": app.state(), "log": log, "t": time.time()})
+                msg = to_json({"state": app.state(), "log": log, "t": time.time()})
                 self.wfile.write(f"data: {msg}\n\n".encode())
                 self.wfile.flush()
                 app.stopping.wait(EVENTS_EVERY_S)

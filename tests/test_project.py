@@ -94,3 +94,15 @@ def test_three_point_frame_in_the_project_and_export(tmp_path):
     assert p.table()[3]["xyz"] == pytest.approx(to_ref([100.5, 50, 19]).tolist(), abs=1e-3)
     with pytest.raises(ValueError, match="three different"):
         p.set_frame("datum", "datum", "left")
+
+
+def test_a_nan_capture_is_refused_and_an_old_one_ignored(tmp_path):
+    p = Project.create("nan", tmp_path)
+    p.add_point("a")
+    with pytest.raises(ValueError, match="not a number"):
+        p.record("a", cap([float("nan"), 0, 0]))
+    p.point("a").captures.append(cap([float("nan"), 0, 0]))  # as in a file written before the guard
+    assert p.table()[0]["xyz"] is None
+    p.record("a", cap([1, 2, 3]))
+    p.point("a").captures.append(cap([float("nan"), 0, 0]))
+    assert p.table()[0]["xyz"] == [1.0, 2.0, 3.0]

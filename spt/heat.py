@@ -33,6 +33,9 @@ class HeatRow:
     roi_share: float | None = None  # share of detections that searched only a tracking box (app 0.12+)
     exposure_ms: float | None = None  # sensor exposure (app 0.12+)
     camera_fps: float | None = None  # from the sensor frame duration (app 0.12+)
+    level_pct: float | None = None  # battery charge (app 0.12+)
+    current_ma: float | None = None  # battery current, + into the battery, - out of it (app 0.12+)
+    voltage_mv: float | None = None
 
 
 def _at(rows: list[HeatRow], t: float, key: str) -> float | None:
@@ -69,7 +72,13 @@ def summarize(rows: list[HeatRow]) -> dict:
     out["detect_ms"] = float(np.mean(ms)) if ms else None
     mk = [r.markers for r in running if r.markers is not None]
     out["markers"] = float(np.mean(mk)) if mk else None
-    for key in ("roi_share", "exposure_ms", "camera_fps"):
+    vals = [r for r in running if r.current_ma is not None and r.voltage_mv is not None]
+    # Power drawn from the battery (W): positive = the phone uses more than the cable gives.
+    out["battery_w"] = float(np.mean([-r.current_ma * r.voltage_mv / 1e6 for r in vals])) if vals else None
+    lv = [(r.t_s, r.level_pct) for r in rows if r.level_pct is not None]
+    out["level_start"] = lv[0][1] if lv else None
+    out["level_end"] = lv[-1][1] if lv else None
+    for key in ("roi_share", "exposure_ms", "camera_fps", "current_ma"):
         v = [getattr(r, key) for r in running if getattr(r, key) is not None]
         out[key] = float(np.mean(v)) if v else None
     out["paused_s"] = float(sum(1 for r in rows if r.camera == "paused_warm"))
@@ -105,5 +114,6 @@ def load(path: str | Path) -> list[HeatRow]:
             rows.append(HeatRow(float(d["t_s"]), d["status"], num(d["headroom"]), num(d["battery_c"]),
                                 None if d["charging"] in ("", "None") else d["charging"] == "True",
                                 d["camera"], float(d["fps"]), num(d["detect_ms"]), num(d["markers"]),
-                                num(d.get("roi_share", "")), num(d.get("exposure_ms", "")), num(d.get("camera_fps", ""))))
+                                num(d.get("roi_share", "")), num(d.get("exposure_ms", "")), num(d.get("camera_fps", "")),
+                                num(d.get("level_pct", "")), num(d.get("current_ma", "")), num(d.get("voltage_mv", ""))))
     return rows

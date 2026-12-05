@@ -1304,13 +1304,16 @@ def cmd_phone_heat(args: argparse.Namespace) -> int:
                 markers=float(np.mean([g[1] for g in got])) if got else None,
                 roi_share=float(np.mean([g[2] for g in got])) if got else None,
                 exposure_ms=_mean_or_none([g[3] for g in got]),
-                camera_fps=(lambda ms: None if not ms else 1000.0 / ms)(_mean_or_none([g[4] for g in got])))
+                camera_fps=(lambda ms: None if not ms else 1000.0 / ms)(_mean_or_none([g[4] for g in got])),
+                level_pct=th.get("level_pct"), current_ma=th.get("current_ma"), voltage_mv=th.get("voltage_mv"))
             rows.append(row)
             if len(rows) % 10 == 0:
                 extra = ""
                 if row.camera_fps is not None:
                     extra = (f"  camera {row.camera_fps:.0f} fps, exposure {row.exposure_ms or 0:.1f} ms, "
                              f"tracking {100 * (row.roi_share or 0):.0f} %")
+                if row.current_ma is not None:
+                    extra += f"  battery {row.level_pct:.0f} % {row.current_ma:+.0f} mA"
                 print(f"  {row.t_s:5.0f} s  {row.status:8} headroom {row.headroom}  battery {row.battery_c} C  "
                       f"{row.camera}  {row.fps:4.1f}/s  {row.detect_ms or 0:4.1f} ms  markers {row.markers or 0:.1f}{extra}")
                 save(rows, out)
@@ -1334,6 +1337,9 @@ def cmd_phone_heat(args: argparse.Namespace) -> int:
           f"-> {f(s['battery_c_end'], '.1f')} C   late rise {f(s['battery_c_per_min_late'], '+.2f')} C/min")
     print(f"  detections        {s['fps']:.1f}/s, {f(s['detect_ms'], '.1f')} ms each, "
           f"{f(s['markers'], '.1f')} markers   paused for heat {s['paused_s']:.0f} s   worst status {s['worst_status']}")
+    if s.get("battery_w") is not None:
+        print(f"  battery power     {s['battery_w']:+.2f} W drawn from the battery (+ = more than the cable gives), "
+              f"{s['current_ma']:+.0f} mA, charge {s['level_start']:.0f} -> {s['level_end']:.0f} %")
     if s.get("camera_fps") is not None:
         print(f"  camera            {s['camera_fps']:.0f} fps, exposure {f(s['exposure_ms'], '.1f')} ms, "
               f"tracking box on {100 * (s['roi_share'] or 0):.0f} % of detections")

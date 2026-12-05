@@ -53,3 +53,13 @@ def test_app_012_fields_are_summarised():
     assert s["exposure_ms"] == pytest.approx(13.0, abs=0.1) and s["camera_fps"] == 15.0
     old = summarize(rows(30))  # app 0.10 / 0.11 send none of these
     assert old["roi_share"] is None and old["camera_fps"] is None
+
+
+def test_battery_power_from_current_and_voltage():
+    r = rows(30)
+    for i, row in enumerate(r):
+        row.level_pct, row.current_ma, row.voltage_mv = 50 - i // 20, -500.0, 4000.0  # 0.5 A out at 4 V
+    s = summarize(r)
+    assert s["battery_w"] == pytest.approx(2.0)  # 2 W more than the cable gives
+    assert s["current_ma"] == -500.0 and s["level_start"] == 50 and s["level_end"] == 49
+    assert summarize(rows(30))["battery_w"] is None  # older apps don't report it

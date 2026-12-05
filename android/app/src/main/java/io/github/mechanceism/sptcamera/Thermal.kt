@@ -16,11 +16,20 @@ import org.json.JSONObject
  */
 class Thermal(private val context: Context) {
 
-    data class Snapshot(val status: Int, val headroom: Float, val batteryC: Float, val charging: Boolean) {
+    /**
+     * `levelPct`: battery charge. `currentMa`: battery current, positive = into the
+     * battery (charging), negative = out (the phone uses more than the cable gives);
+     * Int.MIN_VALUE when unknown. `voltageMv`: battery voltage.
+     */
+    data class Snapshot(
+        val status: Int, val headroom: Float, val batteryC: Float, val charging: Boolean,
+        val levelPct: Int = -1, val currentMa: Int = Int.MIN_VALUE, val voltageMv: Int = -1,
+    ) {
         fun text(): String {
             val head = if (headroom.isNaN()) "-" else "%.2f".format(headroom)
-            return "thermal ${statusName(status)}   headroom $head   battery %.1f °C%s"
-                .format(batteryC, if (charging) "  (charging)" else "")
+            val power = if (currentMa == Int.MIN_VALUE) "" else "  %+d mA".format(currentMa)
+            return "thermal ${statusName(status)}   headroom $head   battery %.1f °C %d%%%s%s"
+                .format(batteryC, levelPct, power, if (charging) "  (plugged in)" else "")
         }
 
         fun json(): JSONObject = JSONObject()
@@ -28,9 +37,13 @@ class Thermal(private val context: Context) {
             .put("headroom", if (headroom.isNaN()) JSONObject.NULL else round(headroom.toDouble(), 3))
             .put("battery_c", round(batteryC.toDouble(), 1))
             .put("charging", charging)
+            .put("level_pct", if (levelPct < 0) JSONObject.NULL else levelPct)
+            .put("current_ma", if (currentMa == Int.MIN_VALUE) JSONObject.NULL else currentMa)
+            .put("voltage_mv", if (voltageMv < 0) JSONObject.NULL else voltageMv)
     }
 
     private val power = context.getSystemService(PowerManager::class.java)
+    private val batteryManager = context.getSystemService(BatteryManager::class.java)
     private var last: Snapshot? = null
     private var lastAt = 0L
 
@@ -43,11 +56,25 @@ class Thermal(private val context: Context) {
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED)
         val tenths = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
         val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val voltage = battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+        // CURRENT_NOW is specified in microamps, but some phones report milliamps:
+        // anything under 20 A as a raw number is taken as mA already.
+        val raw = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: Int.MIN_VALUE
+        val currentMa = when {
+            raw == Int.MIN_VALUE || raw == 0 -> Int.MIN_VALUE
+            kotlin.math.abs(raw) < 20_000 -> raw
+            else -> raw / 1000
+        }
         val snap = Snapshot(
             power.currentThermalStatus,
             headroom,
             if (tenths == Int.MIN_VALUE) Float.NaN else tenths / 10f,
             plugged,
+            if (level >= 0 && scale > 0) level * 100 / scale else -1,
+            currentMa,
+            voltage,
         )
         last = snap
         lastAt = now

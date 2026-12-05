@@ -265,6 +265,41 @@ probe's orientation.
 Check by hand: the map frame's origin is the prism centre (30 mm from each end), so
 the ball's far side should be about 80.8 - 30 + 5 = **55.8 mm** from the TOP end face.
 
+**Does the ball climb out of the hole?** With a printed ball (layer lines) it feels
+like it. In both runs the NexiGo saw the hole from the side (hole axis 78° from the
+view), so "up out of the hole" is roughly the camera's vertical: the ball centre moved
+only 0.14-0.24 mm (sd) along the hole axis, slow drifts ±0.2-0.4 mm. Most of the
+residual is camera depth (0.9 mm), and it drifts slowly rather than jumping frame to
+frame. It does not repeat at the same orientation between runs, so it is not a fixed
+bias that could be calibrated out; part of it may be the ball shifting sideways, which
+one camera cannot tell from depth error. Remedies: seat the ball on a smooth metal
+edge (the inner edge of a flat washer, or a countersink in metal or hardwood), press
+along the wand while tilting, and for digitizing, a steel bearing ball instead of a
+printed one.
+
+### Ball lifted, and several cameras
+
+**Ball lifted:** once a camera has `--lift-after` samples (30), a pose that puts the tip
+more than `--lift-mm` (2 mm) from that camera's pivot is not sampled: the border turns
+magenta, a low beep sounds and the panel says to press the ball back in. The count of
+skipped frames is printed at the end.
+
+**Several cameras:** `--calib` takes one calibration per camera (webcams and phone
+lenses; `--camera` overrides them in the same order). Each camera has its own pivot
+point in its own frame and they share the tip, so no camera needs to know where the
+others are (`solve_pivot(poses, groups)`). The views are shown side by side. The
+summary gives each camera's samples and residual, and the tip each camera alone would
+give.
+
+```powershell
+.venv\Scripts\python -m spt pivot --probe output\probes\hex30.map.json --calib output\calibrations\nexigo_n930e_fhd_webcam.calib.json output\calibrations\phone_5.calib.json
+```
+
+Simulation (vertical wand, two cameras looking horizontally, pose noise 0.9 mm in depth
+and 0.2 mm across): tip error 0.29-0.31 mm for either camera alone, **0.19 mm** together
+at 70° apart (0.24 mm at 40° or 90°). The tilt goal is checked per camera (tilt is
+measured in each camera's frame).
+
 ## Loose markers (reference maps)
 
 `python -m spt marker-sheets` writes `output/print/markers/loose_markers.pdf`: one size per

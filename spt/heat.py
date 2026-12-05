@@ -30,6 +30,9 @@ class HeatRow:
     fps: float  # detections received per second
     detect_ms: float | None  # mean detection time on the phone over that second
     markers: float | None  # mean markers per detection
+    roi_share: float | None = None  # share of detections that searched only a tracking box (app 0.12+)
+    exposure_ms: float | None = None  # sensor exposure (app 0.12+)
+    camera_fps: float | None = None  # from the sensor frame duration (app 0.12+)
 
 
 def _at(rows: list[HeatRow], t: float, key: str) -> float | None:
@@ -66,6 +69,9 @@ def summarize(rows: list[HeatRow]) -> dict:
     out["detect_ms"] = float(np.mean(ms)) if ms else None
     mk = [r.markers for r in running if r.markers is not None]
     out["markers"] = float(np.mean(mk)) if mk else None
+    for key in ("roi_share", "exposure_ms", "camera_fps"):
+        v = [getattr(r, key) for r in running if getattr(r, key) is not None]
+        out[key] = float(np.mean(v)) if v else None
     out["paused_s"] = float(sum(1 for r in rows if r.camera == "paused_warm"))
     out["worst_status"] = max((r.status for r in rows), key=_status_rank)
     out["charging"] = any(r.charging for r in rows)
@@ -98,5 +104,6 @@ def load(path: str | Path) -> list[HeatRow]:
         for d in csv.DictReader(f):
             rows.append(HeatRow(float(d["t_s"]), d["status"], num(d["headroom"]), num(d["battery_c"]),
                                 None if d["charging"] in ("", "None") else d["charging"] == "True",
-                                d["camera"], float(d["fps"]), num(d["detect_ms"]), num(d["markers"])))
+                                d["camera"], float(d["fps"]), num(d["detect_ms"]), num(d["markers"]),
+                                num(d.get("roi_share", "")), num(d.get("exposure_ms", "")), num(d.get("camera_fps", ""))))
     return rows

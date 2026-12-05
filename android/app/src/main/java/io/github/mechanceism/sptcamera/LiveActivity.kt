@@ -57,6 +57,9 @@ class LiveActivity : Activity(), Rig.Listener {
     @Volatile private var wantedLenses: List<String>? = null // null = every back lens; set by the PC
     @Volatile private var detectorConfig = DetectorConfig()
     @Volatile private var pcPreview: Triple<String, Double, Int>? = null
+    // PC mode: while a PC is connected the screen is dimmed and the on-phone preview is
+    // off (less heat); the PC has its own preview.
+    @Volatile private var pcMode = false
 
     private val markerPaint = Paint().apply { color = Color.GREEN; style = Paint.Style.STROKE; strokeWidth = 2f; isAntiAlias = true }
     private val textPaint = Paint().apply { color = Color.GREEN; textSize = 18f; isAntiAlias = true }
@@ -129,6 +132,7 @@ class LiveActivity : Activity(), Rig.Listener {
             val streams = lenses.map { StreamTest.Stream(it, 3840, 2160) }
             val r = Rig(cm, logical, streams, boards, this, ::log)
             r.setDetectorConfig(detectorConfig)
+            r.localPreview = !pcMode
             pcPreview?.let { (lens, fps, width) -> r.setPcPreview(lens, fps, width) }
             if (r.start()) {
                 rig = r
@@ -171,6 +175,10 @@ class LiveActivity : Activity(), Rig.Listener {
                     .put("width", frame.width).put("height", frame.height)
                 if (lens != null && lens in r.autofocusLenses) {
                     msg.put("focus_d", r.reportedFocus[lens]?.toDouble() ?: JSONObject.NULL).put("focus_locked", r.focus[lens] != null)
+                }
+                if (lens != null) {
+                    r.reportedExposureMs[lens]?.let { msg.put("exposure_ms", round(it.toDouble(), 2)) }
+                    r.reportedFrameMs[lens]?.let { msg.put("frame_ms", round(it.toDouble(), 2)) }
                 }
                 srv.send(msg)
             }
@@ -218,6 +226,7 @@ class LiveActivity : Activity(), Rig.Listener {
             o.put("autofocus", JSONArray(r.autofocusLenses)).put("per_lens_focus", r.perLensFocus)
             o.put("detector", r.detectorConfig.json())
             o.put("zoom", r.zoom?.toDouble() ?: JSONObject.NULL)
+            o.put("camera_fps", r.cameraFpsRange?.let { JSONArray(listOf(it.lower, it.upper)) } ?: JSONObject.NULL)
         }
         return o
     }
@@ -290,6 +299,15 @@ class LiveActivity : Activity(), Rig.Listener {
             pausedHot = false
             startRig()
         }
+        val pc = server?.connected == true
+        if (pc != pcMode) {
+            pcMode = pc
+            r?.localPreview = !pc
+            window.attributes = window.attributes.apply {
+                screenBrightness = if (pc) 0.02f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
+            if (pc) image.setImageBitmap(null)
+        }
         val now = System.nanoTime()
         val dt = if (lastTick == 0L) 0.0 else (now - lastTick) / 1e9
         lastTick = now
@@ -323,13 +341,15 @@ class LiveActivity : Activity(), Rig.Listener {
                 sb.append('\n')
             }
         }
+        if (pcMode) sb.append("PC mode: screen dimmed, preview off (the PC shows it)\n")
         sb.append(snap.text()).append(if (pausedHot) "  PAUSED (warm)" else "").append('\n').append(status)
         server?.let { srv ->
             sb.append(if (srv.connected) "   PC connected" else "   PC: not connected")
             if (srv.dropped > 0) sb.append(" (").append(srv.dropped).append(" dropped)")
             if (srv.connected) srv.send(JSONObject().put("type", "status").put("thermal", snap.json())
                 .put("camera", if (r != null) "running" else if (pausedHot) "paused_warm" else "stopped")
-                .put("focus_locked", r?.focusLocked ?: false).put("dropped", srv.dropped))
+                .put("focus_locked", r?.focusLocked ?: false).put("dropped", srv.dropped)
+                .put("camera_fps", r?.cameraFpsRange?.let { JSONArray(listOf(it.lower, it.upper)) } ?: JSONObject.NULL))
         }
         info.text = sb.toString()
     }

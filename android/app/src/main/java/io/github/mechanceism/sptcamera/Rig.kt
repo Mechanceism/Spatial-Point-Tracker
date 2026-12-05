@@ -116,6 +116,17 @@ class Rig(
 
     /** Lens -> focus distance it reports right now (diopters). */
     val reportedFocus = ConcurrentHashMap<String, Float>()
+
+    /** Lens -> exposure time and frame duration it reports right now (ms). */
+    val reportedExposureMs = ConcurrentHashMap<String, Float>()
+    val reportedFrameMs = ConcurrentHashMap<String, Float>()
+
+    /** The camera frame-rate range in use (see DetectorConfig.cameraFps). */
+    @Volatile var cameraFpsRange: android.util.Range<Int>? = null
+        private set
+
+    /** Draw the on-phone preview (off while a PC is connected: it has its own). */
+    @Volatile var localPreview = true
     @Volatile var focus: Map<String, Float?> = emptyMap()
         private set
     @Volatile var previewIndex = 0
@@ -184,9 +195,16 @@ class Rig(
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
         }
         zoom?.let { b.set(CaptureRequest.CONTROL_ZOOM_RATIO, it) }
+        // The camera's own frame rate: the sensor and image processor work for every
+        // frame, so run no faster than detection needs (lowest fixed rate that is at
+        // least the wanted one; 30 fps if nothing lower is offered).
         (chars[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES] ?: emptyArray()).let { ranges ->
-            (ranges.firstOrNull { it.lower == 30 && it.upper == 30 } ?: ranges.filter { it.upper == 30 }.maxByOrNull { it.lower })
-                ?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+            val want = detectorConfig.wantedCameraFps()
+            val fixed = ranges.filter { it.lower == it.upper && it.upper >= want }.minByOrNull { it.upper }
+            val pick = fixed
+                ?: ranges.filter { it.upper >= want }.sortedWith(compareBy({ it.upper }, { -it.lower })).firstOrNull()
+                ?: ranges.firstOrNull { it.lower == 30 && it.upper == 30 }
+            pick?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it); cameraFpsRange = it }
         }
         fun apply(value: Float?, setMode: (Int) -> Unit, setDist: (Float) -> Unit) {
             if (value == null) setMode(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
@@ -203,15 +221,19 @@ class Rig(
             override fun onCaptureCompleted(cs: CameraCaptureSession, req: CaptureRequest, res: TotalCaptureResult) {
                 for ((id, pr) in res.physicalCameraTotalResults) {
                     pr.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { reportedFocus[id] = it }
+                    pr.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { reportedExposureMs[id] = it / 1e6f }
+                    pr.get(CaptureResult.SENSOR_FRAME_DURATION)?.let { reportedFrameMs[id] = it / 1e6f }
                 }
             }
         }, handler)
     }
 
-    /** Change how detection runs (rate cap, ArUco3, smallest marker). */
+    /** Change how detection runs (rate cap, ArUco3, smallest marker, tracking, camera rate). */
     fun setDetectorConfig(config: DetectorConfig) {
+        val rateChanged = config.wantedCameraFps() != detectorConfig.wantedCameraFps()
         detectorConfig = config
         boardGen++
+        if (rateChanged && running.get()) setFocus(emptyMap()) // re-issue the request with the new rate
     }
 
     /** Replace the board definitions (e.g. sent by the PC); each detection thread picks them up. */
@@ -245,7 +267,7 @@ class Rig(
         var bmp: Bitmap? = null
         var scale = 1f
         val now = System.nanoTime()
-        if (i == previewIndex && now - lastPreviewNs > 90_000_000L) {
+        if (localPreview && i == previewIndex && now - lastPreviewNs > 90_000_000L) {
             lastPreviewNs = now
             scale = 960f / img.width
             val small = Mat()

@@ -41,3 +41,15 @@ def test_missing_values_and_round_trip(tmp_path):
     save(r, path)
     back = load(path)
     assert back == r
+
+
+def test_app_012_fields_are_summarised():
+    r = rows(30)
+    for i, row in enumerate(r):
+        row.roi_share, row.exposure_ms, row.camera_fps = (0.9, 12.0, 15.0) if i % 2 else (0.7, 14.0, 15.0)
+    s = summarize(r)
+    running = [x for x in r if x.camera == "running"]
+    assert s["roi_share"] == pytest.approx(sum(x.roi_share for x in running) / len(running))
+    assert s["exposure_ms"] == pytest.approx(13.0, abs=0.1) and s["camera_fps"] == 15.0
+    old = summarize(rows(30))  # app 0.10 / 0.11 send none of these
+    assert old["roi_share"] is None and old["camera_fps"] is None

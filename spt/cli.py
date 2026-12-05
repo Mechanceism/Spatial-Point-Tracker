@@ -1265,15 +1265,17 @@ def cmd_phone_heat(args: argparse.Namespace) -> int:
 
     boards = [REFERENCE] if args.reference else []
     live = PhoneCamera(f"phone:{args.lens}", boards=boards, max_fps=args.max_fps).start()
+    if args.roi is not None or args.camera_fps is not None:
+        live.link.set_detector(roi=args.roi, camera_fps=args.camera_fps)
     hello = live.link.hello or {}
     version = f"{hello.get('app', '?')} {hello.get('version', '?')}"
-    frames: list[tuple[float, int]] = []  # (detect ms, markers) since the last row
+    frames: list[tuple] = []  # (detect ms, markers, roi?, exposure ms, frame ms) since the last row
     lock = threading.Lock()
     original = live.link.on_frame
 
     def on_frame(frame):
         with lock:
-            frames.append((frame.detect_ms, len(frame.markers)))
+            frames.append((frame.detect_ms, len(frame.markers), frame.roi is not None, frame.exposure_ms, frame.frame_ms))
         original(frame)
 
     live.link.on_frame = on_frame
@@ -1299,11 +1301,18 @@ def cmd_phone_heat(args: argparse.Namespace) -> int:
                 t_s=round(time.monotonic() - t0, 2), status=str(th.get("status", "?")), headroom=th.get("headroom"),
                 battery_c=th.get("battery_c"), charging=th.get("charging"), camera=str(st.get("camera", "?")),
                 fps=float(len(got)), detect_ms=float(np.mean([g[0] for g in got])) if got else None,
-                markers=float(np.mean([g[1] for g in got])) if got else None)
+                markers=float(np.mean([g[1] for g in got])) if got else None,
+                roi_share=float(np.mean([g[2] for g in got])) if got else None,
+                exposure_ms=_mean_or_none([g[3] for g in got]),
+                camera_fps=(lambda ms: None if not ms else 1000.0 / ms)(_mean_or_none([g[4] for g in got])))
             rows.append(row)
             if len(rows) % 10 == 0:
-                print(f"  {row.t_s:5.0f} s  {row.status:8} headroom {row.headroom}  battery {row.battery_c} °C  "
-                      f"{row.camera}  {row.fps:4.1f}/s  {row.detect_ms or 0:4.1f} ms  markers {row.markers or 0:.1f}")
+                extra = ""
+                if row.camera_fps is not None:
+                    extra = (f"  camera {row.camera_fps:.0f} fps, exposure {row.exposure_ms or 0:.1f} ms, "
+                             f"tracking {100 * (row.roi_share or 0):.0f} %")
+                print(f"  {row.t_s:5.0f} s  {row.status:8} headroom {row.headroom}  battery {row.battery_c} C  "
+                      f"{row.camera}  {row.fps:4.1f}/s  {row.detect_ms or 0:4.1f} ms  markers {row.markers or 0:.1f}{extra}")
                 save(rows, out)
     except KeyboardInterrupt:
         print("stopped early")
@@ -1322,11 +1331,19 @@ def cmd_phone_heat(args: argparse.Namespace) -> int:
     print(f"  thermal headroom  {f(s['headroom_start'], '.2f')} -> {f(s['headroom_60s'], '.2f')} at 60 s "
           f"-> {f(s['headroom_end'], '.2f')}   late rise {f(s['headroom_per_min_late'], '+.3f')}/min")
     print(f"  battery           {f(s['battery_c_start'], '.1f')} -> {f(s['battery_c_60s'], '.1f')} at 60 s "
-          f"-> {f(s['battery_c_end'], '.1f')} °C   late rise {f(s['battery_c_per_min_late'], '+.2f')} °C/min")
+          f"-> {f(s['battery_c_end'], '.1f')} C   late rise {f(s['battery_c_per_min_late'], '+.2f')} C/min")
     print(f"  detections        {s['fps']:.1f}/s, {f(s['detect_ms'], '.1f')} ms each, "
           f"{f(s['markers'], '.1f')} markers   paused for heat {s['paused_s']:.0f} s   worst status {s['worst_status']}")
+    if s.get("camera_fps") is not None:
+        print(f"  camera            {s['camera_fps']:.0f} fps, exposure {f(s['exposure_ms'], '.1f')} ms, "
+              f"tracking box on {100 * (s['roi_share'] or 0):.0f} % of detections")
     print(f"wrote {out}")
     return 0
+
+
+def _mean_or_none(values) -> float | None:
+    v = [x for x in values if x is not None]
+    return float(np.mean(v)) if v else None
 
 
 def cmd_measure_multi(args: argparse.Namespace) -> int:
@@ -1850,6 +1867,9 @@ def build_parser() -> argparse.ArgumentParser:
     hh.add_argument("--lens", default="main", help="main / ultrawide / tele or a lens id (default main)")
     hh.add_argument("--max-fps", type=float, default=10.0, help="detections per second (default 10, as the live tools)")
     hh.add_argument("--reference", action="store_true", help="also detect the reference board (digitize load)")
+    hh.add_argument("--roi", action=argparse.BooleanOptionalAction, default=None,
+                    help="tracking box on the phone (app 0.12+; default: the app's, on)")
+    hh.add_argument("--camera-fps", type=float, help="camera frame rate on the phone (app 0.12+; 0 = automatic, 30 = old)")
     hh.add_argument("--label", help="added to the file name, e.g. app version or setting")
     hh.add_argument("--out", help="CSV (default output/phone/heat/heat_<time>[_label].csv)")
     hh.set_defaults(func=cmd_phone_heat)

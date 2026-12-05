@@ -75,6 +75,9 @@ class PhoneFrame:
     focus_d: float | None = None
     focus_locked: bool | None = None
     received: float = field(default_factory=time.monotonic)
+    roi: tuple[int, int, int, int] | None = None  # part of the frame searched (app 0.12+); None = all of it
+    exposure_ms: float | None = None  # sensor exposure time (app 0.12+)
+    frame_ms: float | None = None  # sensor frame duration: 1000 / camera fps (app 0.12+)
 
     @property
     def image_size(self) -> tuple[int, int]:
@@ -92,6 +95,8 @@ def parse_frame(msg: dict) -> PhoneFrame:
         lens=str(msg["lens"]), role=msg.get("role"), t_ns=int(msg["t_ns"]),
         width=int(msg["width"]), height=int(msg["height"]), markers=markers, boards=boards,
         detect_ms=float(msg.get("detect_ms", 0.0)), focus_d=msg.get("focus_d"), focus_locked=msg.get("focus_locked"),
+        roi=tuple(int(v) for v in msg["roi"]) if msg.get("roi") else None,
+        exposure_ms=msg.get("exposure_ms"), frame_ms=msg.get("frame_ms"),
     )
 
 
@@ -247,11 +252,16 @@ class PhoneLink:
         self.send({"cmd": "boards", "boards": [board_json(s) for s in specs]})
 
     def set_detector(self, max_fps: float | None = None, aruco3: bool | None = None,
-                     min_marker_px: float | None = None) -> None:
+                     min_marker_px: float | None = None, roi: bool | None = None,
+                     camera_fps: float | None = None, full_every_s: float | None = None) -> None:
         """Detection settings on the phone: detections per lens per second, ArUco3 fast
-        mode, and the smallest marker side (px) it must still find."""
+        mode, the smallest marker side (px) it must still find, and (app 0.12+) tracking
+        (search only around the last markers, the whole frame every ``full_every_s``) and
+        the camera's own frame rate (0 = automatic, the lowest that serves ``max_fps``).
+        Older apps ignore settings they don't know."""
         cmd = {"cmd": "detector"}
-        for key, value in (("max_fps", max_fps), ("aruco3", aruco3), ("min_marker_px", min_marker_px)):
+        for key, value in (("max_fps", max_fps), ("aruco3", aruco3), ("min_marker_px", min_marker_px),
+                           ("roi", roi), ("camera_fps", camera_fps), ("full_every_s", full_every_s)):
             if value is not None:
                 cmd[key] = value
         self.send(cmd)

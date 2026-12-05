@@ -276,3 +276,13 @@ def test_phone_multi_groups_lenses_by_timestamp():
     assert wait_for(lambda: multi.complete >= 5)
     assert multi.partial == 0
     multi.stop()
+
+
+def test_frame_fields_from_app_012():
+    from spt.phone import parse_frame
+    base = {"lens": "5", "t_ns": 1, "width": 3840, "height": 2160, "markers": [], "boards": {}, "detect_ms": 4.2}
+    old = parse_frame(base)
+    assert old.roi is None and old.exposure_ms is None and old.frame_ms is None
+    new = parse_frame({**base, "roi": [100, 200, 800, 600], "exposure_ms": 12.5, "frame_ms": 66.67})
+    assert new.roi == (100, 200, 800, 600) and new.exposure_ms == 12.5 and new.frame_ms == 66.67
+    assert parse_frame({**base, "roi": None}).roi is None  # a full-frame search

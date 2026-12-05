@@ -8,36 +8,45 @@ standalone; other programs (including Suspension-Calculator) take its output.
 Design decisions: [docs/PLAN.md](docs/PLAN.md). Phase 0: [docs/PHASE0.md](docs/PHASE0.md).
 Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.md). Phone: [docs/PHONE.md](docs/PHONE.md).
 
-## Current status and handoff (2026-11-28)
+## Current status and handoff (2026-12-05)
 
-- Everything is on **`main`** (phase 2 and the phone work merged; old branches
-  deleted). 106 tests, all passing (`.venv\Scripts\python -m pytest`).
-- **Waiting on the user:** the hex30 / hex60 bodies are printing; the print file
-  `output\print\print_all_letter.pdf` (11 letter pages: reference + target boards,
-  hex30 + hex60 templates, loose markers 165-25 mm, IDs 100-177) is to be printed at
-  100 % and checked against the 100 mm bars.
-- **Phone (S23, SPT Camera 0.10 installed; 0.11 built, not installed):** all three back
-  lenses calibrated through the app (`output\calibrations\phone_2/5/6`), live
-  detection, USB link (`python -m spt phone`), phone works as `--camera phone:main`
-  in every live tool. App 0.11 reads DICT_5X5_250 (loose markers 100+): install it
-  next time the phone is used. USB debugging is still on: when phone work pauses for
-  a while, uninstall the app, turn USB debugging off, revoke authorisations, turn
-  Auto Blocker back on (docs/PHONE.md).
+- Branch **`probe-marker-map`** (not merged): `pivot` and `digitize` take a probe
+  marker map (`*.map.json`) as the probe, ball tips recorded and handled in the touch
+  test; the pivot's goal counts tilt, not twist; ball-lifted guard; several cameras
+  in one pivot (shared tip). 116 tests, all passing (`.venv\Scripts\python -m pytest`).
+- **hex30 built** by the user: template printed and checked at exactly 100 mm, glued,
+  rigid wand with a **10 mm ball** (radius 5) on the axis.
+- **hex30 mapped** with the NexiGo (`output\probes\hex30.map.json`): 35 views,
+  1.08 px with the design layout -> 0.44 px measured, markers 0.55-1.18 mm off the
+  design; face 0 (IDs 60/61) fits worst (0.62-0.64 px), fewest views.
+- **Ball tip pivoted and confirmed.** Two-camera pivot (NexiGo + phone main, saved):
+  tip (-0.16, -0.63, +80.01) mm, residual 0.77 mm. **Calipers agree: ball centre
+  80.0 mm** from the prism centre (55.0 mm TOP face to ball far side, 50.0 to its
+  centre; prism and template within 0.04 mm of design). Each camera alone was ~0.8 mm
+  off in length, in opposite directions (NexiGo 80.81, phone 79.21): pivot with two
+  cameras. The tip is at the prism's TOP end (template wrapped the other way;
+  harmless). The printed ball is oval (9.6-10.15 mm): a steel bearing ball would fix it.
+- Printed reference / target boards and loose markers (`output\print\print_all_letter.pdf`):
+  not confirmed yet; only the hex30 template is known to be printed.
+- **Phone (S23, SPT Camera 0.10 installed; 0.11 built, not installed):** see
+  docs/PHONE.md. 0.10 reads DICT_5X5_100, which covers the prism IDs 60-83; 0.11 is
+  needed only for loose markers 100+. USB debugging is still on: when phone work
+  pauses for a while, uninstall the app, turn USB debugging off, revoke
+  authorisations, turn Auto Blocker back on.
 - **Fusion:** phone + NexiGo ~40° apart beat both cameras when neither is biased
   (0.18 mm, depth 0.08); the Kamvas cover glass biases a camera viewing at an angle.
   Confirm with printed boards.
-- **Marker maps** (`spt/markermap.py`, `map-probe`) are built and tested in
-  simulation (glue errors 0.6-0.8 mm -> 0.01 mm, tip 2 mm -> 0.08 mm per frame).
-- The NexiGo now offers only YUY2/NV12 1080p (16.5 fps); MJPG vanished on both USB
-  ports. Calibration still valid (same sensor and size).
+- The NexiGo offers only YUY2/NV12 1080p (16.5 fps); calibration still valid.
 
-### Next session (when the prints are done)
+### Next session
 
-1. Assemble the hex30: template printed at 100 %, glued flat, rigid tip on the axis.
-2. `python -m spt map-probe --design hex30 --calib <camera calibration>` (~40 views).
-3. Wire the probe marker map into `pivot` and `digitize` (they still expect the
-   phone-screen ChArUco board), then pivot the printed tip.
-4. Re-run the touch test with the printed probe; then printed boards for fusion.
+1. Touch test on the Kamvas with the ball (2026-12-05) is **not valid** (the ball slides
+   on the glass; docs/PROBE.md). The seat-plate test that replaces it is parked for
+   later (Phase 2 checklist).
+2. Optional: steel 10 mm bearing ball in a printed cup, then pivot again with two cameras.
+3. Phone: USB debugging is on, Auto Blocker off (2026-12-05). When phone work pauses
+   for a while: uninstall the app, USB debugging off, revoke authorisations, Auto
+   Blocker back on.
 
 ## Phase 0: feasibility (done)
 
@@ -69,21 +78,30 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - [x] Prism designs: `hex30` (6 x 30 x 60 mm, IDs 60-71, small work) and `hex60`
       (6 x 60 x 120 mm, IDs 72-83, body lines, needs 4K)
 - [x] Folding templates (`prism-template`) + nominal geometry (`.prism.json`)
-- [ ] **User:** 3D-print the hex bodies (51.96 / 103.92 mm across flats), print and
-      glue the templates, fit a rigid tip on the axis
+- [x] **User:** hex30 printed, template glued (100 mm bar exact), rigid wand with a
+      10 mm ball on the axis (hex60 not yet)
 - [ ] **User:** printed (non-emissive) reference boards (print shop / library laser printer)
 - [x] **Marker maps:** measure the real layout of rigid marker sets from images
       (bundle adjustment, `spt/markermap.py`), starting from nominal geometry;
       simulation: glue errors 0.6-0.8 mm -> 0.01 mm, tip 2 mm -> 0.08 mm per frame
   - [x] `map-probe`: collect views of a prism probe (still, two+ faces, new angle,
         face / neighbour coverage), refine, save the map
-  - [ ] Run `map-probe` on the printed hex30, then pivot for the printed tip
+  - [x] Run `map-probe` on the printed hex30 (0.44 px, markers 0.55-1.18 mm off design)
+  - [x] Pivot the printed hex30's ball tip: two cameras, 0.77 mm RMS, length 80.01 mm =
+        calipers 80.0 mm
   - [x] Loose marker sheets (`marker-sheets`): 165-25 mm, DICT_5X5_250 IDs 100-177
   - [ ] Multi-board reference maps for a car corner; grow by adding boards seen
         together with mapped ones; re-solve without losing stored points
 - [x] Poses from any visible markers of a marker map (`markermap.locate`)
-- [ ] pivot / digitize using a probe marker map instead of the phone-screen board
-- [ ] Re-test the touch offset with the printed probe and printed boards (parked until then)
+- [x] pivot / digitize using a probe marker map instead of the phone-screen board
+      (`--probe <design>.map.json`; tip in the map file; raw pivot detections saved)
+- [ ] **Seat-plate accuracy test (later, user's call 2026-12-05):** replaces the touch
+      test for ball tips (a ball slides on the Kamvas glass; that run was not valid).
+      A 3D-printed plate with 90° countersinks for the 10 mm ball at known spacing
+      (e.g. a 150 x 100 mm grid + centre seat), next to a paper reference board on a
+      flat surface (no glass, not emissive). Tests: (1) repeatability in one seat at
+      many leans, no truth needed; (2) seat-to-seat distances vs design / calipers.
+      To build: plate STL generator, `digitize --seats` report, tests.
 - [ ] Automatic per-camera "max range" and expected error from calibration + probe design
 
 ## Phone as a smart camera
@@ -141,7 +159,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - [ ] Scan alignment: scale / align imported 3D scans to probed points (similarity
       transform, or scaled ICP from surface touches), with leftover-error report
 - [ ] Browser UI talking to the Python service
-- [ ] Ball tip support (radius offset along the surface normal)
+- [ ] Ball tip support (radius offset along the surface normal); done so far: tip
+      type recorded at pivot, touch-test targets compared with the ball centre
 
 ## Ideas (not decided)
 

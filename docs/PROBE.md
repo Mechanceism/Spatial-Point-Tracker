@@ -203,6 +203,143 @@ from every kept view. The panel lists faces still short of views (6 each) and pa
 of neighbouring faces never seen together; aim for ~40 views. `q` builds the map:
 `output/probes/<design>.map.json` plus the raw views (`*_views.json`).
 
+First map (printed hex30, NexiGo, 2026-12-05): 35 views, reprojection **1.08 px with
+the design layout -> 0.44 px measured**; the markers sat 0.55-1.18 mm from the design.
+Markers 60/61 (face 0) fit worst (0.62-0.64 px) with the fewest views (10-11).
+
+### Pivot and digitize with a map probe
+
+The map file *is* the probe file: `pivot` and `digitize` take a `*.map.json` wherever
+they take a `*.probe.json`. The probe is located from every visible marker of the
+map at once (`markermap.locate`); `--min-corners` then counts marker corners (4 per
+marker, default 8 = two markers). The tip is stored in the map's `extras["tip"]`, in
+the design frame (origin at the prism centre, z up the axis away from the tip), and
+the design tip (0, 0, -80 for hex30) is the guess it is compared with.
+
+```powershell
+.venv\Scripts\python -m spt pivot --probe output\probes\hex30.map.json --calib output\calibrations\nexigo_n930e_fhd_webcam.calib.json --tip ball --ball-radius-mm 5
+.venv\Scripts\python -m spt digitize --probe output\probes\hex30.map.json --calib output\calibrations\nexigo_n930e_fhd_webcam.calib.json --scene output\scenes\scene_touch.json
+```
+
+**Ball tips.** The pivot finds the **ball centre**; seat the ball in a hole or
+countersink smaller than it (a 10 mm ball: a 5-8 mm hole) so it can't slide while
+you rotate. `--tip ball --ball-radius-mm r` records the type (once; later runs keep
+it). Digitized points are the ball centre. In a hole or countersink that is a point
+on the hole's axis; on a flat surface it is one radius off the surface (surface-normal
+compensation is not built yet). In the touch test the targets lie on the screen, so a
+target's expected tip is one radius in front of it (towards the camera, -z) and the
+errors are measured from there.
+
+Besides the pose CSV, `pivot` now saves the raw detections of every sample
+(`pivot_<probe>_<time>.json`), so the tip can be re-solved against a later map.
+Rebuilding a map that already has a tip keeps the tip (both maps are fitted onto the
+design frame, so it moves very little) and says to pivot again to be sure.
+
+Simulation (hex30 glued ~1° / 0.5 mm off, 27 poses about the ball centre, 0.15 px
+noise): with the measured map the tip is **0.03 mm** off (residual 0.13 mm); with the
+design layout, 0.71 mm off (residual 0.89 mm).
+
+**Tilt, not twist.** With the tip on the probe's axis, twisting the probe in the hole
+pins the tip across the axis but not along it; only tilting does. The pivot's goal
+(`--spread`, 25°) counts the **tilt** of the tip-to-probe line, twist excluded (it
+used to count the whole rotation, twist included).
+
+First ball-tip pivot (hex30, 10 mm ball, NexiGo, ~0.4 m, 2026-12-05): 660 of 674
+samples, **residual 0.87 mm RMS** (worst 2.0), tip at (0.17, -0.43, **+81.57**) mm:
+on the axis, at the TOP end of the prism (the template went on the other way round;
+harmless, the map measured the real markers). The residual is mostly camera depth
+(0.79 mm along the view, 0.35 / 0.14 across) and does not depend on 2 vs 3 faces
+seen. The run was mostly twist (180°) with only **20° of tilt**; the first and second
+halves give tip lengths 0.7 mm apart, so a re-run with 25-30° of tilt in every
+direction should firm up the length.
+
+Second run, same hole, leaning 25-30° each way: 505 of 513 samples, **28° of tilt**,
+residual 0.97 mm RMS (worst 2.2), tip **(0.06, -0.59, 80.81) mm** (saved). This one
+holds together: its halves give 80.62 / 80.65 mm, bootstrap sd 0.08 mm along the
+axis. Run 1 was 0.76 mm longer, far more than its own scatter (0.14 mm), so with
+little tilt the length picks up a bias (the depth error leaks into it); trust the
+tilted run. The hole came out within 0.8 mm in both runs (ball seating). The
+per-frame residual (~0.9 mm) is almost all camera depth and does not depend on the
+probe's orientation.
+
+Check by hand: the map frame's origin is the prism centre (30 mm from each end), so
+the ball's far side should be about 80.8 - 30 + 5 = **55.8 mm** from the TOP end face.
+
+**Does the ball climb out of the hole?** With a printed ball (layer lines) it feels
+like it. In both runs the NexiGo saw the hole from the side (hole axis 78° from the
+view), so "up out of the hole" is roughly the camera's vertical: the ball centre moved
+only 0.14-0.24 mm (sd) along the hole axis, slow drifts ±0.2-0.4 mm. Most of the
+residual is camera depth (0.9 mm), and it drifts slowly rather than jumping frame to
+frame. It does not repeat at the same orientation between runs, so it is not a fixed
+bias that could be calibrated out; part of it may be the ball shifting sideways, which
+one camera cannot tell from depth error. Remedies: seat the ball on a smooth metal
+edge (the inner edge of a flat washer, or a countersink in metal or hardwood), press
+along the wand while tilting, and for digitizing, a steel bearing ball instead of a
+printed one.
+
+### Ball lifted, and several cameras
+
+**Ball lifted:** once a camera has `--lift-after` samples (30), a pose that puts the tip
+more than `--lift-mm` (2 mm) from that camera's pivot is not sampled: the border turns
+magenta, a low beep sounds and the panel says to press the ball back in. The count of
+skipped frames is printed at the end.
+
+**Several cameras:** `--calib` takes one calibration per camera (webcams and phone
+lenses; `--camera` overrides them in the same order). Each camera has its own pivot
+point in its own frame and they share the tip, so no camera needs to know where the
+others are (`solve_pivot(poses, groups)`). The views are shown side by side. The
+summary gives each camera's samples and residual, and the tip each camera alone would
+give.
+
+```powershell
+.venv\Scripts\python -m spt pivot --probe output\probes\hex30.map.json --calib output\calibrations\nexigo_n930e_fhd_webcam.calib.json output\calibrations\phone_5.calib.json
+```
+
+Simulation (vertical wand, two cameras looking horizontally, pose noise 0.9 mm in depth
+and 0.2 mm across): tip error 0.29-0.31 mm for either camera alone, **0.19 mm** together
+at 70° apart (0.24 mm at 40° or 90°). The tilt goal is checked per camera (tilt is
+measured in each camera's frame).
+
+First two-camera pivot (NexiGo + S23 main lens 4K, ~0.44 / 0.47 m, 2026-12-05): 975 of
+1021 samples, 26° tilt, **residual 0.77 mm** (NexiGo 0.71, phone 0.84), 122 frames
+skipped as "ball lifted". Joint tip **(-0.16, -0.63, 80.01) mm** (saved). Each camera
+alone: NexiGo **80.81** (exactly its single-camera run 2 value; halves 80.65 / 80.95),
+phone **79.21** (halves 78.44 / 79.62). The 1.6 mm disagreement is far above either
+camera's scatter, so at least one has a bias along the axis. Letting each camera's
+depth be scaled freely, the best fits are NexiGo × 0.985 and phone × 1.015, and the
+tips then agree within 0.35 mm (80.16 / 79.81). That hints at a ~1.5 % depth-scale
+bias of opposite sign per camera (calibration focal length / focus), but the residual
+barely improves, so the pivot alone can't say which camera is right: it needs an
+outside check (calipers: ball far side to the TOP end face, 55.0 mm for the joint tip,
+55.8 for the NexiGo's, 54.2 for the phone's).
+
+**Calipers (user, 2026-12-05):** TOP end face to the far side of the ball **55.0 mm**,
+to the ball's side (its centre) **50.0 mm**, so the ball centre is 80.0 mm from the
+prism centre. The prism and template are within 0.04 mm of the design (the map's
+origin holds). The **joint pivot (80.01 mm) matches**; the NexiGo alone was 0.8 mm long
+and the phone alone 0.8 mm short. The calibrations rule out a plain focal-length
+error as the cause (fx known to 0.08 % / 0.15 %, a 1.5 % error would be 10-20 sigma), so
+each camera's length bias is more likely orientation-dependent pose error from its
+side of the probe, and two cameras on different sides cancel much of it. Lesson: pivot
+with two cameras at different angles; one camera alone can be ~1 % off in length.
+
+**Touch test with the hex30 + ball on the Kamvas (2026-12-05): not a valid test.**
+17 points, in-plane 2.77 mm RMS (worst 5.0), depth error **+1.90 mm** (sd 0.60) where about
+-1.5 was expected (the glass). The errors are not a fixed tip offset: an axial tip-length
+term only halves them. Their common part, about (+0.4, -2, +2) mm, points roughly
+*away from the camera* (camera at (212, 249, -295) mm in the reference frame, ~34° off
+the screen normal): the probe comes out ~3 mm deeper than the screen board along the
+camera's view. Candidates: the emissive board under the cover glass seen at an angle
+(the same Kamvas bias as in the fusion runs), and the NexiGo's own ~1 % depth bias on
+the probe. The main problem is the setup: **a ball slides on smooth glass**
+(capture scatter up to the 1.5 mm limit), and aiming over a crosshair 1.5 mm under the
+glass is uncertain. A ball tip needs **seats** (countersinks) at known positions on a
+non-emissive surface: see GOALS.md.
+
+The printed ball is **oval, 9.6-10.15 mm**: its contact radius varies by about ±0.28 mm
+with direction, which limits both the seat in a hole and the radius compensation on a
+surface. A steel bearing ball (round to microns) removes that.
+
 ## Loose markers (reference maps)
 
 `python -m spt marker-sheets` writes `output/print/markers/loose_markers.pdf`: one size per

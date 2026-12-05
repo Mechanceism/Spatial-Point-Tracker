@@ -1,11 +1,19 @@
-"""The touch probe: its marker board, its tip, and the files that describe them.
+"""The touch probe: its markers, its tip, and the files that describe them.
 
-Probe frame = the probe board's frame (mm): origin at the board's top-left outer
-corner, x right, y down (towards the bottom of the phone), z into the board (behind
-the screen). The tip is a point in this frame. Pivot calibration measures it.
+Two kinds of probe:
 
-A probe file (JSON) holds the board (with its true square size), how it sits on a
-screen if it is shown on one, and the tip.
+- a **board probe** (``*.probe.json``): a ChArUco board, e.g. shown on a phone screen.
+  Probe frame = the board's frame (mm): origin at the board's top-left outer corner,
+  x right, y down (towards the bottom of the phone), z into the board (behind the
+  screen). The file holds the board (with its true square size), how it sits on a
+  screen if it is shown on one, and the tip.
+- a **map probe** (``*.map.json`` from ``map-probe``): a printed prism whose measured
+  marker layout is a marker map (spt.markermap). Probe frame = the prism design's
+  frame: origin at the prism centre, z up the axis away from the tip, x through face 0.
+  The tip lives in the map file's ``extras["tip"]``.
+
+The tip is a point in the probe frame; pivot calibration measures it. For a ball tip
+it is the ball centre. :class:`ProbeTracker` finds either kind in a frame.
 """
 
 from __future__ import annotations
@@ -18,6 +26,9 @@ import cv2
 import numpy as np
 
 from .boards import PROBE, BoardSpec, render_raster
+from .detect import BoardDetector, Detection
+from .markermap import MarkerDetector, MarkerMap, locate, observe_markers
+from .pose import MIN_POSE_CORNERS, Pose, estimate_pose
 
 FORMAT = 1
 
@@ -64,6 +75,11 @@ class ProbeSpec:
     @classmethod
     def load(cls, path: str | Path) -> "ProbeSpec":
         return cls.from_json(json.loads(Path(path).read_text()))
+
+    @property
+    def phone_boards(self) -> list[BoardSpec]:
+        """Boards the phone app must detect for this probe."""
+        return [self.board]
 
     def with_square_mm(self, square_mm: float) -> "ProbeSpec":
         """The probe with a corrected square size.
@@ -116,3 +132,91 @@ def screen_image(probe: ProbeSpec) -> np.ndarray:
     for i, text in enumerate(lines):
         cv2.putText(img, text, (x, below + 45 + 36 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.9, 120, 2, cv2.LINE_AA)
     return img
+
+
+@dataclass
+class MapProbe:
+    """A printed probe tracked by its measured marker map; the tip is stored in the
+    map file (``extras["tip"]``), so one file describes the whole probe."""
+
+    name: str
+    map: MarkerMap
+    tip: Tip = field(default_factory=Tip)
+
+    @property
+    def phone_boards(self) -> list[BoardSpec]:
+        return []  # the phone sends every marker it sees anyway
+
+    @property
+    def marker_ids(self) -> set[int]:
+        return {int(k[1:]) for k, e in self.map.elements.items() if e.kind == "marker"}
+
+    @classmethod
+    def from_map(cls, mmap: MarkerMap) -> "MapProbe":
+        tip = mmap.extras.get("tip")
+        if tip is not None:
+            return cls(mmap.name, mmap, Tip(**tip))
+        nominal = mmap.extras.get("nominal_tip")
+        return cls(mmap.name, mmap, Tip(guess=None if nominal is None else list(nominal)))
+
+    def save(self, path: str | Path) -> None:
+        self.map.extras["tip"] = dict(self.tip.__dict__)
+        self.map.save(path)
+
+
+AnyProbe = ProbeSpec | MapProbe
+
+
+def load_probe(path: str | Path) -> AnyProbe:
+    """A board probe (``*.probe.json``) or a map probe (``*.map.json``)."""
+    data = json.loads(Path(path).read_text())
+    if "elements" in data:
+        return MapProbe.from_map(MarkerMap.load(path))
+    return ProbeSpec.from_json(data)
+
+
+class ProbeTracker:
+    """Finds a probe in a frame: a grayscale image, or the phone's own detections
+    (spt.detect.Observed). ``detect`` then ``pose``; ``pixels`` for drawing and
+    ``raw`` for the saved observations."""
+
+    def __init__(self, probe: AnyProbe):
+        self.probe = probe
+        if isinstance(probe, MapProbe):
+            self._markers = MarkerDetector()
+            self._ids = probe.marker_ids
+            self._board = None
+        else:
+            self._board = BoardDetector(probe.board)
+
+    def detect(self, gray) -> Detection | dict[int, np.ndarray] | None:
+        if self._board is not None:
+            return self._board.detect(gray)
+        found = {i: c for i, c in self._markers.detect(gray).items() if i in self._ids}
+        return found or None
+
+    def pose(self, det, calib, min_points: int = MIN_POSE_CORNERS) -> Pose | None:
+        """Probe -> camera pose. ``min_points``: ChArUco corners for a board, marker
+        corners (4 per marker) for a map."""
+        if det is None:
+            return None
+        if self._board is not None:
+            return estimate_pose(self._board, det, calib, min_corners=min_points)
+        return locate(self.probe.map, observe_markers(det), calib, min_points=min_points)
+
+    @staticmethod
+    def pixels(det) -> np.ndarray:
+        if det is None:
+            return np.zeros((0, 2))
+        if isinstance(det, Detection):
+            return np.asarray(det.corners, float).reshape(-1, 2)
+        return np.vstack([np.asarray(c, float).reshape(4, 2) for c in det.values()])
+
+    @staticmethod
+    def raw(det) -> dict:
+        """The detection as JSON-able raw observations."""
+        if det is None:
+            return {}
+        if isinstance(det, Detection):
+            return {"ids": np.asarray(det.ids).tolist(), "corners": np.round(det.corners, 3).tolist()}
+        return {"markers": {str(i): np.round(c, 3).tolist() for i, c in det.items()}}

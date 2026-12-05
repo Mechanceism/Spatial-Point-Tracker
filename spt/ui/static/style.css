@@ -59,3 +59,17 @@ footer { border-top: 1px solid var(--line); background: var(--panel); padding: 6
 #job-form span { color: var(--muted); }
 #job-form select, #job-form input { width: 160px; }
 button.ready { border-color: var(--ok); background: #1f3a2c; }
+#points { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+#points th { text-align: left; color: var(--muted); font-weight: normal; border-bottom: 1px solid var(--line); }
+#points td { padding: 2px 4px; font-family: Consolas, monospace; }
+#points td:first-child { font-family: inherit; }
+#points tr { cursor: pointer; }
+#points tr.current td { background: #23384f; }
+#points tr.done td:last-child { color: var(--ok); }
+#points .group td { color: var(--muted); font-family: inherit; padding-top: 6px; cursor: default; }
+#frame-form { display: grid; gap: 5px; margin: 6px 0; }
+#frame-form label { display: flex; justify-content: space-between; gap: 8px; }
+#frame-form span { color: var(--muted); }
+#frame-form select { width: 160px; }
+#project-pick { flex: 1; }
+.small { font-size: 12px; margin-top: 4px; }

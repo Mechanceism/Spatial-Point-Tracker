@@ -1,7 +1,7 @@
 # Browser UI
 
 Status: **steps 1-3 done**: base, Preview, Pivot, Map probe, Digitize, Calibrate camera,
-Measure. **Step 4**: settings remembered (done); projects and the seat-plate test to come.
+Measure. **Step 4**: settings remembered and projects done; the seat-plate test stays parked.
 
 ## Using it
 
@@ -61,10 +61,13 @@ board screen.
   the slowest sets the pace). Hold still to collect a capture (beep, errors in the
   log), then move or turn the screen. Save writes the per-frame CSV
   (`output/measurements/measure_live/` or `measure_multi/`) and the summary to the log.
+- **Project panel:** pick or create a project, import a point list (CSV), and Digitize
+  captures into it by name, point after point; click a point to capture it (again),
+  set a car frame from three captured points, export CSV. See [PROJECTS.md](PROJECTS.md).
 - **Remembered between runs** (`output/ui/settings.json`, written by the program as
   commands succeed): the cameras open last (a **Reopen** button when none is open; the
   phone's camera never starts by itself), the board screen's monitor, layout and
-  pitch, the last job and each job's options.
+  pitch, the last job and each job's options, the project open last.
 - **Live views:** click one to make it full width; "mirror" flips it like a selfie
   (webcams start mirrored, phone lenses not; remembered per camera).
 
@@ -111,6 +114,7 @@ API (all JSON; POST needs the page's Origin):
 | `POST /api/job/start` | `{"name": "pivot", "options": {"probe": "...", "tip": "ball"}}` (fields in `/api/options`) |
 | `POST /api/job/stop` | `{"save": true}` -> `{"lines": [...]}` |
 | `POST /api/job/action` | `{"action": "undo"}` (the running job's `actions`) -> `{"lines": [...]}` |
+| `POST /api/project/<what>` | `new` / `open` `{"name"}`, `close`, `import` `{"csv": text}`, `add` `{"name", "group"}`, `rename` `{"name", "new"}`, `remove` / `select` `{"name"}`, `frame` `{"origin", "x", "xy"}` (origin null = reference board), `export` -> `{"path"}` |
 | `POST /api/shutdown` | `{}` |
 
 # Design

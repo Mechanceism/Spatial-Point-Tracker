@@ -250,6 +250,8 @@ function render(s) {
     }, a.label)));
   }
 
+  renderProject(s.project);
+
   // Camera pickers follow the open cameras.
   const camSig = s.sources.map((x) => x.key + (x.calib ? "+" : "")).join(",");
   if (camSig !== lastCamSig) { lastCamSig = camSig; if (options) renderJobForm(); }
@@ -340,7 +342,101 @@ async function reopen(ev) {
   }
 }
 
+// -- project -------------------------------------------------------------------------------
+let projectSig = null;
+let frameSig = null;
+
+function fillProjectPick(current) {
+  const pick = $("project-pick");
+  const names = options.projects || [];
+  if (current && !names.includes(current)) names.push(current);
+  pick.replaceChildren(el("option", { value: "" }, "(no project)"), ...names.map((n) => el("option", { value: n }, n)));
+  pick.value = current || "";
+}
+
+function renderProject(p) {
+  const sig = p ? p.name : "";
+  if (sig !== projectSig) { projectSig = sig; fillProjectPick(p && p.name); }
+  $("project-body").hidden = !p;
+  if (!p) return;
+  $("project-frame").textContent = "frame: " + p.frame_text + (p.frame_error ? "  - " + p.frame_error : "");
+  $("project-frame").className = p.frame_error ? "warn" : "muted";
+
+  // Car frame pickers: rebuilt only when the point names change (keeps a choice being made).
+  const names = p.points.map((x) => x.name);
+  const fsig = names.join("|") + JSON.stringify(p.frame);
+  if (fsig !== frameSig) {
+    frameSig = fsig;
+    const f = p.frame || {};
+    for (const [id, key] of [["frame-origin", "origin"], ["frame-x", "x"], ["frame-xy", "xy"]]) {
+      $(id).replaceChildren(...names.map((n) => el("option", { value: n }, n)));
+      if (f[key]) $(id).value = f[key];
+    }
+  }
+
+  const body = $("points").querySelector("tbody");
+  const rows = [];
+  let group = null;
+  for (const pt of p.points) {
+    if (pt.group && pt.group !== group) {
+      group = pt.group;
+      rows.push(el("tr", { class: "group" }, el("td", { colspan: "5" }, group)));
+    }
+    const xyz = pt.xyz || [null, null, null];
+    const dev = pt.deviation_mm ? Math.hypot(...pt.deviation_mm).toFixed(2) + " off" : "";
+    const status = pt.captures ? (pt.captures > 1 ? `x${pt.captures} ` : "") + "\u2713 " + dev : "";
+    const tr = el("tr", { class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "") },
+      el("td", {}, pt.name), ...xyz.map((v) => el("td", {}, v === null ? "" : v.toFixed(1))), el("td", {}, status));
+    tr.addEventListener("click", () => post("/api/project/select", { name: pt.name }).catch(() => {}));
+    rows.push(tr);
+  }
+  body.replaceChildren(...rows);
+}
+
+function wireProject() {
+  $("project-pick").onchange = async (ev) => {
+    const name = ev.target.value;
+    try { await post(name ? "/api/project/open" : "/api/project/close", { name }); } catch (e) { projectSig = null; }
+  };
+  $("project-new").onclick = (ev) => {
+    const name = prompt("New project name (e.g. the car):");
+    if (name) busy(ev.target, async () => { await post("/api/project/new", { name }); await loadOptions(); projectSig = null; });
+  };
+  $("project-import").onclick = () => $("project-file").click();
+  $("project-file").onchange = async (ev) => {
+    const file = ev.target.files[0];
+    ev.target.value = "";
+    if (file) await post("/api/project/import", { csv: await file.text() }).catch(() => {});
+  };
+  $("project-export").onclick = (ev) => busy(ev.target, async () => {
+    const r = await post("/api/project/export");
+    log("exported " + r.path);
+  });
+  $("frame-set").onclick = (ev) => busy(ev.target, () => post("/api/project/frame", {
+    origin: $("frame-origin").value, x: $("frame-x").value, xy: $("frame-xy").value }));
+  $("frame-ref").onclick = (ev) => busy(ev.target, () => post("/api/project/frame", { origin: null }));
+  const current = () => state && state.project && state.project.current;
+  $("point-add").onclick = (ev) => {
+    const name = prompt("Point name:");
+    if (!name) return;
+    const group = prompt("Group (optional, e.g. front left):", "") || "";
+    busy(ev.target, () => post("/api/project/add", { name, group }));
+  };
+  $("point-rename").onclick = (ev) => {
+    const name = current();
+    if (!name) return log("pick a point in the list first");
+    const nw = prompt(`Rename ${name} to:`, name);
+    if (nw && nw !== name) busy(ev.target, () => post("/api/project/rename", { name, new: nw }));
+  };
+  $("point-remove").onclick = (ev) => {
+    const name = current();
+    if (!name) return log("pick a point in the list first");
+    if (confirm(`Remove ${name} and its captures from the project?`)) busy(ev.target, () => post("/api/project/remove", { name }));
+  };
+}
+
 window.addEventListener("DOMContentLoaded", async () => {
+  wireProject();
   wire();
   await loadOptions();
   await loadSettings();

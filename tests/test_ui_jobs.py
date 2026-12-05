@@ -22,6 +22,7 @@ class FakeHub:
     def __init__(self, sources):
         self.sources = {s.key: s for s in sources}
         self.lines, self.beeps = [], []
+        self.project = None
 
     def log(self, text):
         self.lines.append(text)
@@ -293,3 +294,30 @@ def test_measure_job_checks_the_camera_size(out):
     src.size = (640, 480)
     with pytest.raises(ValueError, match="its calibration is for"):
         _measure_job(out, [src])
+
+
+def test_digitize_job_captures_into_the_open_project(out):
+    from spt.project import Project
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+    hub = FakeHub([source("cam", calib)])
+    project = Project.create("car", out / "projects")
+    project.import_csv("name,group\nfl_upper,front left\nfl_lower,front left\n")
+    hub.project = project
+    job = DigitizeJob({"probe": str(probe_file), "frames": 5})
+    job.start(hub)
+    assert job.points_csv.parent == project.folder
+    assert job.state()["hint"] == "touch fl_upper and hold still"
+    _, target = next(iter(SCENE.target_points().items()))
+    img = photo_touching(target)
+    for n in range(8):
+        job.process(hub.sources["cam"], n, img)
+    cap = project.point("fl_upper").captures[0]
+    assert cap.probe == "s23.probe.json" and cap.camera == "Fake cam" and cap.session == job.points_csv.name
+    assert project.current == "fl_lower" and job.state()["numbers"]["next point"] == "fl_lower"
+    assert "fl_upper" in job.points_csv.read_text()  # the session log names it too
+    job.action("undo")
+    assert project.point("fl_upper").captures == [] and project.current == "fl_upper"
+    assert Project.load(project.folder).point("fl_upper").captures == []

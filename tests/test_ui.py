@@ -382,3 +382,42 @@ def test_settings_file_damaged_or_missing(tmp_path):
     s.camera_opened({"calib": "a.calib.json", "camera": None})
     s.camera_opened({"calib": "a.calib.json"})  # same camera again: once, moved to the end
     assert Settings(tmp_path / "s.json").get()["cameras"] == [{"calib": "a.calib.json"}]
+
+
+def test_project_commands(server, tmp_path, monkeypatch):
+    from spt import paths
+    monkeypatch.setattr(paths, "PROJECTS", tmp_path / "projects")
+    status, _, body = request(server, "POST", "/api/project/add", {"name": "a"})
+    assert status == 400 and b"no project open" in body
+    assert request(server, "POST", "/api/project/new", {"name": "My car"})[0] == 200
+    assert request(server, "POST", "/api/project/new", {"name": "My car"})[0] == 400  # exists
+    status, _, body = request(server, "POST", "/api/project/import",
+                              {"csv": "name,group,x,y,z\norigin,datum,0,0,0\nfront,datum,,,\nleft,datum,,,\n"})
+    assert json.loads(body)["added"] == ["origin", "front", "left"]
+    request(server, "POST", "/api/project/add", {"name": "hp", "group": "front left"})
+    request(server, "POST", "/api/project/rename", {"name": "hp", "new": "fl_upper"})
+    request(server, "POST", "/api/project/select", {"name": "fl_upper"})
+    assert request(server, "POST", "/api/project/frame", {"origin": "origin", "x": "front", "xy": "left"})[0] == 200
+    state = json.loads(request(server, "GET", "/api/state")[2])["project"]
+    assert state["name"] == "My car" and state["current"] == "fl_upper"
+    assert [p["name"] for p in state["points"]] == ["origin", "front", "left", "fl_upper"]
+    assert state["frame_error"].startswith("capture origin")
+    status, _, body = request(server, "POST", "/api/project/export", {})
+    assert status == 400 and b"capture origin" in body  # no car frame points captured yet
+    request(server, "POST", "/api/project/frame", {"origin": None})
+    status, _, body = request(server, "POST", "/api/project/export", {})
+    assert status == 200 and json.loads(body)["path"].endswith(".csv")
+    assert request(server, "POST", "/api/project/remove", {"name": "fl_upper"})[0] == 200
+    opts = json.loads(request(server, "GET", "/api/options")[2])
+    assert opts["projects"] == ["My car"]
+    assert json.loads(request(server, "GET", "/api/settings")[2])["project"] == "My car"
+    # Remembered: a new run opens it again.
+    again = UIServer(CameraHub(opener=fake_opener), FakeScreen(), port=0, token="k",
+                     settings=Settings(tmp_path / "settings.json"), webcams=lambda: [])
+    try:
+        assert again.hub.project is not None and again.hub.project.name == "My car"
+    finally:
+        again.httpd.server_close()
+    request(server, "POST", "/api/project/close", {})
+    assert json.loads(request(server, "GET", "/api/state")[2])["project"] is None
+    assert request(server, "POST", "/api/project/open", {"name": "nope"})[0] == 404

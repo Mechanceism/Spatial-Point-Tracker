@@ -7,7 +7,8 @@ browser, an app window, a future add-in) sees the same:
   name), in order; the page offers to reopen them (never automatically: the phone's
   camera only starts when asked);
 - ``screen``: the board screen's monitor, layout and pitch;
-- ``job``: the last job started; ``jobs``: each job's options as last started.
+- ``job``: the last job started; ``jobs``: each job's options as last started;
+- ``project``: the project open last (opened again at start: it is only a file).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pathlib import Path
 
 from .. import paths
 
-DEFAULTS = {"cameras": [], "screen": None, "job": "preview", "jobs": {}}
+DEFAULTS = {"cameras": [], "screen": None, "job": "preview", "jobs": {}, "project": None}
 
 
 class Settings:
@@ -65,6 +66,11 @@ class Settings:
     def screen_shown(self, monitor: int, layout: str, pitch_mm: float) -> None:
         with self._lock:
             self._data["screen"] = {"monitor": monitor, "layout": layout, "pitch_mm": pitch_mm}
+            self._save()
+
+    def project_opened(self, name: str | None) -> None:
+        with self._lock:
+            self._data["project"] = name
             self._save()
 
     def job_started(self, name: str, options: dict) -> None:

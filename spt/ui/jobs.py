@@ -388,12 +388,23 @@ class DigitizeJob(Job):
         self.session = digitize.DigitizeSession(self.src.calib, REFERENCE.scaled(ref_square), probe, targets,
                                                 frames_per_point=_num(o, "frames", int))
         stamp = time.strftime("%Y%m%d_%H%M%S")
-        self.points_csv = paths.measurement("points", f"points_{stamp}.csv")
+        # With a project open, captures go into it (named by its current point) and the
+        # session's raw logs into its folder.
+        self.project = hub.project
+        if self.project is not None:
+            self.points_csv = self.project.folder / f"digitize_{stamp}.csv"
+        else:
+            self.points_csv = paths.measurement("points", f"points_{stamp}.csv")
         self.frames_csv = self.points_csv.with_name(self.points_csv.stem + "_frames.csv")
+        self.probe_name = Path(o["probe"]).name
+        tip = probe.tip
+        self.tip_text = f"ball r{tip.radius_mm:g}" if tip.kind == "ball" else (tip.kind or "sharp")
         self.step = digitize.DigitizeStep("none")
         self.message, self.message_until = "", 0.0
-        hub.log(f"digitize: {Path(o['probe']).name} with {self.src.label}"
-                + (f", {len(targets)} touch targets" if targets else "") + f"; points go to {self.points_csv}")
+        hub.log(f"digitize: {self.probe_name} with {self.src.label}"
+                + (f", {len(targets)} touch targets" if targets else "") + f"; points go to {self.points_csv}"
+                + (f"; project {self.project.name}, next point {self.project.current or '(all captured)'}"
+                   if self.project is not None else ""))
 
     def _say(self, text: str, seconds: float) -> None:
         self.message, self.message_until = text, time.perf_counter() + seconds
@@ -405,11 +416,26 @@ class DigitizeJob(Job):
             step = self.session.update(f"f{number}", data)
             self.step = step
             if step.state == "captured":
+                self._to_project(step.point)
                 text = digitize.captured_text(step.point)
                 self._say(text, 3.0)
                 self.hub.log(text)
                 self.hub.beep(1400, 70)
                 digitize.save_points(self.session, self.points_csv, self.frames_csv)  # saved as you go
+
+    def _to_project(self, point) -> None:
+        """Name the capture after the project's current point and record it there."""
+        from ..project import Capture
+
+        p = self.project
+        if p is None or p.current is None:
+            return
+        point.label = p.current
+        p.record(p.current, Capture([round(float(v), 4) for v in point.xyz], round(point.spread, 4),
+                                    len(point.samples), time.strftime("%Y-%m-%d %H:%M:%S"), self.src.label,
+                                    self.probe_name, self.tip_text, self.points_csv.name))
+        self.hub.log(f"project {p.name}: {point.label} captured; next "
+                     + (p.current or "- every point has a capture"))
 
     def draw(self, source, view: np.ndarray, scale: float) -> None:
         if source.key != self.src.key:
@@ -421,8 +447,14 @@ class DigitizeJob(Job):
         with self.lock:
             step = self.step
             hint = self.message if time.perf_counter() < self.message_until else digitize.hint(step)
+            p = self.project
+            if p is not None and step.state in ("none", "moving") and time.perf_counter() >= self.message_until:
+                hint = (f"touch {p.current} and hold still" if p.current
+                        else "every point has a capture: pick one in the list to capture it again")
             tip_line, points_line = digitize.status_lines(self.session, step)
             numbers = {"tip": tip_line.removeprefix("tip").strip(" :"), "points": points_line.removeprefix("points ")}
+            if p is not None:
+                numbers["next point"] = p.current or "-"
             for p in self.session.points[-5:][::-1]:
                 numbers[p.name] = (f"x {p.xyz[0]:.1f}  y {p.xyz[1]:.1f}  z {p.xyz[2]:.1f}  (spread {p.spread:.2f})"
                                    + (f"  err xy {np.linalg.norm(p.error[:2]):.2f} z {p.error[2]:+.2f}"
@@ -437,6 +469,8 @@ class DigitizeJob(Job):
             dropped = self.session.undo()
             if dropped is None:
                 return ["no point to undo"]
+            if self.project is not None and dropped.label:
+                self.project.drop_last_capture(dropped.label)  # and capture it again next
             digitize.save_points(self.session, self.points_csv, self.frames_csv)
             self._say(f"removed {dropped.name} (point {dropped.number})", 2.5)
         self.hub.beep(500, 150)

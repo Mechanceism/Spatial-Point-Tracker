@@ -50,6 +50,38 @@
     <div id="job-actions" class="buttons"></div>
     <div id="job-title" class="muted">no job running</div>
     <dl id="numbers"></dl>
+    <h2>Project</h2>
+    <div class="buttons">
+      <select id="project-pick" aria-label="Project"></select>
+      <button id="project-new">New</button>
+    </div>
+    <div id="project-body" hidden>
+      <div class="buttons">
+        <button id="project-import">Import CSV</button>
+        <input id="project-file" type="file" accept=".csv,text/csv" hidden>
+        <button id="project-export">Export CSV</button>
+      </div>
+      <div id="project-frame" class="muted"></div>
+      <details id="frame-edit">
+        <summary>Car frame</summary>
+        <div id="frame-form">
+          <label><span>origin</span><select id="frame-origin"></select></label>
+          <label><span>+x point</span><select id="frame-x"></select></label>
+          <label><span>x-y plane point</span><select id="frame-xy"></select></label>
+          <div class="buttons">
+            <button id="frame-set">Use these</button>
+            <button id="frame-ref">Reference board frame</button>
+          </div>
+        </div>
+      </details>
+      <table id="points"><thead><tr><th>point</th><th>x</th><th>y</th><th>z</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="buttons">
+        <button id="point-add">Add point</button>
+        <button id="point-rename">Rename</button>
+        <button id="point-remove">Remove</button>
+      </div>
+      <div class="muted small">Click a point to capture it next (Digitize). A capture of a captured point replaces it; Undo takes it back.</div>
+    </div>
   </aside>
 </main>
 <footer>

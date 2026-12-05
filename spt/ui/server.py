@@ -24,7 +24,9 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from .. import paths
 from ..display import LAYOUTS
+from ..project import Project, list_projects
 from .hub import CameraHub, SourceSpec, list_calibrations
 from .jobs import JOBS
 from .settings import Settings
@@ -51,6 +53,13 @@ class ApiError(Exception):
         self.status = status
 
 
+def _text_arg(body: dict, key: str) -> str:
+    v = body.get(key)
+    if not isinstance(v, str) or not v.strip():
+        raise ApiError(400, f"give {key}")
+    return v
+
+
 class UIServer:
     def __init__(self, hub: CameraHub, screen, port: int = DEFAULT_PORT, token: str | None = None,
                  webcams: Callable[[], list[dict]] = default_webcams, host: str = "127.0.0.1",
@@ -67,6 +76,16 @@ class UIServer:
         self.port = self.httpd.server_address[1]
         self.allowed_hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
         self.allowed_origins = {f"http://{h}" for h in self.allowed_hosts}
+        last = self.settings.get().get("project")
+        if last and (self.projects_root / last / "project.json").exists():
+            try:
+                self.hub.project = Project.load(self.projects_root / last)
+            except Exception as e:  # noqa: BLE001 - a damaged file: start without it
+                self.hub.log(f"project {last}: {e}")
+
+    @property
+    def projects_root(self) -> Path:
+        return Path(paths.PROJECTS)
 
     @property
     def url(self) -> str:
@@ -100,7 +119,21 @@ class UIServer:
     def state(self) -> dict:
         s = self.hub.state()
         s["screen"] = self.screen.state() if self.screen is not None else None
+        s["project"] = self.project_state()
         return s
+
+    def project_state(self) -> dict | None:
+        p = self.hub.project
+        if p is None:
+            return None
+        with p.lock:
+            try:
+                p.transform()
+                frame_error = ""
+            except ValueError as e:
+                frame_error = str(e)
+            return {"name": p.name, "folder": str(p.folder), "frame": p.frame, "frame_text": p.frame_text(),
+                    "frame_error": frame_error, "current": p.current, "points": p.table()}
 
     def options(self) -> dict:
         try:
@@ -114,6 +147,7 @@ class UIServer:
             "phone_lenses": list(PHONE_LENSES),
             "monitors": self.screen.monitors() if self.screen is not None else [],
             "layouts": list(LAYOUTS),
+            "projects": list_projects(self.projects_root),
             "jobs": [{"name": j.name, "title": j.title, "ready": True, "fields": j.fields()} for j in JOBS.values()]
                     + [{"name": n, "title": t, "ready": False} for n, t in COMING_JOBS],
         }
@@ -169,11 +203,67 @@ class UIServer:
             for line in lines:
                 hub.log(f"{job.name}: {line}")
             return {"lines": lines}
+        if path.startswith("/api/project/"):
+            return self.project_command(path[len("/api/project/"):], body)
         if path == "/api/shutdown":
             hub.log("quitting")
             threading.Thread(target=self.shutdown, name="ui-shutdown", daemon=True).start()
             return {}
         raise ApiError(404, f"no command {path}")
+
+    def project_command(self, what: str, body: dict) -> dict:
+        """/api/project/<what>: new, open, close, import, add, remove, rename, select, frame, export."""
+        hub = self.hub
+        if what == "new":
+            p = Project.create(_text_arg(body, "name"), self.projects_root)
+            hub.project = p
+            self.settings.project_opened(p.name)
+            hub.log(f"project {p.name}: created ({p.folder})")
+            return {}
+        if what == "open":
+            name = _text_arg(body, "name")
+            if name not in list_projects(self.projects_root):
+                raise ApiError(404, f"no project {name}")
+            hub.project = Project.load(self.projects_root / name)
+            self.settings.project_opened(name)
+            hub.log(f"project {name}: opened")
+            return {}
+        if what == "close":
+            hub.project = None
+            self.settings.project_opened(None)
+            return {}
+        p = hub.project
+        if p is None:
+            raise ApiError(400, "no project open")
+        if what == "import":
+            added = p.import_csv(_text_arg(body, "csv"))
+            hub.log(f"project {p.name}: imported {len(added)} points" + (f" ({', '.join(added[:6])}"
+                                                                          + (", ..." if len(added) > 6 else "") + ")" if added else ""))
+            return {"added": added}
+        if what == "add":
+            p.add_point(_text_arg(body, "name"), str(body.get("group") or ""))
+            return {}
+        if what == "remove":
+            p.remove_point(_text_arg(body, "name"))
+            return {}
+        if what == "rename":
+            p.rename_point(_text_arg(body, "name"), _text_arg(body, "new"))
+            return {}
+        if what == "select":
+            p.select(body.get("name") or None)
+            return {}
+        if what == "frame":
+            if body.get("origin"):
+                p.set_frame(_text_arg(body, "origin"), _text_arg(body, "x"), _text_arg(body, "xy"))
+            else:
+                p.set_frame(None)
+            hub.log(f"project {p.name}: frame {p.frame_text()}")
+            return {}
+        if what == "export":
+            out = p.export_csv()
+            hub.log(f"project {p.name}: exported {out}")
+            return {"path": str(out)}
+        raise ApiError(404, f"no project command {what}")
 
 
 def _bind(host: str, port: int) -> ThreadingHTTPServer:

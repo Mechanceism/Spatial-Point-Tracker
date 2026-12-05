@@ -1,0 +1,74 @@
+# Projects
+
+A project is the list of points to capture on one object (a car, a suspension, a
+part), their captures, and the coordinate frame the results are given in. It lives in
+`output/projects/<name>/`:
+
+```
+output/projects/<name>/
+  project.json                   point list, captures, car frame, next point
+  digitize_<time>.csv            each Digitize session's points (+ _frames.csv: every frame)
+  <name>_points_<time>.csv       exports
+```
+
+## Point lists (CSV)
+
+The format other programs use to hand SPT a list of points (Suspension-Calculator
+included). A header row, then one point per row:
+
+```
+name,group,x,y,z
+fl_upper_ball_joint,front left,1520.0,640.0,410.0
+fl_lower_ball_joint,front left,,,
+```
+
+- `name` (required, unique): the point's name in exports.
+- `group` (optional): shown as a heading in the list (front left, rear right, ...).
+- `x`, `y`, `z` (optional, mm, in the project's frame): a nominal position; exports then
+  give each capture's deviation from it.
+
+Importing skips names that are already in the project.
+
+## Capturing (browser UI)
+
+1. Project panel: pick a project or **New**; **Import CSV** a point list, or **Add
+   point** by hand.
+2. Run **Digitize** (one calibrated camera, the reference board fixed to the object).
+   The hint says which point to touch; each capture is recorded under that name and
+   the next point without a capture comes up.
+3. Click any point in the list to capture it next. Capturing a point again replaces the
+   position used (earlier captures stay in the file); **Undo last point** takes the
+   last capture back.
+
+Captures are stored as measured, in the **reference board's frame**, with their spread,
+time, camera, probe and tip (`ball r5`: the position is the ball's centre). **The
+reference board must not move relative to the object while a project is captured**: a
+moved board is a different frame, and the points no longer fit together.
+
+## Coordinate frame
+
+By default the results are in the reference board's frame. A **car frame** is set from
+three captured points (3-2-1), in the Project panel's *Car frame*:
+
+- **origin**: the frame's origin;
+- **+x point**: a point along +x from the origin;
+- **x-y plane point**: any point in the x-y plane on the +y side.
+
+z = x cross (plane point - origin): right-handed, mm. The table and the exports switch
+to the car frame once those three points have captures; changing the frame never
+changes the captures themselves.
+
+## Export
+
+**Export CSV** writes `<name>_points_<time>.csv` in the project folder:
+
+`name, group, x, y, z, spread_mm, captures, frame, nominal_x, nominal_y, nominal_z,
+dev_x, dev_y, dev_z`
+
+in the project's frame (`frame` says which), mm. Uncaptured points have empty
+positions.
+
+## Later
+
+Derived points (midpoints, hole-rim circle fits, ball-joint sphere fits), OBJ / Fusion
+360 exports, moving the reference board during a project (re-registration).

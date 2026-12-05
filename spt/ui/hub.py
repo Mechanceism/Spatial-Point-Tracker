@@ -114,6 +114,7 @@ class CameraHub:
         self.beep = beep or (lambda freq, ms: None)
         self.sources: dict[str, Source] = {}
         self.job = None  # spt.ui.jobs.Job
+        self.project = None  # spt.project.Project: Digitize captures into it when open
         self._lock = threading.RLock()
         self._log: deque[tuple[int, float, str]] = deque(maxlen=500)
         self._log_id = 0

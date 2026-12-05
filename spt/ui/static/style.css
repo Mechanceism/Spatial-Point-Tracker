@@ -104,3 +104,18 @@ svg.eye { width: 16px; height: 16px; display: block; }
 .eye-btn.off:not(.bare) { color: var(--warn); border-color: var(--warn); border-style: dashed; }
 #job-board { margin: 4px 0 6px; }
 #job-board .suggest { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+#points td.sel-cell, #points th.sel-cell { width: 20px; padding: 0 2px; }
+#points td.x-cell { width: 22px; padding: 0; text-align: center; }
+#points .row-x { background: none; border: none; color: var(--muted); padding: 0 4px; }
+#points .row-x:hover { color: var(--bad); }
+#points td.coord { text-align: right; }
+#points td.waiting { color: var(--warn); font-style: italic; }
+#points td.conf { white-space: nowrap; font-size: 12px; }
+#points td.conf .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+#points td.conf.lvl-high .dot { background: var(--ok); }
+#points td.conf.lvl-medium .dot { background: var(--warn); }
+#points td.conf.lvl-low .dot { background: var(--bad); }
+#points td.conf.lvl-typed .dot { background: var(--accent); }
+#points th:nth-child(4), #points th:nth-child(5), #points th:nth-child(6) { text-align: right; }
+#points td.coord input.rename { width: 5.5em; text-align: right; }
+#points th:nth-child(7), #points td.conf { padding-left: 10px; }

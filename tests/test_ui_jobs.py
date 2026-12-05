@@ -3,6 +3,7 @@ hub's reader threads would)."""
 
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 from synth import K, SIZE
@@ -512,12 +513,7 @@ def test_add_point_here_records_where_the_tip_is_now(out):
     lines = job.action("add")
     assert lines[0].startswith("captured P1") and len(project.point("P1").captures) == 1
     assert project.point("P1").captures[0].frames == 3 and project.point("waiting").captures == []
-    # Without the board, measuring from the board can't place it: refused, nothing added.
     R, t = look_at(np.zeros(3), 10, -10, 480)
-    job.process(hub.sources["cam"], 10, render([(probe.board, R, t)], px_per_mm=10))
-    with pytest.raises(ValueError, match="reference board isn't in view"):
-        job.action("add")
-    assert [p.name for p in project.points] == ["waiting", "P1"]
     # Measuring from the camera, no board is needed.
     cam_project = Project.create("here cam", out / "projects")
     hub.project = cam_project
@@ -585,3 +581,84 @@ def test_calibrate_takes_the_board_screens_board_automatically(out, tmp_path):
     assert CalibrateJob.screen_layout == "calib" and CalibrateJob.fields()[1]["default"] == ""
     hub.screen_state = lambda: None
     assert board_scene(hub, "") is None
+
+
+def _scene_with_and_without_board(target_xyz):
+    """The same camera and wand, with the reference board in view and hidden."""
+    from synth import look_at, render, rot
+    from test_digitize import REF, TIP
+
+    from spt.pose import Pose
+
+    R, t = look_at(np.array([130.0, 60.0, 0.0]), 10, -10, 520)
+    ref = Pose(R, t)
+    probe_in_ref = Pose(rot(0, 0, 0), np.asarray(target_xyz, float) - TIP)
+    probe = ref.compose(probe_in_ref)
+    board = calibrated_probe().board
+    return (render([(REF, ref.R, ref.t), (board, probe.R, probe.t)], px_per_mm=10),
+            render([(board, probe.R, probe.t)], px_per_mm=10))
+
+
+def test_a_point_without_the_board_waits_and_joins_when_it_is_back(out):
+    from spt.project import Project
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    project = Project.create("waiting", out / "projects")
+    hub.project = project
+    job = DigitizeJob({"probe": str(probe_file), "scene": "printed"})
+    job.start(hub)
+    _, target = next(iter(SCENE.target_points().items()))
+    with_board, without = _scene_with_and_without_board(target)
+    for n in range(4):
+        job.process(hub.sources["cam"], n, with_board)
+    job.action("add")  # with the board: P1, the reference
+    reference_xyz = project.point("P1").xyz
+    for n in range(4, 10):  # the board is covered; the camera stays put
+        job.process(hub.sources["cam"], n, without)
+    st = job.state()
+    assert [a["name"] for a in st["actions"]] == ["add", "auto", "undo"]
+    assert "saved in camera coordinates" in job.action("add")[0]
+    st = job.state()
+    assert st["numbers"]["waiting for the board"] == "P2" and "don't move the camera" in st["hint"]
+    join = next(a for a in st["actions"] if a["name"] == "join")
+    assert join["disabled"] is True  # not until the board is back
+    row = next(r for r in project.table() if r["name"] == "P2")
+    assert row["xyz"] is None and row["waiting_xyz"] is not None  # camera coordinates, shown apart
+    assert project.base_frame() == "reference"  # the waiting capture doesn't change it
+    for n in range(10, 16):
+        job.process(hub.sources["cam"], n, with_board)
+    st = job.state()
+    assert "camera check" in st["numbers"] and "board 0.0 mm" in st["numbers"]["camera check"]
+    assert not next(a for a in st["actions"] if a["name"] == "join")["disabled"]
+    assert "joined P2" in job.action("join")[0]
+    cap = project.point("P2").capture
+    assert cap.joined and not cap.pending and cap.frame == "reference"
+    assert np.allclose(cap.xyz, reference_xyz, atol=1.0)  # where the board says the tip was
+    assert project.table()[1]["confidence"]["level"] in ("medium", "low")  # joined: never high
+    assert project.waiting_points() == []
+    # Discard throws a waiting capture away.
+    for n in range(16, 20):
+        job.process(hub.sources["cam"], n, without)
+    job.action("add")
+    assert job.action("discard")[0].startswith("discarded")
+    assert project.point("P3").captures == [] and project.waiting_points() == []
+
+
+def test_the_camera_check_sees_a_moved_picture(out):
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    job = DigitizeJob({"probe": str(probe_file)})
+    job.start(hub)
+    rng = np.random.default_rng(3)
+    img = cv2.GaussianBlur(rng.integers(0, 255, (SIZE[1], SIZE[0])).astype(np.uint8), (0, 0), 6)
+    job.process(hub.sources["cam"], 1, img)
+    job.wait_since = (job.small.copy(), None)
+    job.process(hub.sources["cam"], 2, img)
+    text, still = job.camera_check()
+    assert still and "shifted 0.0 px" in text
+    job.process(hub.sources["cam"], 3, np.roll(img, 30, axis=1))  # the camera turned a little
+    text, still = job.camera_check()
+    assert not still and abs(float(text.split("shifted ")[1].split(" px")[0]) - 30) < 3

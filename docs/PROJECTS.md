@@ -34,9 +34,9 @@ Importing skips names that are already in the project.
 1. Project panel: pick a project or **New**. Optionally **Import CSV** a point list.
 2. Run **Digitize** (one calibrated camera, the reference board fixed to the object;
    with the board screen, leave *reference board* on automatic so its real size is
-   used). **Add point** records a new point (P1, P2, ...; double-click a name to rename
-   it) where the wand's tip is now. Holding still also captures: the point the hint
-   names (from an imported list), or with none waiting a new P1, P2, ...
+   used). **Add point** records a new point (P1, P2, ...) where the wand's tip is now.
+   With auto-capture on, holding still also captures: the point the hint names (from an
+   imported list), or with none waiting a new P1, P2, ...
 3. The view shows the tip and the captured points where they are in space (the points
    need the reference board in view; Preview shows them too); the eye
    beside a point hides it from the view (kept in project.json), the one in the list's
@@ -44,6 +44,38 @@ Importing skips names that are already in the project.
 4. Click any point in the list to capture it next. Capturing a point again replaces the
    position used (earlier captures stay in the file); **Undo last point** takes the
    last capture back.
+5. Editing the list: double-click a name to rename it, or x / y / z to type a value (in
+   the project's frame; saved as a *typed* capture, the other two kept). The ✕ removes a
+   point; tick several and **Delete selected** removes them together (a point of the
+   3-point frame can't be removed: change the frame first).
+
+### Confidence
+
+Each point shows how far to trust it: a dot and ±the tip's RMS scatter over the frames
+averaged (repeatability, not the whole error; hover for frames and notes).
+
+| level | when |
+|---|---|
+| high (green) | scatter ≤ 0.5 mm, 3 frames or more |
+| medium (amber) | scatter ≤ 1.5 mm; or a joined point (see below) that would be high |
+| low (red) | more scatter, or fewer than 3 frames |
+| typed (blue) | typed in by hand |
+
+### The board out of view: waiting points
+
+Measuring from the board, **Add point** with the board out of view (the wand in view)
+keeps the point in the camera's coordinates, *waiting*, and warns: **don't move the
+camera**. The list shows it in italics with its camera coordinates; the view draws it as
+"(waiting)". When the board is back in view, Digitize shows a **camera check**: how far
+the board's pose moved from just before the first waiting point (still: ≤ 3 mm and
+≤ 0.5°) and how far the whole picture shifted (≤ 4 px). Then:
+
+- **Camera didn't move: join** brings every waiting point into the board's frame using
+  the board's pose now. A joined point is marked so (its confidence is at most medium).
+- **Discard** drops the waiting captures (the points stay, uncaptured).
+
+Joining is only right if neither the camera nor the board moved while the points
+waited: the check helps, but it can't see a camera that moved and came back.
 
 ### Measured from the board, or from the camera
 
@@ -95,3 +127,6 @@ positions.
 
 Derived points (midpoints, hole-rim circle fits, ball-joint sphere fits), OBJ / Fusion
 360 exports, moving the reference board during a project (re-registration).
+Re-referencing (user idea, 2026-12-05): move the selected points, or all of them, by
+touching a chosen point's new location with the wand (a translation; with three points,
+a full move).

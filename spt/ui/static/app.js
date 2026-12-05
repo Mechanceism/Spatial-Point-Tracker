@@ -271,11 +271,11 @@ function render(s) {
   // The job's own buttons (e.g. Undo last point), only while it runs.
   const actions = (job && job.actions) || [];
   const box = $("job-actions");
-  const sig = actions.map((a) => a.name + ":" + a.label).join(",");
+  const sig = actions.map((a) => a.name + ":" + a.label + ":" + !!a.disabled).join(",");
   if (box.dataset.sig !== sig) {
     box.dataset.sig = sig;
     box.replaceChildren(...actions.map((a) => el("button", {
-      class: a.pressed ? "ready" : "",
+      class: a.pressed ? "ready" : "", disabled: !!a.disabled,
       onclick: (ev) => busy(ev.target, () => post("/api/job/action", { action: a.name })),
     }, a.label)));
   }
@@ -554,7 +554,8 @@ function renderBoardLine(s) {
 // -- project -------------------------------------------------------------------------------
 let projectSig = null;
 let frameSig = null;
-let renaming = null; // the point whose name is being edited in the table
+let renaming = null; // the point whose name or coordinate is being edited in the table
+const selected = new Set(); // ticked points (Delete selected)
 let tableSig = null; // the table is rebuilt only when what it shows changes (keeps clicks)
 
 function fillProjectPick(current) {
@@ -600,7 +601,12 @@ function renderProject(p) {
     $("eye-all-cell").append(allEye);
   }
   setEye(allEye, allOn, "all points");
-  const tsig = JSON.stringify([p.points, p.current, allOn]);
+  const have = new Set(p.points.map((x) => x.name));
+  for (const n of [...selected]) if (!have.has(n)) selected.delete(n);
+  $("sel-all").checked = selected.size > 0 && selected.size === have.size;
+  $("point-delete").disabled = selected.size === 0;
+  $("point-delete").textContent = selected.size ? `Delete selected (${selected.size})` : "Delete selected";
+  const tsig = JSON.stringify([p.points, p.current, allOn, [...selected]]);
   if (tsig === tableSig) return;
   tableSig = tsig;
   const body = $("points").querySelector("tbody");
@@ -609,13 +615,45 @@ function renderProject(p) {
   for (const pt of p.points) {
     if (pt.group && pt.group !== group) {
       group = pt.group;
-      rows.push(el("tr", { class: "group" }, el("td", { colspan: "6" }, group)));
+      rows.push(el("tr", { class: "group" }, el("td", { colspan: "8" }, group)));
     }
-    const xyz = pt.xyz || [null, null, null];
-    const dev = pt.deviation_mm ? Math.hypot(...pt.deviation_mm).toFixed(2) + " off" : "";
-    const status = pt.captures ? (pt.captures > 1 ? `x${pt.captures} ` : "") + "\u2713 " + dev : "";
-    const nameCell = el("td", { title: "double-click to rename" }, pt.name);
-    nameCell.addEventListener("dblclick", (ev) => { ev.stopPropagation(); startRename(nameCell, pt.name); });
+    const waiting = !pt.xyz && pt.waiting_xyz;
+    const xyz = pt.xyz || pt.waiting_xyz || [null, null, null];
+    const nameCell = el("td", { class: "name-cell", title: "double-click to rename" }, pt.name);
+    nameCell.addEventListener("dblclick", (ev) => {
+      ev.stopPropagation();
+      startEdit(nameCell, pt.name, (v) => post("/api/project/rename", { name: pt.name, new: v }));
+    });
+    const coordCells = xyz.map((v, i) => {
+      const td = el("td", { class: "coord" + (waiting ? " waiting" : ""),
+        title: waiting ? "camera coordinates: waiting for the board (join it in Digitize)" : "double-click to type a value" },
+        v === null ? "" : v.toFixed(1));
+      if (!waiting) {
+        td.addEventListener("dblclick", (ev) => {
+          ev.stopPropagation();
+          startEdit(td, v === null ? "" : v.toFixed(3),
+            (val) => post("/api/project/set", { name: pt.name, axis: "xyz"[i], value: val }));
+        });
+      }
+      return td;
+    });
+    const c = pt.confidence;
+    const confCell = waiting
+      ? el("td", { class: "conf waiting", title: "taken without the board: don't move the camera, then join it" }, "waiting")
+      : el("td", { class: "conf " + (c ? "lvl-" + c.level : ""), title: c ? c.detail : "" },
+        c ? el("span", { class: "dot" }) : "", c ? " " + c.text : "");
+    const box = el("input", { type: "checkbox", "aria-label": "select " + pt.name });
+    box.checked = selected.has(pt.name);
+    box.addEventListener("click", (ev) => ev.stopPropagation());
+    box.addEventListener("change", () => {
+      if (box.checked) selected.add(pt.name); else selected.delete(pt.name);
+      if (state) renderProject(state.project);
+    });
+    const del = el("button", { class: "row-x", title: "remove " + pt.name }, "\u2715");
+    del.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      post("/api/project/remove", { name: pt.name }).catch(() => {});
+    });
     const eye = el("button", { class: "eye-btn bare" });
     setEye(eye, !pt.hidden, pt.name);
     eye.addEventListener("click", (ev) => {
@@ -624,23 +662,25 @@ function renderProject(p) {
     });
     const tr = el("tr", { class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "")
                           + (pt.hidden || !allOn ? " hidden-pt" : "") },
-      el("td", { class: "eye-cell" }, eye), nameCell, ...xyz.map((v) => el("td", {}, v === null ? "" : v.toFixed(1))), el("td", {}, status));
+      el("td", { class: "sel-cell" }, box), el("td", { class: "eye-cell" }, eye), nameCell, ...coordCells, confCell,
+      el("td", { class: "x-cell" }, del));
     tr.addEventListener("click", () => post("/api/project/select", { name: pt.name }).catch(() => {}));
     rows.push(tr);
   }
   body.replaceChildren(...rows);
 }
 
-function startRename(cell, name) {
-  renaming = name;
-  const input = el("input", { type: "text", value: name, class: "rename", "aria-label": "point name" });
+// Edit a cell in place (a name or a coordinate): Enter or leaving it saves, Esc cancels.
+function startEdit(cell, value, save) {
+  renaming = { value }; // truthy even for an empty coordinate
+  const input = el("input", { type: "text", value, class: "rename", "aria-label": "new value" });
   let done = false;
-  const finish = async (save) => {
+  const finish = async (keep) => {
     if (done) return;
     done = true;
     const nw = input.value.trim();
     try {
-      if (save && nw && nw !== name) await post("/api/project/rename", { name, new: nw });
+      if (keep && nw && nw !== value) await save(nw);
     } catch (e) { /* logged */ }
     renaming = null;
     tableSig = null;
@@ -681,19 +721,18 @@ function wireProject() {
   $("frame-set").onclick = (ev) => busy(ev.target, () => post("/api/project/frame", {
     origin: $("frame-origin").value, x: $("frame-x").value, xy: $("frame-xy").value }));
   $("frame-ref").onclick = (ev) => busy(ev.target, () => post("/api/project/frame", { origin: null }));
-  const current = () => state && state.project && state.project.current;
   $("point-add").onclick = (ev) => busy(ev.target, () => post("/api/project/add", {}));
-  $("point-rename").onclick = () => {
-    const name = current();
-    if (!name) return log("pick a point in the list first");
-    const row = $("points").querySelector("tr.current td:nth-child(2)");
-    if (row) startRename(row, name);
+  $("point-delete").onclick = (ev) => {
+    const names = [...selected];
+    if (!names.length) return;
+    busy(ev.target, async () => { await post("/api/project/remove", { names }); selected.clear(); });
   };
-  $("point-remove").onclick = (ev) => {
-    const name = current();
-    if (!name) return log("pick a point in the list first");
-    busy(ev.target, () => post("/api/project/remove", { name }));
-  };
+  $("sel-all").addEventListener("change", (ev) => {
+    const pts = (state && state.project && state.project.points) || [];
+    selected.clear();
+    if (ev.target.checked) for (const x of pts) selected.add(x.name);
+    if (state) renderProject(state.project);
+  });
 }
 
 window.addEventListener("DOMContentLoaded", async () => {

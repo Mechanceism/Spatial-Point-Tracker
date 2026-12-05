@@ -70,7 +70,12 @@ board screen.
   printed one; or pick printed, or a layout. The log says the square size used. **The
   size must be right**: a wrong size makes every point move as the camera moves. Press
   **Add point here** (also the Project panel's **Add point**) to record a new point
-  where the tip is now (the average of the frames since it last moved). **Auto-capture**
+  where the tip is now (the average of the frames since it last moved). Without the
+  board in view (but the wand in view, a project open) the point is kept in camera
+  coordinates, **waiting**: don't move the camera; when the board is back, Digitize shows
+  a camera check (the board's pose then and now, and how far the whole picture shifted)
+  and **Camera didn't move: join** brings the waiting points in, or **Discard** drops them.
+  **Auto-capture**
   (off by default; a setting, and a button to switch it while running) also records a
   point whenever the tip is held still. Fit limits: the reference board 1.0 px, the wand
   2.0 px (its marker corners fit to ~0.8 px, more while moving). The overlay and the live
@@ -98,8 +103,11 @@ board screen.
 - **Project panel:** pick or create a project, import a point list (CSV), and Digitize
   captures into it by name, point after point; click a point to capture it (again),
   set a 3-point frame from three captured points, export CSV. No names needed: Add point
-  and captures with no point waiting make P1, P2, ...; double-click a name to rename
-  it. The panel says when Digitize isn't running. See [PROJECTS.md](PROJECTS.md).
+  and captures with no point waiting make P1, P2, ... Each row: a tick box, the eye,
+  the name (double-click to rename), x / y / z (double-click to type a value), the
+  confidence (a dot and the tip's scatter; hover for details) and an ✕ to remove it.
+  Tick several (or the header box for all) and **Delete selected**. Waiting points show
+  their camera coordinates in italics. The panel says when Digitize isn't running. See [PROJECTS.md](PROJECTS.md).
 - **Remembered between runs** (`output/ui/settings.json`, written by the program as
   commands succeed): the cameras open last (a **Reopen** button when none is open; the
   phone's camera never starts by itself), the board screen's monitor, layout and
@@ -162,7 +170,7 @@ API (all JSON; POST needs the page's Origin):
 | `POST /api/job/start` | `{"name": "pivot", "options": {"probe": "...", "tip": "ball"}}` (fields in `/api/options`) |
 | `POST /api/job/stop` | `{"save": true}` -> `{"lines": [...]}` |
 | `POST /api/job/action` | `{"action": "undo"}` (the running job's `actions`) -> `{"lines": [...]}` |
-| `POST /api/project/<what>` | `new` / `open` `{"name"}`, `close`, `import` `{"csv": text}`, `add` `{"name", "group"}`, `rename` `{"name", "new"}`, `remove` / `select` `{"name"}`, `frame` `{"origin", "x", "xy"}` (origin null = reference board), `export` -> `{"path"}` |
+| `POST /api/project/<what>` | `new` / `open` `{"name"}`, `close`, `import` `{"csv": text}`, `add` `{"name", "group"}`, `rename` `{"name", "new"}`, `remove` `{"name"}` or `{"names": [...]}`, `select` `{"name"}`, `set` `{"name", "axis", "value"}` (a typed coordinate, project frame), `frame` `{"origin", "x", "xy"}` (origin null = reference board), `export` -> `{"path"}` |
 | `POST /api/shutdown` | `{}` |
 
 # Design

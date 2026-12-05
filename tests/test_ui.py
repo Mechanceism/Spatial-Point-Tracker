@@ -419,7 +419,20 @@ def test_project_commands(server, tmp_path, monkeypatch):
     status, _, body = request(server, "POST", "/api/project/export", {})
     assert status == 200 and json.loads(body)["path"].endswith(".csv")
     assert request(server, "POST", "/api/project/remove", {"name": "fl_upper"})[0] == 200
-    opts = json.loads(request(server, "GET", "/api/options")[2])
+    # Typing a coordinate (double-click in the list): a typed capture, the others kept at 0.
+    assert request(server, "POST", "/api/project/set", {"name": "left", "axis": "y", "value": "12.5"})[0] == 200
+    status, _, body = request(server, "POST", "/api/project/set", {"name": "left", "axis": "y", "value": "abc"})
+    assert status == 400 and b"type a number" in body
+    row = next(p for p in json.loads(request(server, "GET", "/api/state")[2])["project"]["points"]
+               if p["name"] == "left")
+    assert row["xyz"] == [0, 12.5, 0] and row["confidence"]["level"] == "typed"
+    # Delete selected: several at once.
+    request(server, "POST", "/api/project/add", {"name": "a1"})
+    request(server, "POST", "/api/project/add", {"name": "a2"})
+    assert request(server, "POST", "/api/project/remove", {"names": ["a1", "a2"]})[0] == 200
+    names = [p["name"] for p in json.loads(request(server, "GET", "/api/state")[2])["project"]["points"]]
+    assert names == ["origin", "front", "left"]
+    opts =json.loads(request(server, "GET", "/api/options")[2])
     assert opts["projects"] == ["My part"]
     assert json.loads(request(server, "GET", "/api/settings")[2])["project"] == "My part"
     # The overlay's eyes (all points, the tip): in the state and remembered.

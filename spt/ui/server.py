@@ -302,7 +302,18 @@ class UIServer:
                 raise ApiError(400, "start Digitize: Add point records where the wand's tip is")
             return {"lines": job.add_here()}
         if what == "remove":
-            p.remove_point(_text_arg(body, "name"))
+            names = body.get("names")
+            if isinstance(names, list) and names and all(isinstance(n, str) for n in names):
+                p.remove_points(names)
+            else:
+                p.remove_point(_text_arg(body, "name"))
+            return {}
+        if what == "set":
+            try:
+                value = float(body.get("value"))
+            except (TypeError, ValueError):
+                raise ApiError(400, "type a number") from None
+            p.set_coordinate(_text_arg(body, "name"), _text_arg(body, "axis"), value)
             return {}
         if what == "rename":
             p.rename_point(_text_arg(body, "name"), _text_arg(body, "new"))

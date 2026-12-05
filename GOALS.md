@@ -50,7 +50,9 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
    Calibrate camera and projects not yet (smoothing 8 frames, wand fit 2 px, auto-capture off by default
    + toggle, board auto per job, NaN guard: a NaN capture froze the page. Test 1 points moved with the camera: board screen
    measure layout is 24.48 mm squares, Digitize assumed 30 mm; now automatic. Add point = record
-   where the tip is now. Digitize "measure from: the camera" + live tip xyz
+   where the tip is now; without the board the point waits in camera coordinates and joins
+   when the board is back (camera check); point list: confidence, ✕, double-click to edit
+   name / x / y / z, Delete selected. Test 1 P2-P11 are test points (user: no repair). Digitize "measure from: the camera" + live tip xyz
    without the board (user chose both); resizable panes, views fit; points in Preview;
    first try showed no points: no reference board was in view; jobs grouped with descriptions; Digitize overlay
    of the tip and points with eye toggles; first project try: fixed no-car wording, no
@@ -170,6 +172,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - [x] Project file: named points, point lists from other programs (CSV, docs/PROJECTS.md),
       3-point coordinate frame; capture by name in the UI's Digitize
 - [ ] Derived points: midpoint, circle fit (hole rim), sphere fit (ball joints)
+- [ ] Re-reference points (user idea, 2026-12-05): move the selected or all points by
+      touching a chosen point's new location with the wand
 - [ ] Exports: CSV (done for points), OBJ (Blender), Fusion 360; explicit axes and units
 - [ ] Body lines: traced chains of points; surfaces are built in CAD, not here
 - [ ] Scan alignment: scale / align imported 3D scans to probed points (similarity

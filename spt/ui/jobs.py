@@ -482,6 +482,9 @@ class DigitizeJob(Job):
         n = _num(o, "smooth", int) if o.get("smooth") not in (None, "") else SMOOTH_FRAMES
         self.smooth_ref, self.smooth_probe = PoseSmoother(n), PoseSmoother(n)
         self.ref_s = self.probe_s = None  # the steadied poses (overlay, live numbers)
+        self.board_seen = None  # the steadied board pose last seen (to check the camera stayed put)
+        self.small = None  # the latest picture, small (to check the camera stayed put)
+        self.wait_since = None  # (small picture, board pose) when the first waiting point was taken
         self.base = f"camera: {self.src.label}" if self.camera_frame else "reference"
         if not self.camera_frame:
             hub.log(f"digitize: reference board squares {self.session.reference.square_mm:.3f} mm")
@@ -520,6 +523,12 @@ class DigitizeJob(Job):
             self.step = step
             self.ref_s = self.smooth_ref.update(self.session.last_ref)
             self.probe_s = self.smooth_probe.update(self.session.last_probe)
+            if self.ref_s is not None:
+                self.board_seen = self.ref_s
+            if isinstance(data, np.ndarray) and data.ndim == 2:
+                h, w = data.shape
+                self.small = cv2.resize(data, (CHECK_WIDTH, round(CHECK_WIDTH * h / w)),
+                                        interpolation=cv2.INTER_AREA).astype(np.float32)
             if step.state == "captured":
                 try:
                     self._to_project(step.point)
@@ -557,10 +566,14 @@ class DigitizeJob(Job):
             return
         overlay = getattr(self.hub, "overlay", {})
         points = self.project.overlay_points() if self.project is not None else None
+        waiting = self.project.waiting_points() if self.project is not None else []
         with self.lock:
             digitize.draw(view, self.session, self.step, scale, points=points,
                           show_points=overlay.get("points", True), show_tip=overlay.get("tip", True),
                           ref_pose=self.ref_s, probe_pose=self.probe_s)
+            if waiting and overlay.get("points", True):  # camera coordinates: no board needed
+                digitize.draw_points(view, self.src.calib, digitize.CAMERA,
+                                     [(f"{n} (waiting)", xyz, True) for n, xyz in waiting], scale)
 
     def state(self) -> dict:
         with self.lock:
@@ -585,6 +598,19 @@ class DigitizeJob(Job):
                 numbers["tip, camera frame (not recorded)"] = f"x {t[0]:7.1f}  y {t[1]:7.1f}  z {t[2]:6.1f} mm"
             if p is not None:
                 numbers["next point"] = p.current or "-"
+                waiting_pts = p.waiting_points()
+                if waiting_pts:
+                    numbers["waiting for the board"] = ", ".join(n for n, _ in waiting_pts)
+                    if self.session.last_ref is None:
+                        hint = (f"don't move the camera: {len(waiting_pts)} point(s) wait for the board "
+                                "to come back into view")
+                    else:
+                        check, still = self.camera_check()
+                        numbers["camera check"] = check + ("  - looks still" if still else "  - THE CAMERA SEEMS TO HAVE MOVED")
+                        if time.perf_counter() >= self.message_until:
+                            hint = ("the board is back: if the camera didn't move, press 'Camera didn't move: join'"
+                                    if still else "the camera seems to have moved: discard the waiting points, "
+                                    "or join them only if you are sure it did not")
             for p in self.session.points[-5:][::-1]:
                 numbers[p.name] = (f"x {p.xyz[0]:.1f}  y {p.xyz[1]:.1f}  z {p.xyz[2]:.1f}  (spread {p.spread:.2f})"
                                    + (f"  err xy {np.linalg.norm(p.error[:2]):.2f} z {p.error[2]:+.2f}"
@@ -592,6 +618,11 @@ class DigitizeJob(Job):
         auto = self.session.auto_capture
         actions = [self.actions[0], {"name": "auto", "label": f"Auto-capture: {'on' if auto else 'off'}",
                                      "pressed": auto}, self.actions[1]]
+        n_wait = len(self.project.waiting_points()) if self.project is not None else 0
+        if n_wait:
+            actions += [{"name": "join", "label": f"Camera didn't move: join {n_wait}",
+                         "disabled": self.session.last_ref is None},
+                        {"name": "discard", "label": f"Discard {n_wait} waiting"}]
         return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers, "done": False,
                 "actions": actions}
 
@@ -599,6 +630,9 @@ class DigitizeJob(Job):
         """Add a new point where the wand's tip is now (no holding still needed)."""
         with self.lock:
             step = self.step
+            if (step.sample is None and step.reason == "reference board not found" and not self.camera_frame
+                    and self.project is not None and self.session.last_probe is not None):
+                return self._add_waiting()
             if step.sample is None:
                 raise ValueError(digitize.MISSING.get(step.reason, step.reason or "the wand isn't in view"))
             point = self.session.capture_now()
@@ -619,9 +653,72 @@ class DigitizeJob(Job):
             digitize.save_points(self.session, self.points_csv, self.frames_csv)
             return [text]
 
+    def _add_waiting(self) -> list[str]:
+        """The board is out of view: keep the tip in camera coordinates, waiting to be
+        joined when the board is back (the camera must not move meanwhile)."""
+        from ..project import Capture
+
+        poses = list(self.smooth_probe.poses) or [self.session.last_probe]
+        tips = np.array([q.apply(self.session.tip_offset) for q in poses])
+        xyz = tips.mean(axis=0)
+        spread = float(np.sqrt(np.mean(np.sum((tips - xyz) ** 2, axis=1))))
+        p = self.project
+        name = p.add_point().name
+        p.select(name)
+        p.record(name, Capture([round(float(v), 4) for v in xyz], round(spread, 4), len(tips),
+                               time.strftime("%Y-%m-%d %H:%M:%S"), self.src.label, self.probe_name, self.tip_text,
+                               self.points_csv.name, self.session.reference.square_mm,
+                               f"camera: {self.src.label}", pending=True))
+        if self.wait_since is None:
+            self.wait_since = (None if self.small is None else self.small.copy(), self.board_seen)
+        text = (f"{name} saved in camera coordinates (the board isn't in view): don't move the camera; "
+                "join it when the board is back")
+        self._say(text, 6.0)
+        self.hub.log(f"digitize: {text}")
+        self.hub.beep(900, 120)
+        return [text]
+
+    def camera_check(self) -> tuple[str, bool]:
+        """Has the camera moved since the first waiting point? The board's pose then and
+        now (when it was seen just before), and how far the whole picture shifted."""
+        parts, still = [], True
+        snap, before = self.wait_since or (None, None)
+        if before is not None and self.ref_s is not None:
+            d = float(np.linalg.norm(self.ref_s.t - before.t))
+            turn = float(np.degrees(np.arccos(np.clip((np.trace(before.R.T @ self.ref_s.R) - 1) / 2, -1, 1))))
+            parts.append(f"board {d:.1f} mm / {turn:.2f} deg from before")
+            still &= d <= STILL_MM and turn <= STILL_DEG
+        if snap is not None and self.small is not None and snap.shape == self.small.shape:
+            window = cv2.createHanningWindow((snap.shape[1], snap.shape[0]), cv2.CV_32F)
+            (dx, dy), _ = cv2.phaseCorrelate(snap, self.small, window)
+            shift = float(np.hypot(dx, dy)) * self.src.calib.image_size[0] / CHECK_WIDTH
+            parts.append(f"picture shifted {shift:.1f} px")
+            still &= shift <= STILL_PX
+        if not parts:
+            return "no record from when they were taken", True
+        return ", ".join(parts), still
+
     def action(self, name: str) -> list[str]:
         if name == "add":
             return self.add_here()
+        if name in ("join", "discard"):
+            if self.project is None:
+                raise ValueError("no project open")
+            with self.lock:
+                if name == "discard":
+                    names = self.project.drop_waiting()
+                    self.wait_since = None
+                    text = f"discarded the waiting capture of {', '.join(names) or 'nothing'}"
+                else:
+                    if self.session.last_ref is None or self.ref_s is None:
+                        raise ValueError("the board isn't in view yet: show it to join the waiting points")
+                    check, _ = self.camera_check()
+                    names = self.project.join_waiting(self.ref_s.R, self.ref_s.t)
+                    self.wait_since = None
+                    text = f"joined {', '.join(names)} with the board (camera check: {check})"
+                self._say(text, 4.0)
+            self.hub.log(f"digitize: {text}")
+            return [text]
         if name == "auto":
             with self.lock:
                 self.session.auto_capture = not self.session.auto_capture
@@ -646,6 +743,8 @@ class DigitizeJob(Job):
             return digitize.summary_lines(self.session, self.points_csv, self.frames_csv)
 
 
+CHECK_WIDTH = 320  # the small picture compared to tell whether the camera moved
+STILL_MM, STILL_DEG, STILL_PX = 3.0, 0.5, 4.0  # moved less than this: the camera looks still
 PHONE_CALIB_FPS = 15.0  # detections/s asked of the phone while calibrating (one lens)
 FOCUS_SETTLE_S = 2.0  # the board steadily in view this long before the phone's focus locks
 

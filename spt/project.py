@@ -47,9 +47,33 @@ class Capture:
     session: str = ""  # the digitize log it came from
     ref_square_mm: float | None = None  # the reference board's square size it was measured with
     frame: str = "reference"  # measured from: "reference" (the board) or "camera: <camera name>"
+    pending: bool = False  # taken without the board in view: camera coordinates, waiting to be joined
+    joined: bool = False  # was pending, joined when the board came back (the camera assumed still)
 
     def to_json(self) -> dict:
         return dict(self.__dict__)
+
+    @property
+    def usable(self) -> bool:
+        return not self.pending and bool(np.all(np.isfinite(self.xyz)))
+
+
+def confidence(c: Capture) -> dict:
+    """How far to trust a capture, for the list: a level (high / medium / low / typed),
+    a short text and the details. The spread is the RMS scatter of the tip over the
+    frames averaged: repeatability, not the whole error."""
+    if c.tip == "manual":
+        return {"level": "typed", "text": "typed", "detail": "typed in by hand"}
+    level = "high" if c.spread_mm <= 0.5 else "medium" if c.spread_mm <= 1.5 else "low"
+    if c.frames < 3:
+        level = "low"
+    detail = f"{c.frames} frames, tip scatter {c.spread_mm:.2f} mm RMS"
+    if c.joined:
+        level = "low" if level == "low" else "medium"
+        detail += "; taken without the board, joined when it came back (the camera assumed still)"
+    elif c.frame.startswith("camera:"):
+        detail += "; measured from the camera"
+    return {"level": level, "text": f"\u00b1{c.spread_mm:.2f}", "detail": detail}
 
 
 @dataclass
@@ -61,10 +85,19 @@ class Point:
     hidden: bool = False  # left out of the camera views' overlay (the eye in the list)
 
     @property
+    def capture(self) -> Capture | None:
+        """The capture used: the latest usable one (a re-capture replaces what is used)."""
+        return next((c for c in reversed(self.captures) if c.usable), None)
+
+    @property
     def xyz(self) -> np.ndarray | None:
-        """The latest usable capture (reference frame); a re-capture replaces what is used."""
-        good = [c for c in self.captures if np.all(np.isfinite(c.xyz))]
-        return np.asarray(good[-1].xyz, float) if good else None
+        c = self.capture
+        return None if c is None else np.asarray(c.xyz, float)
+
+    @property
+    def waiting(self) -> Capture | None:
+        """The latest capture waiting for the board, if any."""
+        return next((c for c in reversed(self.captures) if c.pending), None)
 
     def to_json(self) -> dict:
         return {"name": self.name, "group": self.group, "nominal": self.nominal, "hidden": self.hidden,
@@ -172,13 +205,37 @@ class Project:
             return p
 
     def remove_point(self, name: str) -> None:
+        self.remove_points([name])
+
+    def remove_points(self, names: list[str]) -> None:
+        """Remove points (all or none: a point of the 3-point frame stops it)."""
+        with self.lock:
+            gone = [self.point(n) for n in names]
+            for n in names:
+                if self.frame and n in self.frame.values():
+                    raise ValueError(f"{n} defines the 3-point frame: change the frame first")
+            for p in gone:
+                self.points.remove(p)
+            if self.current in names:
+                self.current = self.next_point()
+            self.save()
+
+    def set_coordinate(self, name: str, axis: str, value: float) -> None:
+        """Type one coordinate of a point (in the project's frame, mm): a new capture
+        marked as typed, the other two kept (0 if the point had none)."""
+        if axis not in ("x", "y", "z"):
+            raise ValueError("axis must be x, y or z")
+        value = float(value)
+        if not np.isfinite(value):
+            raise ValueError("not a number")
         with self.lock:
             p = self.point(name)
-            if self.frame and name in self.frame.values():
-                raise ValueError(f"{name} defines the 3-point frame: change the frame first")
-            self.points.remove(p)
-            if self.current == name:
-                self.current = self.next_point()
+            tf = self.transform()  # typing in a 3-point frame needs its points captured
+            q = np.zeros(3) if p.xyz is None else (p.xyz if tf is None else tf[0] @ (p.xyz - tf[1]))
+            q["xyz".index(axis)] = value
+            ref = q if tf is None else tf[0].T @ q + tf[1]
+            p.captures.append(Capture([round(float(v), 4) for v in ref], 0.0, 0, time.strftime("%Y-%m-%d %H:%M:%S"),
+                                      tip="manual", session="typed", frame=self.base_frame() or "reference"))
             self.save()
 
     def rename_point(self, name: str, new: str) -> None:
@@ -261,7 +318,7 @@ class Project:
         """What this project's captures are measured from (set by its first capture):
         "reference" or "camera: <camera name>"; None before any capture."""
         with self.lock:
-            return next((c.frame for p in self.points for c in p.captures), None)
+            return next((c.frame for p in self.points for c in p.captures if not c.pending), None)
 
     def record(self, name: str, capture: Capture) -> str | None:
         """Add a capture to `name`; the next point to capture becomes current. Refuses a
@@ -270,13 +327,41 @@ class Project:
             raise ValueError("not recorded: the position is not a number (a bad frame)")
         with self.lock:
             base = self.base_frame()
-            if base is not None and capture.frame != base:
+            if base is not None and capture.frame != base and not capture.pending:
                 raise ValueError(f"not recorded: this project's points are measured from {describe_base(base)}, "
                                  f"this capture from {describe_base(capture.frame)}; use another project")
             self.point(name).captures.append(capture)
             self.current = self.next_point(after=name)
             self.save()
             return self.current
+
+    def waiting_points(self) -> list[tuple[str, np.ndarray]]:
+        """Points whose latest capture waits for the board: (name, camera xyz)."""
+        with self.lock:
+            return [(p.name, np.asarray(p.waiting.xyz, float)) for p in self.points if p.waiting is not None]
+
+    def join_waiting(self, R: np.ndarray, t: np.ndarray) -> list[str]:
+        """Bring the waiting captures into the board's frame with the board's pose now
+        (X_cam = R X_board + t), assuming the camera has not moved since they were taken."""
+        names = []
+        with self.lock:
+            for p in self.points:
+                for c in p.captures:
+                    if c.pending:
+                        c.xyz = [round(float(v), 4) for v in R.T @ (np.asarray(c.xyz, float) - t)]
+                        c.frame, c.pending, c.joined = "reference", False, True
+                        names.append(p.name)
+            self.save()
+        return names
+
+    def drop_waiting(self) -> list[str]:
+        """Throw away the captures waiting for the board."""
+        with self.lock:
+            names = [p.name for p in self.points if any(c.pending for c in p.captures)]
+            for p in self.points:
+                p.captures = [c for c in p.captures if not c.pending]
+            self.save()
+        return names
 
     def drop_last_capture(self, name: str) -> None:
         with self.lock:
@@ -342,12 +427,17 @@ class Project:
             tf = None
         out = []
         for p in self.points:
-            row = {"name": p.name, "group": p.group, "captures": len(p.captures), "xyz": None,
-                   "spread_mm": None, "nominal": p.nominal, "deviation_mm": None, "hidden": p.hidden}
-            if p.xyz is not None:
+            used = p.capture
+            row = {"name": p.name, "group": p.group, "captures": len([c for c in p.captures if c.usable]),
+                   "xyz": None, "spread_mm": None, "nominal": p.nominal, "deviation_mm": None, "hidden": p.hidden,
+                   "confidence": None, "waiting_xyz": None}
+            if p.waiting is not None:  # camera coordinates until joined
+                row["waiting_xyz"] = [round(float(v), 3) for v in p.waiting.xyz]
+            if used is not None:
                 xyz = p.xyz if tf is None else tf[0] @ (p.xyz - tf[1])
                 row["xyz"] = [round(float(v), 3) for v in xyz]
-                row["spread_mm"] = round(next(c for c in reversed(p.captures) if np.all(np.isfinite(c.xyz))).spread_mm, 3)
+                row["spread_mm"] = round(used.spread_mm, 3)
+                row["confidence"] = confidence(used)
                 if p.nominal is not None:
                     row["deviation_mm"] = [round(float(a - b), 3) for a, b in zip(xyz, p.nominal)]
             out.append(row)

@@ -106,3 +106,74 @@ def test_a_nan_capture_is_refused_and_an_old_one_ignored(tmp_path):
     p.record("a", cap([1, 2, 3]))
     p.point("a").captures.append(cap([float("nan"), 0, 0]))
     assert p.table()[0]["xyz"] == [1.0, 2.0, 3.0]
+
+
+def test_confidence_levels():
+    from spt.project import confidence
+    assert confidence(cap([0, 0, 0], spread=0.2))["level"] == "high"
+    assert confidence(cap([0, 0, 0], spread=1.0))["level"] == "medium"
+    assert confidence(cap([0, 0, 0], spread=3.0))["level"] == "low"
+    few = cap([0, 0, 0], spread=0.1)
+    few.frames = 2
+    assert confidence(few)["level"] == "low"  # too few frames to trust the scatter
+    joined = cap([0, 0, 0], spread=0.1)
+    joined.joined = True
+    assert confidence(joined)["level"] == "medium" and "without the board" in confidence(joined)["detail"]
+
+
+def test_typed_coordinates_follow_the_three_point_frame(tmp_path):
+    p = Project.create("typed", tmp_path)
+    for name in ("origin", "front", "left", "hp"):
+        p.add_point(name)
+    R_true, o_true = rot(0, 0, 90), np.array([10.0, 20.0, 0.0])
+    to_ref = lambda q: R_true.T @ np.asarray(q, float) + o_true
+    p.record("origin", cap(to_ref([0, 0, 0])))
+    p.record("front", cap(to_ref([400, 0, 0])))
+    p.record("left", cap(to_ref([0, 300, 0])))
+    p.record("hp", cap(to_ref([100, 50, 20])))
+    p.set_frame("origin", "front", "left")
+    p.set_coordinate("hp", "z", 25)  # typed in the project's frame
+    assert p.table()[3]["xyz"] == pytest.approx([100, 50, 25], abs=1e-3)
+    assert p.point("hp").capture.tip == "manual" and p.table()[3]["confidence"]["level"] == "typed"
+    p.set_frame(None)
+    assert p.table()[3]["xyz"] == pytest.approx(to_ref([100, 50, 25]).tolist(), abs=1e-3)
+    with pytest.raises(ValueError, match="axis"):
+        p.set_coordinate("hp", "w", 1)
+
+
+def test_remove_several_points_is_all_or_none(tmp_path):
+    p = Project.create("many", tmp_path)
+    for name in ("a", "b", "c", "d"):
+        p.add_point(name)
+    p.record("a", cap([0, 0, 0]))
+    p.record("b", cap([100, 0, 0]))
+    p.record("c", cap([0, 100, 0]))
+    p.set_frame("a", "b", "c")
+    with pytest.raises(ValueError, match="defines the 3-point frame"):
+        p.remove_points(["d", "a"])
+    assert [q.name for q in p.points] == ["a", "b", "c", "d"]  # nothing removed
+    p.set_frame(None)
+    p.remove_points(["d", "a"])
+    assert [q.name for q in Project.load(p.folder).points] == ["b", "c"]
+
+
+def test_waiting_captures_join_with_the_board_pose(tmp_path):
+    p = Project.create("wait", tmp_path)
+    p.add_point("a")
+    p.record("a", cap([1, 2, 3]))
+    p.add_point("w")
+    R, t = rot(10, -20, 30), np.array([50.0, -30.0, 600.0])
+    board_xyz = np.array([12.0, 34.0, 5.0])
+    pend = cap((R @ board_xyz + t).tolist())
+    pend.frame, pend.pending = "camera: test", True
+    p.record("w", pend)  # a pending capture may differ from the base frame
+    assert p.point("w").xyz is None and p.table()[1]["waiting_xyz"] is not None
+    assert [n for n, _ in p.waiting_points()] == ["w"]
+    assert p.join_waiting(R, t) == ["w"]
+    assert p.point("w").xyz == pytest.approx(board_xyz, abs=1e-3)
+    assert p.waiting_points() == [] and p.point("w").capture.joined
+    p.add_point("x")
+    pend2 = cap([0, 0, 500])
+    pend2.frame, pend2.pending = "camera: test", True
+    p.record("x", pend2)
+    assert p.drop_waiting() == ["x"] and p.point("x").captures == []

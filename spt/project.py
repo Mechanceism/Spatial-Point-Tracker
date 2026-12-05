@@ -1,0 +1,329 @@
+"""Projects: a named list of points to capture, their captures, and the coordinate
+frame the results are given in.
+
+A project is a folder ``output/projects/<name>/`` with ``project.json``; the raw
+digitize logs of its sessions go next to it. Captures are stored as measured, in the
+reference board's frame (mm), so nothing is lost if the frame definition changes.
+**The reference board must not move relative to the object between captures** (a
+moved board is a different frame).
+
+The project's frame is either the reference board's, or a **car frame** set from
+three captured points (3-2-1): ``origin``; ``x``: a point along +x; ``xy``: a point
+in the x-y plane on the +y side. Then z = x cross (xy - origin), right-handed.
+
+Point lists are CSV with a header: ``name`` (required), ``group``, and ``x``, ``y``,
+``z`` (optional nominal position in the project frame, mm). Other programs give
+their point lists in this form.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from . import paths
+
+FORMAT = 1
+
+
+@dataclass
+class Capture:
+    xyz: list[float]  # reference frame, mm (the ball centre for a ball tip)
+    spread_mm: float
+    frames: int
+    time: str
+    camera: str = ""
+    probe: str = ""
+    tip: str = ""  # "ball r5" / "sharp"
+    session: str = ""  # the digitize log it came from
+
+    def to_json(self) -> dict:
+        return dict(self.__dict__)
+
+
+@dataclass
+class Point:
+    name: str
+    group: str = ""
+    nominal: list[float] | None = None  # in the project frame, mm
+    captures: list[Capture] = field(default_factory=list)
+
+    @property
+    def xyz(self) -> np.ndarray | None:
+        """The latest capture (reference frame); a re-capture replaces what is used."""
+        return None if not self.captures else np.asarray(self.captures[-1].xyz, float)
+
+    def to_json(self) -> dict:
+        return {"name": self.name, "group": self.group, "nominal": self.nominal,
+                "captures": [c.to_json() for c in self.captures]}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "Point":
+        return cls(d["name"], d.get("group", ""), d.get("nominal"),
+                   [Capture(**c) for c in d.get("captures", [])])
+
+
+def car_frame(origin: np.ndarray, x_point: np.ndarray, xy_point: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(R, o): car = R @ (p - o), from an origin, a point along +x and a point in the
+    x-y plane on the +y side."""
+    x = np.asarray(x_point, float) - origin
+    v = np.asarray(xy_point, float) - origin
+    if np.linalg.norm(x) < 1.0:
+        raise ValueError("the +x point is too close to the origin")
+    x = x / np.linalg.norm(x)
+    z = np.cross(x, v)
+    if np.linalg.norm(z) < 1e-3 * np.linalg.norm(v) or np.linalg.norm(v) < 1.0:
+        raise ValueError("the x-y plane point is on the x axis: pick one off it")
+    z = z / np.linalg.norm(z)
+    y = np.cross(z, x)
+    return np.vstack([x, y, z]), np.asarray(origin, float)
+
+
+def safe_project_name(name: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9 _.-]", "", name).strip().strip(".")
+    if not name:
+        raise ValueError("give the project a name (letters, digits, space, - _ .)")
+    return name
+
+
+class Project:
+    def __init__(self, folder: str | Path, name: str | None = None):
+        self.folder = Path(folder)
+        self.name = name or self.folder.name
+        self.points: list[Point] = []
+        self.frame: dict | None = None  # {"origin": name, "x": name, "xy": name}; None = reference board
+        self.current: str | None = None  # the point to capture next
+        self.lock = threading.RLock()
+
+    # -- files ---------------------------------------------------------------------------------
+    @property
+    def file(self) -> Path:
+        return self.folder / "project.json"
+
+    @classmethod
+    def create(cls, name: str, root: str | Path | None = None) -> "Project":
+        name = safe_project_name(name)
+        folder = Path(root or paths.PROJECTS) / name
+        if (folder / "project.json").exists():
+            raise ValueError(f"a project named {name} exists already")
+        p = cls(folder, name)
+        p.save()
+        return p
+
+    @classmethod
+    def load(cls, folder: str | Path) -> "Project":
+        folder = Path(folder)
+        d = json.loads((folder / "project.json").read_text(encoding="utf-8"))
+        p = cls(folder, d.get("name") or folder.name)
+        p.points = [Point.from_json(x) for x in d.get("points", [])]
+        p.frame = d.get("frame")
+        p.current = d.get("current")
+        return p
+
+    def save(self) -> None:
+        with self.lock:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            data = {"format": FORMAT, "name": self.name, "units": "mm",
+                    "frame": self.frame, "current": self.current,
+                    "points": [p.to_json() for p in self.points]}
+            tmp = self.file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            os.replace(tmp, self.file)
+
+    # -- the point list -------------------------------------------------------------------------
+    def point(self, name: str) -> Point:
+        for p in self.points:
+            if p.name == name:
+                return p
+        raise KeyError(f"no point {name}")
+
+    def add_point(self, name: str, group: str = "", nominal: list[float] | None = None) -> Point:
+        name = name.strip()
+        if not name:
+            raise ValueError("give the point a name")
+        with self.lock:
+            if any(p.name == name for p in self.points):
+                raise ValueError(f"there is a point {name} already")
+            p = Point(name, group.strip(), nominal)
+            self.points.append(p)
+            if self.current is None:
+                self.current = name
+            self.save()
+            return p
+
+    def remove_point(self, name: str) -> None:
+        with self.lock:
+            p = self.point(name)
+            if self.frame and name in self.frame.values():
+                raise ValueError(f"{name} defines the car frame: change the frame first")
+            self.points.remove(p)
+            if self.current == name:
+                self.current = self.next_point()
+            self.save()
+
+    def rename_point(self, name: str, new: str) -> None:
+        new = new.strip()
+        with self.lock:
+            if not new or any(p.name == new for p in self.points):
+                raise ValueError(f"'{new}' is empty or taken")
+            self.point(name).name = new
+            if self.frame:
+                self.frame = {k: (new if v == name else v) for k, v in self.frame.items()}
+            if self.current == name:
+                self.current = new
+            self.save()
+
+    def import_csv(self, text: str) -> list[str]:
+        """Add the points of a point-list CSV (name[, group][, x, y, z]); existing names
+        are skipped. Returns the names added."""
+        rows = list(csv.DictReader(io.StringIO(text.lstrip("﻿"))))
+        if not rows or "name" not in {k.strip().lower() for k in rows[0]}:
+            raise ValueError("the CSV needs a header with a 'name' column (and optionally group, x, y, z)")
+        added = []
+        with self.lock:
+            have = {p.name for p in self.points}
+            for row in rows:
+                row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
+                name = row.get("name", "")
+                if not name or name in have:
+                    continue
+                nominal = None
+                if all(row.get(k) for k in ("x", "y", "z")):
+                    try:
+                        nominal = [float(row["x"]), float(row["y"]), float(row["z"])]
+                    except ValueError:
+                        raise ValueError(f"{name}: x, y, z must be numbers") from None
+                self.points.append(Point(name, row.get("group", ""), nominal))
+                have.add(name)
+                added.append(name)
+            if self.current is None:
+                self.current = self.next_point()
+            self.save()
+        return added
+
+    # -- capturing -----------------------------------------------------------------------------
+    def next_point(self, after: str | None = None) -> str | None:
+        """The next point without a capture (after `after` in list order, wrapping)."""
+        names = [p.name for p in self.points]
+        if not names:
+            return None
+        start = names.index(after) + 1 if after in names else 0
+        order = names[start:] + names[:start]
+        return next((n for n in order if not self.point(n).captures), None)
+
+    def select(self, name: str | None) -> None:
+        with self.lock:
+            if name is not None:
+                self.point(name)
+            self.current = name
+            self.save()
+
+    def record(self, name: str, capture: Capture) -> str | None:
+        """Add a capture to `name`; the next point to capture becomes current."""
+        with self.lock:
+            self.point(name).captures.append(capture)
+            self.current = self.next_point(after=name)
+            self.save()
+            return self.current
+
+    def drop_last_capture(self, name: str) -> None:
+        with self.lock:
+            p = self.point(name)
+            if p.captures:
+                p.captures.pop()
+            self.current = name
+            self.save()
+
+    # -- the frame -----------------------------------------------------------------------------
+    def set_frame(self, origin: str | None, x: str | None = None, xy: str | None = None) -> None:
+        """The car frame from three points, or the reference board's (origin None)."""
+        with self.lock:
+            if origin is None:
+                self.frame = None
+            else:
+                names = [origin, x, xy]
+                for n in names:
+                    self.point(n)
+                if len(set(names)) < 3:
+                    raise ValueError("the car frame needs three different points")
+                self.frame = {"origin": origin, "x": x, "xy": xy}
+            self.save()
+
+    def transform(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """(R, o) from the reference frame to the car frame, or None (reference frame).
+        Raises ValueError if the frame's points are not captured yet."""
+        if not self.frame:
+            return None
+        pts = []
+        for key in ("origin", "x", "xy"):
+            p = self.point(self.frame[key])
+            if p.xyz is None:
+                raise ValueError(f"capture {p.name} (the car frame's {key}) first")
+            pts.append(p.xyz)
+        return car_frame(*pts)
+
+    def frame_text(self) -> str:
+        if not self.frame:
+            return "reference board"
+        f = self.frame
+        return f"car: origin {f['origin']}, +x {f['x']}, x-y plane {f['xy']}"
+
+    def in_frame(self, xyz: np.ndarray) -> np.ndarray:
+        """A reference-frame position in the project's frame."""
+        tf = self.transform()
+        if tf is None:
+            return np.asarray(xyz, float)
+        R, o = tf
+        return R @ (np.asarray(xyz, float) - o)
+
+    # -- results -------------------------------------------------------------------------------
+    def table(self) -> list[dict]:
+        """Every point in the project's frame (for the page and the export)."""
+        try:
+            tf = self.transform()
+            frame_error = ""
+        except ValueError as e:
+            tf, frame_error = None, str(e)
+        out = []
+        for p in self.points:
+            row = {"name": p.name, "group": p.group, "captures": len(p.captures), "xyz": None,
+                   "spread_mm": None, "nominal": p.nominal, "deviation_mm": None}
+            if p.xyz is not None and not frame_error:
+                xyz = p.xyz if tf is None else tf[0] @ (p.xyz - tf[1])
+                row["xyz"] = [round(float(v), 3) for v in xyz]
+                row["spread_mm"] = round(p.captures[-1].spread_mm, 3)
+                if p.nominal is not None:
+                    row["deviation_mm"] = [round(float(a - b), 3) for a, b in zip(xyz, p.nominal)]
+            out.append(row)
+        return out
+
+    def export_csv(self, path: str | Path | None = None) -> Path:
+        """The points in the project's frame (mm), with nominal and deviation if given."""
+        tf = self.transform()  # raises if the car frame's points are missing
+        path = Path(path or self.folder / f"{self.name}_points_{time.strftime('%Y%m%d_%H%M%S')}.csv")
+        frame = "car" if tf is not None else "reference"
+        with open(path, "w", newline="") as f:
+            wr = csv.writer(f)
+            wr.writerow(["name", "group", "x", "y", "z", "spread_mm", "captures", "frame",
+                         "nominal_x", "nominal_y", "nominal_z", "dev_x", "dev_y", "dev_z"])
+            for row in self.table():
+                xyz = row["xyz"] or ["", "", ""]
+                nom = row["nominal"] or ["", "", ""]
+                dev = row["deviation_mm"] or ["", "", ""]
+                wr.writerow([row["name"], row["group"], *xyz, "" if row["spread_mm"] is None else row["spread_mm"],
+                             row["captures"], frame, *nom, *dev])
+        return path
+
+
+def list_projects(root: str | Path | None = None) -> list[str]:
+    root = Path(root or paths.PROJECTS)
+    return sorted(p.parent.name for p in root.glob("*/project.json"))

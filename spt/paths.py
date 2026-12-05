@@ -9,6 +9,7 @@
       phone/               lens reports, snapshots, phone stream recordings
       debug/               detection overlays (when asked for)
       ui/                  settings.json: what the browser UI remembers between runs
+      projects/            <name>/project.json: point lists, captures, car frame (+ digitize logs)
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ MEASUREMENTS = OUTPUT / "measurements"
 PHONE = OUTPUT / "phone"
 DEBUG = OUTPUT / "debug"
 UI_SETTINGS = OUTPUT / "ui" / "settings.json"
+PROJECTS = OUTPUT / "projects"
 
 
 def calibration(name: str) -> Path:

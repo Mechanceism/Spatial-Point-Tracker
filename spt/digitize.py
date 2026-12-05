@@ -44,10 +44,11 @@ class CapturedPoint:
     samples: list[TipSample]
     target: str | None = None
     target_xyz: np.ndarray | None = None
+    label: str | None = None  # a project's point name
 
     @property
     def name(self) -> str:
-        return self.target or f"P{self.number}"
+        return self.label or self.target or f"P{self.number}"
 
     @property
     def xyz(self) -> np.ndarray:

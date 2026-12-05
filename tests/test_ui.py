@@ -404,10 +404,12 @@ def test_project_commands(server, tmp_path, monkeypatch):
     request(server, "POST", "/api/project/remove", {"name": "P1"})
     request(server, "POST", "/api/project/rename", {"name": "hp", "new": "fl_upper"})
     request(server, "POST", "/api/project/select", {"name": "fl_upper"})
+    assert request(server, "POST", "/api/project/visible", {"name": "front", "visible": False})[0] == 200
     assert request(server, "POST", "/api/project/frame", {"origin": "origin", "x": "front", "xy": "left"})[0] == 200
     state = json.loads(request(server, "GET", "/api/state")[2])["project"]
     assert state["name"] == "My part" and state["current"] == "fl_upper"
     assert [p["name"] for p in state["points"]] == ["origin", "front", "left", "fl_upper"]
+    assert [p["hidden"] for p in state["points"]] == [False, True, False, False]  # front's eye shut
     assert state["frame_error"].startswith("capture origin")
     status, _, body = request(server, "POST", "/api/project/export", {})
     assert status == 400 and b"capture origin" in body  # the 3-point frame's points not captured yet
@@ -418,11 +420,18 @@ def test_project_commands(server, tmp_path, monkeypatch):
     opts = json.loads(request(server, "GET", "/api/options")[2])
     assert opts["projects"] == ["My part"]
     assert json.loads(request(server, "GET", "/api/settings")[2])["project"] == "My part"
+    # The overlay's eyes (all points, the tip): in the state and remembered.
+    assert json.loads(request(server, "GET", "/api/state")[2])["overlay"] == {"points": True, "tip": True}
+    status, _, body = request(server, "POST", "/api/overlay", {"tip": False})
+    assert status == 200 and json.loads(body)["overlay"] == {"points": True, "tip": False}
+    assert json.loads(request(server, "GET", "/api/settings")[2])["overlay"]["tip"] is False
     # Remembered: a new run opens it again.
     again = UIServer(CameraHub(opener=fake_opener), FakeScreen(), port=0, token="k",
                      settings=Settings(tmp_path / "settings.json"), webcams=lambda: [])
     try:
         assert again.hub.project is not None and again.hub.project.name == "My part"
+        assert again.hub.overlay == {"points": True, "tip": False}
+        assert again.hub.project.point("front").hidden
     finally:
         again.httpd.server_close()
     request(server, "POST", "/api/project/close", {})

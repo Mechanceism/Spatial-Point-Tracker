@@ -101,6 +101,7 @@ class DigitizeSession:
         lift = np.array([0.0, 0.0, -tip.radius_mm]) if tip.kind == "ball" else np.zeros(3)
         self.expected = {n: np.asarray(t, np.float64) + lift for n, t in self.targets.items()}
         self.last_detections = (None, None)
+        self.last_ref: Pose | None = None  # the reference board in the last frame (for the overlay)
         self._window: deque[TipSample] = deque(maxlen=self.frames_per_point)
         self._armed = True
 
@@ -108,6 +109,7 @@ class DigitizeSession:
         ref_det, probe_det = self.ref_detector.detect(gray), self.tracker.detect(gray)
         self.last_detections = (ref_det, probe_det)
         ref = estimate_pose(self.ref_detector, ref_det, self.calib)
+        self.last_ref = ref
         if ref is None:
             return None, "reference board not found"
         probe = self.tracker.pose(probe_det, self.calib, self.min_probe_points)
@@ -232,27 +234,64 @@ def status_lines(session: DigitizeSession, step: DigitizeStep) -> list[str]:
     return [line1, line2]
 
 
-def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale: float = 1.0) -> None:
+POINT_COLOR = (255, 255, 0)  # BGR cyan: captured points
+CURRENT_COLOR = (0, 220, 255)  # yellow: the point being captured again
+TIP_COLOR = (0, 0, 255)  # red: the wand's tip
+
+
+def _project(calib: CameraCalibration, ref: Pose, xyz: list) -> list[tuple[int, int] | None]:
+    """Reference-frame points to picture pixels (None behind the camera)."""
+    if not xyz:
+        return []
+    cam = np.array([ref.apply(p) for p in xyz], np.float64)
+    px, _ = cv2.projectPoints(cam, np.zeros(3), np.zeros(3), calib.camera_matrix, calib.dist_coeffs)
+    return [None if c[2] <= 1.0 else (float(q[0]), float(q[1])) for c, q in zip(cam, px.reshape(-1, 2))]
+
+
+def _label(image: np.ndarray, text: str, at: tuple[int, int], color: tuple, size: float) -> None:
+    for c, t in (((0, 0, 0), 3), (color, 1)):  # dark edge, so it reads on any background
+        cv2.putText(image, text, at, cv2.FONT_HERSHEY_SIMPLEX, size, c, t, cv2.LINE_AA)
+
+
+def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale: float = 1.0,
+         points: list[tuple[str, np.ndarray, bool]] | None = None, show_points: bool = True,
+         show_tip: bool = True) -> None:
     """Draw on the camera picture (in place; `scale` = picture pixels per camera pixel):
-    reference (green) and probe (blue) points, targets (magenta crosses, should sit on
-    the screen's crosshairs), the tip (red circle), and a border by state with the
-    hold-still progress."""
-    K, dist = session.calib.camera_matrix, session.calib.dist_coeffs
+    reference (green) and probe (blue) markers, targets (magenta crosses, should sit on
+    the screen's crosshairs), the overlay - the captured points where they are in space
+    (cyan, named; `points` = (name, reference xyz, current), default the session's) and
+    the wand's tip (red crosshair) - and a border by state with the hold-still progress."""
+    calib = session.calib
     h, w = image.shape[:2]
     dot = max(3, w // 320)
+    text = max(0.45, w / 1900)
     ref_det, probe_det = session.last_detections
     draw_detection(image, ref_det, (0, 255, 0), scale)
     draw_detection(image, probe_det, (255, 200, 0), scale)
-    if step.sample is not None:
-        ref = step.sample.ref
-        if session.targets:
-            pts = np.array([ref.apply(t) for t in session.targets.values()])
-            img_pts, _ = cv2.projectPoints(pts, np.zeros(3), np.zeros(3), K, dist)
-            for q in img_pts.reshape(-1, 2):
-                cv2.drawMarker(image, tuple(np.round(q * scale).astype(int)), (255, 0, 255), cv2.MARKER_CROSS,
+    ref = step.sample.ref if step.sample is not None else session.last_ref
+    if ref is not None and session.targets:
+        for q in _project(calib, ref, list(session.targets.values())):
+            if q is not None:
+                cv2.drawMarker(image, (round(q[0] * scale), round(q[1] * scale)), (255, 0, 255), cv2.MARKER_CROSS,
                                dot * 6, max(1, dot // 2))
-        tip, _ = cv2.projectPoints(ref.apply(step.sample.tip).reshape(1, 3), np.zeros(3), np.zeros(3), K, dist)
-        cv2.circle(image, tuple(np.round(tip.ravel() * scale).astype(int)), dot * 3, (0, 0, 255), max(2, dot), cv2.LINE_AA)
+    if ref is not None and show_points:
+        if points is None:
+            points = [(p.name, p.xyz, False) for p in session.points]
+        for (name, _, current), q in zip(points, _project(calib, ref, [p[1] for p in points])):
+            if q is None:
+                continue
+            at = (round(q[0] * scale), round(q[1] * scale))
+            color = CURRENT_COLOR if current else POINT_COLOR
+            cv2.circle(image, at, dot * 2 + 1, (0, 0, 0), -1, cv2.LINE_AA)
+            cv2.circle(image, at, dot * 2, color, -1, cv2.LINE_AA)
+            _label(image, name, (at[0] + dot * 3, at[1] - dot * 2), color, text)
+    if step.sample is not None and show_tip:
+        q = _project(calib, step.sample.ref, [step.sample.tip])[0]
+        if q is not None:
+            at = (round(q[0] * scale), round(q[1] * scale))
+            cv2.circle(image, at, dot * 3, TIP_COLOR, max(2, dot // 2 + 1), cv2.LINE_AA)
+            cv2.drawMarker(image, at, TIP_COLOR, cv2.MARKER_CROSS, dot * 10, max(1, dot // 2), cv2.LINE_AA)
+            _label(image, "tip", (at[0] + dot * 4, at[1] + dot * 5), TIP_COLOR, text)
     color = STATE_COLORS.get(step.state)
     if color:
         thick = max(4, w // 100)

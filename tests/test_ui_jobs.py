@@ -359,3 +359,45 @@ def test_markers_are_outlined_with_their_ids():
     draw_detection(view, det, (0, 255, 0))
     assert view[300, 300].any() and cv2.countNonZero(view[:, :, 1]) < 200
     draw_detection(view, None, (0, 255, 0))
+
+
+def test_digitize_overlay_shows_the_points_and_the_tip_with_their_eyes(out):
+    from spt import digitize
+    from spt.project import Project
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+    hub = FakeHub([source("cam", calib)])
+    hub.overlay = {"points": True, "tip": True}
+    project = Project.create("overlay", out / "projects")
+    hub.project = project
+    job = DigitizeJob({"probe": str(probe_file), "frames": 5})
+    job.start(hub)
+    _, target = next(iter(SCENE.target_points().items()))
+    img = photo_touching(target)
+    for n in range(8):
+        job.process(hub.sources["cam"], n, img)
+    assert project.point("P1").captures
+
+    def colour_count(colour):
+        view = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
+        job.draw(hub.sources["cam"], view, 1.0)
+        return int(np.all(view == colour, axis=2).sum()), view
+
+    q = digitize._project(calib, job.session.last_ref, [project.point("P1").xyz])[0]
+    n, view = colour_count(digitize.POINT_COLOR)
+    assert n > 20 and np.all(view[round(q[1]) - 3: round(q[1]) + 4, round(q[0]) - 3: round(q[0]) + 4]
+                             == digitize.POINT_COLOR, axis=2).any()  # drawn where it is in space
+    assert colour_count(digitize.TIP_COLOR)[0] > 20  # the wand's tip
+    project.set_hidden("P1", True)  # its eye
+    assert colour_count(digitize.POINT_COLOR)[0] == 0
+    project.set_hidden("P1", False)
+    hub.overlay["points"] = False  # the eye for all points
+    assert colour_count(digitize.POINT_COLOR)[0] == 0
+    hub.overlay["tip"] = False  # the tip's eye
+    assert colour_count(digitize.TIP_COLOR)[0] == 0
+    # Without a project, the session's own points are drawn.
+    view = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
+    digitize.draw(view, job.session, job.step)
+    assert np.all(view == digitize.POINT_COLOR, axis=2).sum() > 20

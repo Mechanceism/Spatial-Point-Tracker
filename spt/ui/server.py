@@ -76,6 +76,8 @@ class UIServer:
         self.port = self.httpd.server_address[1]
         self.allowed_hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
         self.allowed_origins = {f"http://{h}" for h in self.allowed_hosts}
+        saved = self.settings.get().get("overlay") or {}
+        self.hub.overlay.update({k: bool(v) for k, v in saved.items() if k in self.hub.overlay})
         last = self.settings.get().get("project")
         if last and (self.projects_root / last / "project.json").exists():
             try:
@@ -185,6 +187,12 @@ class UIServer:
             hub.log(f"board screen: layout {shown['layout']} on monitor {monitor}"
                     + (f", scene {shown['scene']}" if shown.get("scene") else ""))
             return {"screen": shown}
+        if path == "/api/overlay":
+            for key in ("points", "tip"):
+                if key in body:
+                    hub.overlay[key] = bool(body[key])
+            self.settings.overlay_set(hub.overlay)
+            return {"overlay": dict(hub.overlay)}
         if path == "/api/screen/hide":
             if self.screen is not None:
                 self.screen.hide()
@@ -254,6 +262,9 @@ class UIServer:
             return {}
         if what == "rename":
             p.rename_point(_text_arg(body, "name"), _text_arg(body, "new"))
+            return {}
+        if what == "visible":
+            p.set_hidden(_text_arg(body, "name"), not body.get("visible", True))
             return {}
         if what == "select":
             p.select(body.get("name") or None)

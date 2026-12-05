@@ -55,6 +55,11 @@ def test_point_list_csv_capture_order_and_saving(tmp_path):
     assert again.point("fl_upper").captures[0].probe == "hex30" and again.current == "fl_tie"
     assert list_projects(tmp_path) == ["Test part"]
     assert p.add_point().name == "P1" and p.add_point("  ").name == "P2"  # no name needed
+    # The overlay: captured points not hidden by their eye (the current one marked).
+    assert [n for n, _, _ in p.overlay_points()] == ["fl_upper", "fl_tie"]
+    p.set_hidden("fl_upper", True)
+    assert [(n, cur) for n, _, cur in p.overlay_points()] == [("fl_tie", True)]
+    assert Project.load(p.folder).point("fl_upper").hidden and p.table()[0]["hidden"]
 
 
 def test_three_point_frame_in_the_project_and_export(tmp_path):

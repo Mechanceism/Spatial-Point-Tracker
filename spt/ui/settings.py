@@ -8,7 +8,8 @@ browser, an app window, a future add-in) sees the same:
   camera only starts when asked);
 - ``screen``: the board screen's monitor, layout and pitch;
 - ``job``: the last job started; ``jobs``: each job's options as last started;
-- ``project``: the project open last (opened again at start: it is only a file).
+- ``project``: the project open last (opened again at start: it is only a file);
+- ``overlay``: show the points / the wand's tip on the views (the page's eyes).
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ from pathlib import Path
 
 from .. import paths
 
-DEFAULTS = {"cameras": [], "screen": None, "job": "preview", "jobs": {}, "project": None}
+DEFAULTS = {"cameras": [], "screen": None, "job": "preview", "jobs": {}, "project": None,
+            "overlay": {"points": True, "tip": True}}
 
 
 class Settings:
@@ -71,6 +73,11 @@ class Settings:
     def project_opened(self, name: str | None) -> None:
         with self._lock:
             self._data["project"] = name
+            self._save()
+
+    def overlay_set(self, overlay: dict) -> None:
+        with self._lock:
+            self._data["overlay"] = dict(overlay)
             self._save()
 
     def job_started(self, name: str, options: dict) -> None:

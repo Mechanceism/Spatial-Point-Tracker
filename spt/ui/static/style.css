@@ -76,3 +76,10 @@ button.ready { border-color: var(--ok); background: #1f3a2c; }
 #points input.rename { width: 100%; padding: 1px 4px; }
 #jobs h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 10px 0 2px; }
 #jobs .job-desc { color: var(--muted); font-size: 12px; margin: 0 0 6px 22px; }
+.eye-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; }
+.eye-btn.bare { background: none; border: none; padding: 0 2px; color: var(--text); }
+.eye-btn.off { color: var(--muted); }
+svg.eye { width: 16px; height: 16px; display: block; }
+#points td.eye-cell, #points th#eye-all-cell { width: 22px; padding: 0 2px; }
+#points tr.hidden-pt td:not(.eye-cell) { opacity: 0.45; }
+#overlay-row { align-items: center; }

@@ -257,6 +257,7 @@ function render(s) {
   }
 
   renderProject(s.project);
+  renderOverlay(s.overlay);
 
   // Camera pickers follow the open cameras.
   const camSig = s.sources.map((x) => x.key + (x.calib ? "+" : "")).join(",");
@@ -348,10 +349,54 @@ async function reopen(ev) {
   }
 }
 
+// -- eyes: what is drawn on the views (like Blender's) --------------------------------------
+const SVG = "http://www.w3.org/2000/svg";
+function eyeIcon(open) {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "eye" + (open ? "" : " closed"));
+  const path = (d, fill) => {
+    const p = document.createElementNS(SVG, "path");
+    p.setAttribute("d", d);
+    p.setAttribute("fill", fill ? "currentColor" : "none");
+    p.setAttribute("stroke", "currentColor");
+    p.setAttribute("stroke-width", "2");
+    p.setAttribute("stroke-linecap", "round");
+    svg.append(p);
+  };
+  if (open) {
+    path("M2 12 C5 6.5 8.5 5 12 5 C15.5 5 19 6.5 22 12 C19 17.5 15.5 19 12 19 C8.5 19 5 17.5 2 12 Z");
+    path("M12 9.2 A2.8 2.8 0 1 1 11.99 9.2 Z", true);
+  } else {
+    path("M2 10 C5 15 8.5 16.5 12 16.5 C15.5 16.5 19 15 22 10");
+    path("M5.5 13.8 L4 16.5 M9.5 16 L9 19 M14.5 16 L15 19 M18.5 13.8 L20 16.5");
+  }
+  return svg;
+}
+
+// One eye button showing `open` (left alone when unchanged, so a click is never lost).
+function setEye(button, open, what, text) {
+  const sig = (open ? "1" : "0") + what + (text || "");
+  if (button.dataset.eye === sig) return;
+  button.dataset.eye = sig;
+  button.replaceChildren(eyeIcon(open));
+  if (text) button.append(" " + text);
+  button.setAttribute("aria-pressed", open ? "true" : "false");
+  button.title = (open ? "hide " : "show ") + what;
+  button.classList.toggle("off", !open);
+}
+
+function renderOverlay(o) {
+  if (!o) return;
+  setEye($("eye-tip"), o.tip, "the wand's tip", "tip");
+  setEye($("eye-points"), o.points, "all points", "points");
+}
+
 // -- project -------------------------------------------------------------------------------
 let projectSig = null;
 let frameSig = null;
 let renaming = null; // the point whose name is being edited in the table
+let tableSig = null; // the table is rebuilt only when what it shows changes (keeps clicks)
 
 function fillProjectPick(current) {
   const pick = $("project-pick");
@@ -387,21 +432,39 @@ function renderProject(p) {
   }
 
   if (renaming) return; // keep the name being typed
+  const allOn = !state || !state.overlay || state.overlay.points;
+  let allEye = $("eye-all-cell").firstChild;
+  if (!allEye) {
+    allEye = el("button", { class: "eye-btn bare" });
+    allEye.addEventListener("click", () => post("/api/overlay", { points: !state.overlay.points }).catch(() => {}));
+    $("eye-all-cell").append(allEye);
+  }
+  setEye(allEye, allOn, "all points");
+  const tsig = JSON.stringify([p.points, p.current, allOn]);
+  if (tsig === tableSig) return;
+  tableSig = tsig;
   const body = $("points").querySelector("tbody");
   const rows = [];
   let group = null;
   for (const pt of p.points) {
     if (pt.group && pt.group !== group) {
       group = pt.group;
-      rows.push(el("tr", { class: "group" }, el("td", { colspan: "5" }, group)));
+      rows.push(el("tr", { class: "group" }, el("td", { colspan: "6" }, group)));
     }
     const xyz = pt.xyz || [null, null, null];
     const dev = pt.deviation_mm ? Math.hypot(...pt.deviation_mm).toFixed(2) + " off" : "";
     const status = pt.captures ? (pt.captures > 1 ? `x${pt.captures} ` : "") + "\u2713 " + dev : "";
     const nameCell = el("td", { title: "double-click to rename" }, pt.name);
     nameCell.addEventListener("dblclick", (ev) => { ev.stopPropagation(); startRename(nameCell, pt.name); });
-    const tr = el("tr", { class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "") },
-      nameCell, ...xyz.map((v) => el("td", {}, v === null ? "" : v.toFixed(1))), el("td", {}, status));
+    const eye = el("button", { class: "eye-btn bare" });
+    setEye(eye, !pt.hidden, pt.name);
+    eye.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      post("/api/project/visible", { name: pt.name, visible: !!pt.hidden }).catch(() => {});
+    });
+    const tr = el("tr", { class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "")
+                          + (pt.hidden || !allOn ? " hidden-pt" : "") },
+      el("td", { class: "eye-cell" }, eye), nameCell, ...xyz.map((v) => el("td", {}, v === null ? "" : v.toFixed(1))), el("td", {}, status));
     tr.addEventListener("click", () => post("/api/project/select", { name: pt.name }).catch(() => {}));
     rows.push(tr);
   }
@@ -420,6 +483,7 @@ function startRename(cell, name) {
       if (save && nw && nw !== name) await post("/api/project/rename", { name, new: nw });
     } catch (e) { /* logged */ }
     renaming = null;
+    tableSig = null;
     if (state) renderProject(state.project);
   };
   input.addEventListener("keydown", (ev) => {
@@ -434,6 +498,8 @@ function startRename(cell, name) {
 }
 
 function wireProject() {
+  $("eye-tip").onclick = () => post("/api/overlay", { tip: !state.overlay.tip }).catch(() => {});
+  $("eye-points").onclick = () => post("/api/overlay", { points: !state.overlay.points }).catch(() => {});
   $("project-pick").onchange = async (ev) => {
     const name = ev.target.value;
     try { await post(name ? "/api/project/open" : "/api/project/close", { name }); } catch (e) { projectSig = null; }
@@ -460,7 +526,7 @@ function wireProject() {
   $("point-rename").onclick = () => {
     const name = current();
     if (!name) return log("pick a point in the list first");
-    const row = $("points").querySelector("tr.current td");
+    const row = $("points").querySelector("tr.current td:nth-child(2)");
     if (row) startRename(row, name);
   };
   $("point-remove").onclick = (ev) => {

@@ -460,8 +460,11 @@ class DigitizeJob(Job):
     def draw(self, source, view: np.ndarray, scale: float) -> None:
         if source.key != self.src.key:
             return
+        overlay = getattr(self.hub, "overlay", {})
+        points = self.project.overlay_points() if self.project is not None else None
         with self.lock:
-            digitize.draw(view, self.session, self.step, scale)
+            digitize.draw(view, self.session, self.step, scale, points=points,
+                          show_points=overlay.get("points", True), show_tip=overlay.get("tip", True))
 
     def state(self) -> dict:
         with self.lock:

@@ -50,6 +50,11 @@
     <div id="job-actions" class="buttons"></div>
     <div id="job-title" class="muted">no job running</div>
     <dl id="numbers"></dl>
+    <div id="overlay-row" class="buttons" title="what Digitize draws on the camera view">
+      <span class="muted">On the view:</span>
+      <button id="eye-tip" class="eye-btn" aria-pressed="true"></button>
+      <button id="eye-points" class="eye-btn" aria-pressed="true"></button>
+    </div>
     <h2>Project</h2>
     <div class="buttons">
       <select id="project-pick" aria-label="Project"></select>
@@ -75,7 +80,7 @@
           </div>
         </div>
       </details>
-      <table id="points"><thead><tr><th>point</th><th>x</th><th>y</th><th>z</th><th></th></tr></thead><tbody></tbody></table>
+      <table id="points"><thead><tr><th id="eye-all-cell"></th><th>point</th><th>x</th><th>y</th><th>z</th><th></th></tr></thead><tbody></tbody></table>
       <div class="buttons">
         <button id="point-add">Add point</button>
         <button id="point-rename">Rename</button>

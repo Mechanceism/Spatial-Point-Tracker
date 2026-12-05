@@ -75,6 +75,14 @@ board screen.
   commands succeed): the cameras open last (a **Reopen** button when none is open; the
   phone's camera never starts by itself), the board screen's monitor, layout and
   pitch, the last job and each job's options, the project open last.
+- **Overlay (Digitize):** the camera view shows the wand's tip (red crosshair, "tip")
+  and every captured point where it is in space (cyan dot with its name; yellow for the
+  point selected to capture again). The points follow the reference board, so they stay
+  in place as the camera or the object moves, and show even while the wand is out of
+  view. Eyes (as in Blender) switch them: one beside each point in the project list,
+  one for all points (in the list's header, and "points" under the job) and one for
+  the tip ("tip" under the job). A point's eye is kept in project.json; the other two in
+  the settings.
 - **Live views:** click one to make it full width. Views show what the camera sees
   (not mirrored); "mirror" flips one like a selfie (remembered per camera).
 

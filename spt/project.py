@@ -56,6 +56,7 @@ class Point:
     group: str = ""
     nominal: list[float] | None = None  # in the project frame, mm
     captures: list[Capture] = field(default_factory=list)
+    hidden: bool = False  # left out of the camera views' overlay (the eye in the list)
 
     @property
     def xyz(self) -> np.ndarray | None:
@@ -63,13 +64,13 @@ class Point:
         return None if not self.captures else np.asarray(self.captures[-1].xyz, float)
 
     def to_json(self) -> dict:
-        return {"name": self.name, "group": self.group, "nominal": self.nominal,
+        return {"name": self.name, "group": self.group, "nominal": self.nominal, "hidden": self.hidden,
                 "captures": [c.to_json() for c in self.captures]}
 
     @classmethod
     def from_json(cls, d: dict) -> "Point":
         return cls(d["name"], d.get("group", ""), d.get("nominal"),
-                   [Capture(**c) for c in d.get("captures", [])])
+                   [Capture(**c) for c in d.get("captures", [])], bool(d.get("hidden", False)))
 
 
 def frame_from_points(origin: np.ndarray, x_point: np.ndarray, xy_point: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -189,6 +190,19 @@ class Project:
                 self.current = new
             self.save()
 
+    def set_hidden(self, name: str, hidden: bool) -> None:
+        """Show or hide a point in the camera views' overlay."""
+        with self.lock:
+            self.point(name).hidden = bool(hidden)
+            self.save()
+
+    def overlay_points(self) -> list[tuple[str, np.ndarray, bool]]:
+        """The captured, visible points for the overlay: (name, reference-frame xyz,
+        is the current point)."""
+        with self.lock:
+            return [(p.name, p.xyz, p.name == self.current) for p in self.points
+                    if p.xyz is not None and not p.hidden]
+
     def import_csv(self, text: str) -> list[str]:
         """Add the points of a point-list CSV (name[, group][, x, y, z]); existing names
         are skipped. Returns the names added."""
@@ -306,7 +320,7 @@ class Project:
         out = []
         for p in self.points:
             row = {"name": p.name, "group": p.group, "captures": len(p.captures), "xyz": None,
-                   "spread_mm": None, "nominal": p.nominal, "deviation_mm": None}
+                   "spread_mm": None, "nominal": p.nominal, "deviation_mm": None, "hidden": p.hidden}
             if p.xyz is not None:
                 xyz = p.xyz if tf is None else tf[0] @ (p.xyz - tf[1])
                 row["xyz"] = [round(float(v), 3) for v in xyz]

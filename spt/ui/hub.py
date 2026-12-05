@@ -114,6 +114,7 @@ class CameraHub:
         self.beep = beep or (lambda freq, ms: None)
         self.sources: dict[str, Source] = {}
         self.job = None  # spt.ui.jobs.Job
+        self.overlay = {"points": True, "tip": True}  # what jobs draw on the views (the page's eyes)
         self.idle_job: Callable | None = None  # makes the job run when no other does (Preview)
         self.project = None  # spt.project.Project: Digitize captures into it when open
         self._lock = threading.RLock()
@@ -275,5 +276,5 @@ class CameraHub:
         with self._lock:
             sources = [s.info() for s in self.sources.values()]
             job = self.job
-        return {"sources": sources, "phone": self.phone_status(),
+        return {"sources": sources, "phone": self.phone_status(), "overlay": dict(self.overlay),
                 "job": None if job is None else job.state()}

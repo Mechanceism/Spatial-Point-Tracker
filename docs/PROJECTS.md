@@ -37,7 +37,10 @@ Importing skips names that are already in the project.
    The hint says which point to touch; each capture is recorded under that name and
    the next point without a capture comes up. With no point waiting, a capture becomes
    a new point P1, P2, ... by itself: you can just touch points one after another.
-3. Click any point in the list to capture it next. Capturing a point again replaces the
+3. The view shows the tip and the captured points where they are in space; the eye
+   beside a point hides it from the view (kept in project.json), the one in the list's
+   header hides all of them.
+4. Click any point in the list to capture it next. Capturing a point again replaces the
    position used (earlier captures stay in the file); **Undo last point** takes the
    last capture back.
 

@@ -34,7 +34,9 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   cameras. The tip is at the prism's TOP end (template wrapped the other way;
   harmless). The printed ball is oval (9.6-10.15 mm): a steel bearing ball would fix it.
 - Printed reference / target boards and loose markers (`output\print\print_all_letter.pdf`):
-  not confirmed yet; only the hex30 template is known to be printed.
+  **all printed (user, 2026-12-05)**; scale not measured yet. Only one reference board is
+  used at a time (multi-board reference maps: Phase 2 checklist, not built). The board
+  screen's reference board has the same IDs (0-16) as the printed one: never both in view.
 - **Phone (S23, SPT Camera 0.12 installed 2026-12-05):** see docs/PHONE.md. 0.11+
   reads DICT_5X5_250 (loose markers 100+ too). USB debugging is still on: when phone work
   pauses for a while, uninstall the app, turn USB debugging off, revoke

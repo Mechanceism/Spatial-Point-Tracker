@@ -22,7 +22,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..display import LAYOUTS
 from .hub import CameraHub, SourceSpec, list_calibrations
@@ -248,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/events":
             return self._events()
         if path.startswith("/video/"):
-            return self._video(path[len("/video/"):])
+            return self._video(unquote(path[len("/video/"):]))  # phone keys have a colon
         return self._text(404, "not found")
 
     def _static(self, name: str) -> None:

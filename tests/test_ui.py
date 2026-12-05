@@ -294,3 +294,15 @@ def test_quit_stops_the_server(server):
     assert server.stopping.wait(5)
     server.close_devices()  # what `python -m spt ui` does once the server loop ends
     assert live.stopped and server.screen.stopped
+
+
+def test_phone_view_by_its_encoded_name(server):
+    # The page asks for /video/phone%3Amain (encodeURIComponent of 'phone:main').
+    request(server, "POST", "/api/camera/open", {"camera": "phone:main"})
+    c = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+    c.request("GET", "/video/phone%3Amain", headers={"Host": f"127.0.0.1:{server.port}", "Cookie": f"{COOKIE}={server.token}"})
+    r = c.getresponse()
+    assert r.status == 200
+    assert r.fp.readline() == b"--frame\r\n"
+    r.close()
+    c.close()

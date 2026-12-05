@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .markermap import MarkerMap, Observation, locate, observe_markers
+from .markermap import MarkerMap, Observation, locate, observe_markers, refine
 from .pose import Pose
 
 
@@ -93,3 +93,82 @@ class ProbeMapSession:
     def enough(self, views: int) -> bool:
         weak, missing = self.coverage()
         return not weak and not missing and len(self.frames) >= views
+
+
+# -- shared by the map-probe command and the UI's Map probe job ------------------------------
+
+HINTS = {
+    "none": "show at least two faces (turn the probe so an edge points at the camera)",
+    "moving": "hold still briefly",
+    "holding": "hold still...",
+    "same": "already have this view - turn the probe",
+}
+BORDERS = {"kept": (0, 220, 0), "holding": (0, 220, 255), "same": (255, 160, 0)}
+
+
+def draw_view(image: np.ndarray, session: "ProbeMapSession", markers: dict, state: str, scale: float = 1.0) -> None:
+    """Markers (green once their face has enough views, else orange) with IDs, and a
+    border by state; in place, `scale` = picture pixels per camera pixel."""
+    import cv2
+
+    h, w = image.shape[:2]
+    for i, c in markers.items():
+        color = (0, 220, 0) if session.seen.get(i, 0) >= session.views_per_face else (0, 200, 255)
+        pts = np.round(np.asarray(c) * scale).astype(np.int32)
+        cv2.polylines(image, [pts], True, color, max(2, w // 600), cv2.LINE_AA)
+        cv2.putText(image, str(i), tuple(pts[0]), cv2.FONT_HERSHEY_SIMPLEX, max(0.5, w / 2400), color,
+                    max(1, w // 1200), cv2.LINE_AA)
+    border = BORDERS.get(state)
+    if border:
+        cv2.rectangle(image, (0, 0), (w - 1, h - 1), border, max(4, w // 100))
+
+
+def status_lines(session: "ProbeMapSession", views: int, markers_now: int, pose) -> list[str]:
+    weak, missing = session.coverage()
+    line1 = f"views {len(session.frames)} (aim {views})   markers now {markers_now}" + (
+        f"   fit {pose.rms_px:.2f} px" if pose is not None else "")
+    line2 = ("faces needing views: " + (", ".join(map(str, weak)) or "none") +
+             "   neighbours never seen together: " + (", ".join(f"{a}-{b}" for a, b in missing) or "none"))
+    return [line1, line2]
+
+
+def build_map(session: "ProbeMapSession", out, cam_name: str) -> list[str]:
+    """Bundle-adjust the kept views into the probe's map, save it (keeping a tip that
+    was pivoted against an earlier map) and the raw views. Returns the report lines."""
+    import json
+    from pathlib import Path
+
+    out = Path(out)
+    frames = session.frames
+    if len(frames) < 6:
+        raise ValueError(f"only {len(frames)} views: need more to build a map")
+    design = session.design
+    raw = out.with_name(out.stem + "_views.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    raw.write_text(json.dumps({"design": design.name, "camera": cam_name, "frames": [
+        {k: {"idx": v[0].tolist(), "px": np.round(v[1], 3).tolist()} for k, v in f.items()} for f in frames]}))
+    mmap, rep = refine(session.start, frames, session.calib)
+    mmap.extras.update({"camera": cam_name, "views": rep.frames_used, "rms_px": round(rep.rms_after, 3)})
+    # A tip pivoted against an earlier map of this probe: keep it (both maps sit on the
+    # design frame by a best fit, so it moves very little), but say so.
+    old_tip = mmap.extras.get("tip")
+    if old_tip is None and out.exists():
+        old_tip = json.loads(out.read_text()).get("extras", {}).get("tip")
+        if old_tip is not None:
+            mmap.extras["tip"] = old_tip
+    mmap.save(out)
+    weak, missing = session.coverage()
+    lines = [f"Marker map for {design.name}: {rep.frames_used} views ({rep.frames_dropped} unusable), "
+             f"{rep.iterations} iterations",
+             f"  reprojection RMS  {rep.rms_before:.2f} px with the nominal layout -> {rep.rms_after:.2f} px measured",
+             "  marker   views   moved from nominal   fit"]
+    for k in sorted(mmap.elements, key=lambda k: int(k[1:])):
+        lines.append(f"  {k:>6}   {rep.observations.get(k, 0):5d}   {rep.moved_mm[k]:8.2f} mm        "
+                     f"{rep.element_rms.get(k, float('nan')):.2f} px")
+    if weak or missing:
+        lines.append(f"  WARNING: thin coverage (faces {weak}, neighbour pairs {missing}): more views would firm it up")
+    lines.append(f"wrote {out}")
+    lines.append(f"saved the views to {raw} (raw observations)")
+    if old_tip is not None and old_tip.get("offset") is not None:
+        lines.append(f"  kept the tip from the earlier map {old_tip['offset']}: pivot again to be sure")
+    return lines

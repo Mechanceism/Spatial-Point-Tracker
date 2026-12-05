@@ -104,16 +104,33 @@ function renderJobForm() {
   if (!job || !job.fields || !job.fields.length) { form.hidden = true; return; }
   form.hidden = false;
   const values = (jobValues[job.name] = jobValues[job.name] || {});
+  // Fields whose choices follow another field (e.g. the tip note follows the probe).
+  const leaders = new Set(job.fields.filter((f) => f.choices_by).map((f) => f.choices_by.field));
   for (const f of job.fields) {
     let input;
-    if (f.type === "select") {
-      input = el("select", {}, ...f.choices.map(([v, t]) => el("option", { value: v }, t)));
-      if (!f.choices.length) input.append(el("option", { value: "" }, "(none)"));
+    if (f.type === "select" || f.type === "camera") {
+      let choices = f.choices || [];
+      if (f.type === "camera") {
+        // The open calibrated cameras; empty = the first of them.
+        const cams = ((state && state.sources) || []).filter((x) => x.calib);
+        choices = [["", cams.length ? `first calibrated (${cams[0].label})` : "(open a calibrated camera)"]]
+          .concat(cams.map((x) => [x.key, x.label]));
+      }
+      if (f.choices_by) {
+        const lead = values[f.choices_by.field] ?? (job.fields.find((x) => x.name === f.choices_by.field) || {}).default;
+        choices = f.choices_by.choices[lead] || choices;
+      }
+      input = el("select", {}, ...choices.map(([v, t]) => el("option", { value: v }, t)));
+      if (!choices.length) input.append(el("option", { value: "" }, "(none)"));
     } else {
-      input = el("input", { type: "number", step: f.step || "any" });
+      input = el("input", { type: "number", step: f.step || "any", placeholder: f.placeholder || null });
     }
     input.value = values[f.name] !== undefined ? values[f.name] : (f.default ?? "");
-    input.addEventListener("change", () => { values[f.name] = input.value; });
+    if (input.tagName === "SELECT" && input.selectedIndex < 0) input.selectedIndex = 0;
+    input.addEventListener("change", () => {
+      values[f.name] = input.value;
+      if (leaders.has(f.name)) renderJobForm();
+    });
     values[f.name] = input.value;
     form.append(el("label", {}, el("span", {}, f.label), input));
   }
@@ -217,7 +234,23 @@ function render(s) {
   $("save-btn").disabled = !job;
   $("save-btn").classList.toggle("ready", !!(job && job.done));
   $("stop-btn").disabled = !job;
+
+  // The job's own buttons (e.g. Undo last point), only while it runs.
+  const actions = (job && job.actions) || [];
+  const box = $("job-actions");
+  const sig = actions.map((a) => a.name).join(",");
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    box.replaceChildren(...actions.map((a) => el("button", {
+      onclick: (ev) => busy(ev.target, () => post("/api/job/action", { action: a.name })),
+    }, a.label)));
+  }
+
+  // Camera pickers follow the open cameras.
+  const camSig = s.sources.filter((x) => x.calib).map((x) => x.key).join(",");
+  if (camSig !== lastCamSig) { lastCamSig = camSig; if (options) renderJobForm(); }
 }
+let lastCamSig = null;
 
 function connect() {
   const es = new EventSource("/events");

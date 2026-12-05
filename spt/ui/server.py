@@ -34,8 +34,7 @@ DEFAULT_PORT = 8770
 EVENTS_EVERY_S = 0.25
 PHONE_LENSES = ("phone:main", "phone:ultrawide", "phone:telephoto")
 # Shown in the job list, not yet runnable from the page (later steps of docs/UI.md).
-COMING_JOBS = (("calibrate", "Calibrate camera"), ("map-probe", "Map probe"),
-               ("digitize", "Digitize"), ("measure", "Measure (test)"))
+COMING_JOBS = (("calibrate", "Calibrate camera"), ("measure", "Measure (test)"))
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 
@@ -153,6 +152,14 @@ class UIServer:
             return {}
         if path == "/api/job/stop":
             return {"lines": hub.stop_job(save=bool(body.get("save")))}
+        if path == "/api/job/action":
+            job = hub.job
+            if job is None:
+                raise ApiError(400, "no job running")
+            lines = job.action(str(body.get("action")))
+            for line in lines:
+                hub.log(f"{job.name}: {line}")
+            return {"lines": lines}
         if path == "/api/shutdown":
             hub.log("quitting")
             threading.Thread(target=self.shutdown, name="ui-shutdown", daemon=True).start()

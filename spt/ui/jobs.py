@@ -23,11 +23,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .. import paths
-from ..boards import BOARDS
+from .. import digitize, paths, probemap
+from ..boards import BOARDS, REFERENCE
 from ..detect import BoardDetector
-from ..markermap import MarkerDetector
+from ..display import Scene
+from ..markermap import MarkerDetector, MarkerMap
 from ..pivot_session import PivotCam, PivotConfig, PivotSession
+from ..prism import DESIGNS
 from ..probe import load_probe
 
 
@@ -62,6 +64,11 @@ class Job:
 
     def hint(self) -> str:
         return ""
+
+    actions: list[dict] = []  # extra buttons while running: [{"name", "label"}]
+
+    def action(self, name: str) -> list[str]:
+        raise ValueError(f"{self.name} has no action {name}")
 
     def finish(self, save: bool) -> list[str]:
         return []
@@ -137,6 +144,42 @@ def list_probes() -> list[Path]:
     return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
+def tip_text(path: Path) -> str:
+    """What a probe file says about its tip, for the page."""
+    try:
+        tip = load_probe(path).tip
+    except Exception:  # noqa: BLE001 - unreadable: just say so
+        return "unreadable"
+    kind = tip.kind or "sharp"
+    text = f"ball, radius {tip.radius_mm:g} mm" if kind == "ball" else kind
+    return text + ("" if tip.offset is not None else ", not pivoted yet")
+
+
+def probe_choices() -> tuple[list[list[str]], dict[str, str]]:
+    """Probe files as [value, text] choices, and each one's tip text."""
+    probes = list_probes()
+    tips = {str(p): tip_text(p) for p in probes}
+    return [[str(p), p.name] for p in probes], tips
+
+
+def camera_field(label: str = "camera") -> dict:
+    """A camera to use: the page fills the choices from the open calibrated cameras."""
+    return {"name": "camera", "label": label, "type": "camera", "default": ""}
+
+
+def pick_source(hub, key: str | None):
+    """The open calibrated camera `key`, or the first one when not given."""
+    calibrated = [s for s in hub.sources.values() if s.calib is not None]
+    if not calibrated:
+        raise ValueError("open a calibrated camera first (pick a calibration, then Open)")
+    if not key:
+        return calibrated[0]
+    src = hub.sources.get(key)
+    if src is None or src.calib is None:
+        raise ValueError(f"{key} is not an open calibrated camera")
+    return src
+
+
 def _num(options: dict, key: str, kind=float):
     try:
         return kind(options[key])
@@ -153,12 +196,16 @@ class PivotJob(Job):
 
     @classmethod
     def fields(cls) -> list[dict]:
-        probes = [[str(p), p.name] for p in list_probes()]
+        probes, tips = probe_choices()
+        other = [["ball", "ball"], ["sharp", "sharp"]]
         return [
             {"name": "probe", "label": "probe", "type": "select", "choices": probes,
              "default": probes[0][0] if probes else None},
+            # "keep" says what the chosen probe file has now.
             {"name": "tip", "label": "tip", "type": "select", "default": "keep",
-             "choices": [["keep", "as in the file"], ["ball", "ball"], ["sharp", "sharp"]]},
+             "choices": [["keep", "as in the file"]] + other,
+             "choices_by": {"field": "probe",
+                            "choices": {p: [["keep", f"as in the file ({t})"]] + other for p, t in tips.items()}}},
             {"name": "ball_radius_mm", "label": "ball radius (mm)", "type": "number", "default": 5.0, "step": 0.01},
             {"name": "samples", "label": "samples needed", "type": "number", "default": 60, "step": 1},
             {"name": "spread", "label": "tilt needed (deg)", "type": "number", "default": 25.0, "step": 1},
@@ -213,4 +260,188 @@ class PivotJob(Job):
         return self.session.save(self.probe_path, self.calib_paths, tip=tip, ball_radius_mm=self.ball_radius_mm)
 
 
-JOBS = {j.name: j for j in (PreviewJob, PivotJob)}
+class MapProbeJob(Job):
+    """Measure a printed prism probe's real marker layout with one camera
+    (spt.probemap): turn the probe, holding still now and then; Save builds the map."""
+
+    name = "map-probe"
+    title = "Map probe"
+
+    @classmethod
+    def fields(cls) -> list[dict]:
+        maps = [[str(p), f"{p.name} (re-measure from it)"] for p in sorted(Path(paths.PROBES).glob("*.map.json"))]
+        return [
+            camera_field(),
+            {"name": "design", "label": "probe design", "type": "select", "default": "hex30",
+             "choices": [[n, n] for n in DESIGNS]},
+            {"name": "start", "label": "start from", "type": "select", "default": "",
+             "choices": [["", "the design (nominal)"]] + maps},
+            {"name": "views", "label": "views to aim for", "type": "number", "default": 40, "step": 1},
+            {"name": "min_turn", "label": "new view turn (deg)", "type": "number", "default": 8.0, "step": 1},
+        ]
+
+    def start(self, hub) -> None:
+        super().start(hub)
+        o = self.options
+        design = DESIGNS.get(o.get("design"))
+        if design is None:
+            raise ValueError(f"design: one of {', '.join(DESIGNS)}")
+        self.src = pick_source(hub, o.get("camera"))
+        start = MarkerMap.load(o["start"]) if o.get("start") else MarkerMap.from_prism(design)
+        self.views = _num(o, "views", int)
+        self.out = Path(paths.PROBES) / f"{design.name}.map.json"
+        self.session = probemap.ProbeMapSession(design, start, self.src.calib, min_turn=_num(o, "min_turn"))
+        self.detector = MarkerDetector()
+        self.ids = set(design.ids)
+        self.markers: dict = {}
+        self.step = probemap.ProbeStep("none")
+        self.message, self.message_until = "", 0.0
+        hub.log(f"map probe: {design.name} with {self.src.label}; Save builds {self.out}"
+                + (" (replaces the map there; a pivoted tip is kept)" if self.out.exists() else ""))
+
+    def process(self, source, number: int, data) -> None:
+        if source.key != self.src.key:
+            return
+        markers = {i: c for i, c in self.detector.detect(data).items() if i in self.ids}
+        with self.lock:
+            step = self.session.update(markers)
+            self.markers, self.step = markers, step
+            if step.state == "kept":
+                self.message = f"view {len(self.session.frames)} kept (faces {', '.join(map(str, step.faces))})"
+                self.message_until = time.perf_counter() + 1.5
+                self.hub.beep(1400, 60)
+
+    def draw(self, source, view: np.ndarray, scale: float) -> None:
+        if source.key != self.src.key:
+            return
+        with self.lock:
+            probemap.draw_view(view, self.session, self.markers, self.step.state, scale)
+
+    def state(self) -> dict:
+        with self.lock:
+            s, step = self.session, self.step
+            enough = s.enough(self.views)
+            weak, missing = s.coverage()
+            hint = self.message if time.perf_counter() < self.message_until else probemap.HINTS.get(step.state, "")
+            if enough:
+                hint = "enough views - Save builds the map (more views still help)"
+            numbers = {"views": f"{len(s.frames)} (aim {self.views})",
+                       "markers now": f"{len(self.markers)}" + (f", fit {step.pose.rms_px:.2f} px" if step.pose else ""),
+                       "faces needing views": ", ".join(map(str, weak)) or "none",
+                       "neighbours never together": ", ".join(f"{a}-{b}" for a, b in missing) or "none"}
+        return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers, "done": enough}
+
+    def finish(self, save: bool) -> list[str]:
+        if not save:
+            return ["cancelled, nothing saved"]
+        return probemap.build_map(self.session, self.out, self.src.label)
+
+
+def list_scenes() -> list[Path]:
+    return sorted(Path(paths.SCENES).glob("scene_*.json"))
+
+
+class DigitizeJob(Job):
+    """Capture probe-tip points in the reference board's frame with one camera
+    (spt.digitize): touch a point and hold still; points are saved as they come."""
+
+    name = "digitize"
+    title = "Digitize"
+    actions = [{"name": "undo", "label": "Undo last point"}]
+
+    @classmethod
+    def fields(cls) -> list[dict]:
+        probes, tips = probe_choices()
+        probes = [[p, f"{t} - {tips[p]}"] for p, t in probes]
+        scenes = [[str(p), f"{p.name} (touch targets)"] for p in list_scenes()]
+        return [
+            camera_field(),
+            {"name": "probe", "label": "probe", "type": "select", "choices": probes,
+             "default": probes[0][0] if probes else None},
+            {"name": "scene", "label": "board screen scene", "type": "select", "default": "",
+             "choices": [["", "none (printed reference board)"]] + scenes},
+            {"name": "ref_square_mm", "label": "reference square (mm)", "type": "number", "default": "", "step": 0.001,
+             "placeholder": "from the scene / nominal"},
+            {"name": "frames", "label": "frames per point", "type": "number", "default": 15, "step": 1},
+        ]
+
+    def start(self, hub) -> None:
+        super().start(hub)
+        o = self.options
+        if not o.get("probe"):
+            raise ValueError("no probe file")
+        probe = load_probe(o["probe"])
+        self.src = pick_source(hub, o.get("camera"))
+        ref_square = float(o["ref_square_mm"]) if o.get("ref_square_mm") not in (None, "") else None
+        targets = {}
+        if o.get("scene"):
+            scene = Scene.load(o["scene"])
+            ref_b = scene.board("reference")
+            if ref_b is None:
+                raise ValueError("the scene has no reference board")
+            ref_square = ref_square or ref_b.spec.square_mm
+            targets = scene.target_points()
+        self.session = digitize.DigitizeSession(self.src.calib, REFERENCE.scaled(ref_square), probe, targets,
+                                                frames_per_point=_num(o, "frames", int))
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        self.points_csv = paths.measurement("points", f"points_{stamp}.csv")
+        self.frames_csv = self.points_csv.with_name(self.points_csv.stem + "_frames.csv")
+        self.step = digitize.DigitizeStep("none")
+        self.message, self.message_until = "", 0.0
+        hub.log(f"digitize: {Path(o['probe']).name} with {self.src.label}"
+                + (f", {len(targets)} touch targets" if targets else "") + f"; points go to {self.points_csv}")
+
+    def _say(self, text: str, seconds: float) -> None:
+        self.message, self.message_until = text, time.perf_counter() + seconds
+
+    def process(self, source, number: int, data) -> None:
+        if source.key != self.src.key:
+            return
+        with self.lock:
+            step = self.session.update(f"f{number}", data)
+            self.step = step
+            if step.state == "captured":
+                text = digitize.captured_text(step.point)
+                self._say(text, 3.0)
+                self.hub.log(text)
+                self.hub.beep(1400, 70)
+                digitize.save_points(self.session, self.points_csv, self.frames_csv)  # saved as you go
+
+    def draw(self, source, view: np.ndarray, scale: float) -> None:
+        if source.key != self.src.key:
+            return
+        with self.lock:
+            digitize.draw(view, self.session, self.step, scale)
+
+    def state(self) -> dict:
+        with self.lock:
+            step = self.step
+            hint = self.message if time.perf_counter() < self.message_until else digitize.hint(step)
+            tip_line, points_line = digitize.status_lines(self.session, step)
+            numbers = {"tip": tip_line.removeprefix("tip").strip(" :"), "points": points_line.removeprefix("points ")}
+            for p in self.session.points[-5:][::-1]:
+                numbers[p.name] = (f"x {p.xyz[0]:.1f}  y {p.xyz[1]:.1f}  z {p.xyz[2]:.1f}  (spread {p.spread:.2f})"
+                                   + (f"  err xy {np.linalg.norm(p.error[:2]):.2f} z {p.error[2]:+.2f}"
+                                      if p.error is not None else ""))
+        return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers, "done": False,
+                "actions": self.actions}
+
+    def action(self, name: str) -> list[str]:
+        if name != "undo":
+            return super().action(name)
+        with self.lock:
+            dropped = self.session.undo()
+            if dropped is None:
+                return ["no point to undo"]
+            digitize.save_points(self.session, self.points_csv, self.frames_csv)
+            self._say(f"removed {dropped.name} (point {dropped.number})", 2.5)
+        self.hub.beep(500, 150)
+        return [f"undo: removed {dropped.name}"]
+
+    def finish(self, save: bool) -> list[str]:
+        with self.lock:
+            digitize.save_points(self.session, self.points_csv, self.frames_csv)
+            return digitize.summary_lines(self.session, self.points_csv, self.frames_csv)
+
+
+JOBS = {j.name: j for j in (PreviewJob, PivotJob, MapProbeJob, DigitizeJob)}

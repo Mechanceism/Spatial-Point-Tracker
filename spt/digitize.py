@@ -15,15 +15,18 @@ from that expected centre.
 
 from __future__ import annotations
 
+import csv
 from collections import deque
+from pathlib import Path
 from dataclasses import dataclass, field
 
+import cv2
 import numpy as np
 
 from .boards import BoardSpec
 from .calibration import CameraCalibration
 from .detect import BoardDetector
-from .pose import MIN_POSE_CORNERS, Pose, estimate_pose, relative_pose
+from .pose import MIN_POSE_CORNERS, Pose, estimate_pose, pose_row, relative_pose
 from .probe import AnyProbe, ProbeTracker
 
 
@@ -186,3 +189,113 @@ class DigitizeSession:
             out["rms_3d_offset_removed"] = float(np.sqrt(np.mean(np.sum(ez**2, axis=1))))
             out["worst_xy"] = float(np.max(np.linalg.norm(e[:, :2], axis=1)))
         return out
+
+
+# -- shared by the digitize command and the UI's Digitize job --------------------------------
+
+HINTS = {
+    "none": "show the reference board and the probe to the camera",
+    "moving": "touch a point and hold still",
+    "holding": "hold still...",
+    "move": "move to the next point",
+}
+STATE_COLORS = {"captured": (0, 220, 0), "holding": (0, 220, 255), "none": (0, 0, 200), "move": (255, 160, 0)}
+
+
+def hint(step: DigitizeStep) -> str:
+    if step.state == "holding" and step.reason:
+        return step.reason
+    return HINTS.get(step.state, "")
+
+
+def captured_text(p: CapturedPoint) -> str:
+    text = f"captured {p.name}: x {p.xyz[0]:.1f}  y {p.xyz[1]:.1f}  z {p.xyz[2]:.1f} mm (spread {p.spread:.2f})"
+    if p.error is not None:
+        text += f"   error xy {np.linalg.norm(p.error[:2]):.2f}  z {p.error[2]:+.2f} mm"
+    return text
+
+
+def status_lines(session: DigitizeSession, step: DigitizeStep) -> list[str]:
+    """The tip now (and the nearest target), then the points so far."""
+    if step.sample is not None:
+        t = step.sample.tip
+        line1 = f"tip  x {t[0]:7.1f}  y {t[1]:7.1f}  z {t[2]:6.1f} mm"
+        if step.nearest:
+            line1 += f"     nearest {step.nearest[0]}: {step.nearest[1]:.1f} mm"
+    else:
+        line1 = f"tip: {step.reason}"
+    s = session.summary()
+    line2 = f"points {s['points']}"
+    if "xy_rms" in s:
+        line2 += f"   on targets {s['matched']}: error xy RMS {s['xy_rms']:.2f} mm, z mean {s['z_mean']:+.2f} sd {s['z_std']:.2f}"
+    return [line1, line2]
+
+
+def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale: float = 1.0) -> None:
+    """Draw on the camera picture (in place; `scale` = picture pixels per camera pixel):
+    reference (green) and probe (blue) points, targets (magenta crosses, should sit on
+    the screen's crosshairs), the tip (red circle), and a border by state with the
+    hold-still progress."""
+    K, dist = session.calib.camera_matrix, session.calib.dist_coeffs
+    h, w = image.shape[:2]
+    dot = max(2, w // 480)
+    ref_det, probe_det = session.last_detections
+    for pts, color in ((ProbeTracker.pixels(ref_det), (0, 255, 0)), (ProbeTracker.pixels(probe_det), (255, 200, 0))):
+        for x, y in pts:
+            cv2.circle(image, (round(x * scale), round(y * scale)), dot, color, -1, cv2.LINE_AA)
+    if step.sample is not None:
+        ref = step.sample.ref
+        if session.targets:
+            pts = np.array([ref.apply(t) for t in session.targets.values()])
+            img_pts, _ = cv2.projectPoints(pts, np.zeros(3), np.zeros(3), K, dist)
+            for q in img_pts.reshape(-1, 2):
+                cv2.drawMarker(image, tuple(np.round(q * scale).astype(int)), (255, 0, 255), cv2.MARKER_CROSS,
+                               dot * 6, max(1, dot // 2))
+        tip, _ = cv2.projectPoints(ref.apply(step.sample.tip).reshape(1, 3), np.zeros(3), np.zeros(3), K, dist)
+        cv2.circle(image, tuple(np.round(tip.ravel() * scale).astype(int)), dot * 3, (0, 0, 255), max(2, dot), cv2.LINE_AA)
+    color = STATE_COLORS.get(step.state)
+    if color:
+        thick = max(4, w // 100)
+        cv2.rectangle(image, (0, 0), (w - 1, h - 1), color, thick)
+        if step.state == "holding":
+            cv2.rectangle(image, (0, h - thick * 2), (round(w * step.progress), h), color, -1)
+
+
+def save_points(session: DigitizeSession, points_csv: Path, frames_csv: Path) -> None:
+    """The points (one row each) and every frame averaged into them (tip and both poses)."""
+    points_csv = Path(points_csv)
+    points_csv.parent.mkdir(parents=True, exist_ok=True)
+    with open(points_csv, "w", newline="") as f:
+        wr = csv.writer(f)
+        wr.writerow(["name", "x_mm", "y_mm", "z_mm", "spread_mm", "frames", "target", "err_x", "err_y", "err_z"])
+        for p in session.points:
+            e = p.error if p.error is not None else [None] * 3
+            wr.writerow([p.name, *np.round(p.xyz, 4), round(p.spread, 4), len(p.samples), p.target or "",
+                         *[None if v is None else round(float(v), 4) for v in e]])
+    with open(frames_csv, "w", newline="") as f:
+        wr = csv.writer(f)
+        wr.writerow(["point", "frame", "tip_x", "tip_y", "tip_z",
+                     "ref_rx", "ref_ry", "ref_rz", "ref_tx", "ref_ty", "ref_tz", "ref_rms_px", "ref_corners",
+                     "probe_rx", "probe_ry", "probe_rz", "probe_tx", "probe_ty", "probe_tz", "probe_rms_px", "probe_corners"])
+        for n, smp in session.samples:
+            wr.writerow([n, smp.frame, *np.round(smp.tip, 4), *pose_row(smp.ref), *pose_row(smp.probe)])
+
+
+def summary_lines(session: DigitizeSession, points_csv: Path, frames_csv: Path) -> list[str]:
+    probe = session.probe
+    s = session.summary()
+    lines = [f"Digitized {s['points']} points (tip from pivot: residual {probe.tip.rms_mm} mm)"]
+    if probe.tip.kind == "ball":
+        lines.append(f"  ball tip: points are the ball centre (radius {probe.tip.radius_mm:g} mm); target errors are "
+                     "from the expected centre, one radius in front of the surface")
+    if "xy_rms" in s:
+        lines += [f"  on targets        {s['matched']}",
+                  f"  error in plane    RMS {s['xy_rms']:.2f} mm, worst {s['worst_xy']:.2f} mm",
+                  f"  error in depth    mean {s['z_mean']:+.2f} mm (glass above the pixels + bias), sd {s['z_std']:.2f} mm",
+                  f"  3D RMS            {s['rms_3d']:.2f} mm ({s['rms_3d_offset_removed']:.2f} mm with the mean depth offset removed)",
+                  "", "  point   err x   err y   err z   spread"]
+        for p in session.points:
+            if p.error is not None:
+                lines.append(f"  {p.name:5}  {p.error[0]:+6.2f}  {p.error[1]:+6.2f}  {p.error[2]:+6.2f}   {p.spread:5.2f}")
+    lines.append(f"wrote {points_csv} and {frames_csv}")
+    return lines

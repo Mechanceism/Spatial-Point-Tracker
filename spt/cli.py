@@ -27,11 +27,11 @@ from .live_measure import LiveMeasureSession
 from .measure import PointMeasurer, Summary, summarize
 from .pdf import write_pdf
 from .printable import PAPER_MM, board_page
+from . import digitize
 from .digitize import DigitizeSession
 from .pivot_session import LEGEND, PivotCam, PivotConfig, PivotSession
-from .pose import Pose, estimate_pose
 from .prism import DESIGNS, template_pages
-from .probe import ProbeSpec, ProbeTracker, load_probe, screen_image, screen_probe
+from .probe import ProbeSpec, load_probe, screen_image, screen_probe
 
 
 def cmd_make_boards(args: argparse.Namespace) -> int:
@@ -713,11 +713,6 @@ def cmd_pivot(args: argparse.Namespace) -> int:
     return 0
 
 
-def _pose_row(p: Pose) -> list[float]:
-    rvec, _ = cv2.Rodrigues(p.R)
-    return [*np.round(rvec.ravel(), 6), *np.round(p.t, 4), round(p.rms_px, 3), p.corners]
-
-
 def _open_window(title: str, monitor: int | None, width: int, height: int, max_side: int) -> None:
     cv2.namedWindow(title, cv2.WINDOW_NORMAL)
     if monitor:
@@ -751,7 +746,6 @@ def cmd_digitize(args: argparse.Namespace) -> int:
         cam_info = find_camera(query, list_cameras(with_modes=True, include_virtual=True))
         cam_name = cam_info.name
         mode = cam_info.best_mode()
-    K, dist = calib.camera_matrix, calib.dist_coeffs
     stamp = time.strftime("%Y%m%d_%H%M%S")
     points_csv = Path(args.out or paths.measurement("points", f"points_{stamp}.csv"))
     points_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -766,66 +760,28 @@ def cmd_digitize(args: argparse.Namespace) -> int:
     _open_window(window, args.monitor, width, height, args.max_side)
     print(f"{cam_name}: touch a point and hold still to capture it. Points save as you go; q or Esc finishes.")
     message, message_until, last = "", 0.0, 0
-    colors = {"captured": (0, 220, 0), "holding": (0, 220, 255), "none": (0, 0, 200), "move": (255, 160, 0)}
     try:
         while True:
             frame = live.read(after=last, timeout=5.0)
             last = frame.number
             step = session.update(f"f{frame.number}", _gray(frame))
             if step.state == "captured":
-                p = step.point
-                text = f"captured {p.name}: x {p.xyz[0]:.1f}  y {p.xyz[1]:.1f}  z {p.xyz[2]:.1f} mm (spread {p.spread:.2f})"
-                if p.error is not None:
-                    text += f"   error xy {np.linalg.norm(p.error[:2]):.2f}  z {p.error[2]:+.2f} mm"
+                text = digitize.captured_text(step.point)
                 message, message_until = text, time.perf_counter() + 3.0
                 print("  " + text)
                 _beep(1400, 70)
-                _save_digitized(session, points_csv, frames_csv)  # saved as you go
+                digitize.save_points(session, points_csv, frames_csv)  # saved as you go
 
             out = frame.image.copy()
-            ref_det, probe_det = session.last_detections
-            for pts, color in ((ProbeTracker.pixels(ref_det), (0, 255, 0)), (ProbeTracker.pixels(probe_det), (255, 200, 0))):
-                for x, y in pts:
-                    cv2.circle(out, (round(x), round(y)), 4, color, -1, cv2.LINE_AA)
-            if step.sample is not None:
-                ref = step.sample.ref
-                if targets:  # targets projected through the reference pose: should sit on the crosshairs
-                    pts = np.array([ref.apply(t) for t in targets.values()])
-                    img_pts, _ = cv2.projectPoints(pts, np.zeros(3), np.zeros(3), K, dist)
-                    for q in img_pts.reshape(-1, 2):
-                        cv2.drawMarker(out, tuple(np.round(q).astype(int)), (255, 0, 255), cv2.MARKER_CROSS, 24, 2)
-                tip_img, _ = cv2.projectPoints(ref.apply(step.sample.tip).reshape(1, 3), np.zeros(3), np.zeros(3), K, dist)
-                cv2.circle(out, tuple(np.round(tip_img.ravel()).astype(int)), 10, (0, 0, 255), 3, cv2.LINE_AA)
+            digitize.draw(out, session, step)
             if not args.no_mirror:
                 out = cv2.flip(out, 1)
             h, w = out.shape[:2]
-            color = colors.get(step.state)
-            if color:
-                thick = max(6, w // 100)
-                cv2.rectangle(out, (0, 0), (w - 1, h - 1), color, thick)
-                if step.state == "holding":
-                    cv2.rectangle(out, (0, h - thick * 2), (round(w * step.progress), h), color, -1)
             scale = args.max_side / max(w, h)
             if scale < 1:
                 out = cv2.resize(out, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-            if step.sample is not None:
-                t = step.sample.tip
-                line1 = f"tip  x {t[0]:7.1f}  y {t[1]:7.1f}  z {t[2]:6.1f} mm"
-                if step.nearest:
-                    line1 += f"     nearest {step.nearest[0]}: {step.nearest[1]:.1f} mm"
-            else:
-                line1 = f"tip: {step.reason}"
-            s = session.summary()
-            line2 = f"points {s['points']}"
-            if "xy_rms" in s:
-                line2 += f"   on targets {s['matched']}: error xy RMS {s['xy_rms']:.2f} mm, z mean {s['z_mean']:+.2f} sd {s['z_std']:.2f}"
-            hint = message if time.perf_counter() < message_until else {
-                "none": "show the reference board and the probe to the camera",
-                "moving": "touch a point and hold still",
-                "holding": step.reason or "hold still...",
-                "move": "move to the next point",
-            }.get(step.state, "")
-            out = _with_panel(out, [line1, line2, f"> {hint}",
+            hint = message if time.perf_counter() < message_until else digitize.hint(step)
+            out = _with_panel(out, digitize.status_lines(session, step) + [f"> {hint}",
                                     "red circle = tip   magenta = targets   u undo last point   q / Esc finish (saved as you go)"], scale=0.8)
             cv2.imshow(window, out)
             key = cv2.waitKey(1) & 0xFF
@@ -837,50 +793,15 @@ def cmd_digitize(args: argparse.Namespace) -> int:
                     message, message_until = f"removed {dropped.name} (point {dropped.number})", time.perf_counter() + 2.5
                     print(f"  undo: removed {dropped.name}")
                     _beep(500, 150)
-                    _save_digitized(session, points_csv, frames_csv)
+                    digitize.save_points(session, points_csv, frames_csv)
     finally:
         live.stop()
         cv2.destroyAllWindows()
-        _save_digitized(session, points_csv, frames_csv)  # also on errors: never lose points
+        digitize.save_points(session, points_csv, frames_csv)  # also on errors: never lose points
 
-    s = session.summary()
-    print(f"\nDigitized {s['points']} points (tip from pivot: residual {probe.tip.rms_mm} mm)")
-    if probe.tip.kind == "ball":
-        print(f"  ball tip: points are the ball centre (radius {probe.tip.radius_mm:g} mm); target errors are "
-              f"from the expected centre, one radius in front of the surface")
-    if "xy_rms" in s:
-        print(f"  on targets        {s['matched']}")
-        print(f"  error in plane    RMS {s['xy_rms']:.2f} mm, worst {s['worst_xy']:.2f} mm")
-        print(f"  error in depth    mean {s['z_mean']:+.2f} mm (glass above the pixels + bias), sd {s['z_std']:.2f} mm")
-        print(f"  3D RMS            {s['rms_3d']:.2f} mm ({s['rms_3d_offset_removed']:.2f} mm with the mean depth offset removed)")
-        print("\n  point   err x   err y   err z   spread")
-        for p in session.points:
-            if p.error is not None:
-                print(f"  {p.name:5}  {p.error[0]:+6.2f}  {p.error[1]:+6.2f}  {p.error[2]:+6.2f}   {p.spread:5.2f}")
-    print(f"\nwrote {points_csv} and {frames_csv}")
+    print()
+    print("\n".join(digitize.summary_lines(session, points_csv, frames_csv)))
     return 0
-
-
-def _save_digitized(session: DigitizeSession, points_csv: Path, frames_csv: Path) -> None:
-    points_csv.parent.mkdir(parents=True, exist_ok=True)
-    with open(points_csv, "w", newline="") as f:
-        wr = csv.writer(f)
-        wr.writerow(["name", "x_mm", "y_mm", "z_mm", "spread_mm", "frames", "target", "err_x", "err_y", "err_z"])
-        for p in session.points:
-            e = p.error if p.error is not None else [None] * 3
-            wr.writerow([p.name, *np.round(p.xyz, 4), round(p.spread, 4), len(p.samples), p.target or "",
-                         *[None if v is None else round(float(v), 4) for v in e]])
-    with open(frames_csv, "w", newline="") as f:
-        wr = csv.writer(f)
-        wr.writerow(["point", "frame", "tip_x", "tip_y", "tip_z",
-                     "ref_rx", "ref_ry", "ref_rz", "ref_tx", "ref_ty", "ref_tz", "ref_rms_px", "ref_corners",
-                     "probe_rx", "probe_ry", "probe_rz", "probe_tx", "probe_ty", "probe_tz", "probe_rms_px", "probe_corners"])
-        for n, smp in session.samples:
-            wr.writerow([n, smp.frame, *np.round(smp.tip, 4), *_pose_row(smp.ref), *_pose_row(smp.probe)])
-
-
-def _angle_deg(Ra: np.ndarray, Rb: np.ndarray) -> float:
-    return float(np.degrees(np.arccos(np.clip((np.trace(Ra.T @ Rb) - 1) / 2, -1.0, 1.0))))
 
 
 def _load_views(folder: str):
@@ -1458,7 +1379,8 @@ def cmd_measure_multi(args: argparse.Namespace) -> int:
 
 def cmd_map_probe(args: argparse.Namespace) -> int:
     """Measure the real marker layout of a printed prism probe (bundle adjustment)."""
-    from .markermap import MarkerDetector, MarkerMap, refine
+    from . import probemap
+    from .markermap import MarkerDetector, MarkerMap
     from .prism import DESIGNS
     from .probemap import ProbeMapSession
 
@@ -1502,32 +1424,16 @@ def cmd_map_probe(args: argparse.Namespace) -> int:
                 message_until = time.perf_counter() + 1.5
                 _beep(1400, 60)
             out_img = frame.image.copy()
-            for i, c in markers.items():
-                color = (0, 220, 0) if session.seen.get(i, 0) >= session.views_per_face else (0, 200, 255)
-                cv2.polylines(out_img, [np.round(c).astype(np.int32)], True, color, max(2, width // 600), cv2.LINE_AA)
-                cv2.putText(out_img, str(i), tuple(np.round(c[0]).astype(int)), cv2.FONT_HERSHEY_SIMPLEX,
-                            max(0.6, width / 2400), color, max(1, width // 1200), cv2.LINE_AA)
-            border = {"kept": (0, 220, 0), "holding": (0, 220, 255), "same": (255, 160, 0)}.get(state)
+            probemap.draw_view(out_img, session, markers, state)
             h, w = out_img.shape[:2]
-            if border:
-                cv2.rectangle(out_img, (0, 0), (w - 1, h - 1), border, max(6, w // 100))
             scale = args.max_side / max(w, h)
             if scale < 1:
                 out_img = cv2.resize(out_img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-            weak, missing = session.coverage()
-            line1 = f"views {len(session.frames)} (aim {args.views})   markers now {len(markers)}" + (
-                f"   fit {pose.rms_px:.2f} px" if pose is not None else "")
-            line2 = ("faces needing views: " + (", ".join(map(str, weak)) or "none") +
-                     "   neighbours never seen together: " + (", ".join(f"{a}-{b}" for a, b in missing) or "none"))
-            hint = message if time.perf_counter() < message_until else {
-                "none": "show at least two faces (turn the probe so an edge points at the camera)",
-                "moving": "hold still briefly",
-                "holding": "hold still...",
-                "same": "already have this view - turn the probe",
-            }.get(state, "")
+            hint = message if time.perf_counter() < message_until else probemap.HINTS.get(state, "")
             if session.enough(args.views):
                 hint = "enough views - press q to build the map (more views still help)"
-            out_img = _with_panel(out_img, [line1, line2, f"> {hint}", "q build the map   Esc cancel"], scale=0.8)
+            lines = probemap.status_lines(session, args.views, len(markers), pose)
+            out_img = _with_panel(out_img, lines + [f"> {hint}", "q build the map   Esc cancel"], scale=0.8)
             cv2.imshow(window, out_img)
             key = cv2.waitKey(1) & 0xFF
             if key == 27 or cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1:
@@ -1539,38 +1445,13 @@ def cmd_map_probe(args: argparse.Namespace) -> int:
         live.stop()
         cv2.destroyAllWindows()
 
-    frames = session.frames
-    if len(frames) < 6:
-        print(f"only {len(frames)} views: need more to build a map")
+    try:
+        lines = probemap.build_map(session, out, cam_name)
+    except ValueError as e:
+        print(e)
         return 1
-    raw = out.with_name(out.stem + "_views.json")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    raw.write_text(json.dumps({"design": design.name, "camera": cam_name, "frames": [
-        {k: {"idx": v[0].tolist(), "px": np.round(v[1], 3).tolist()} for k, v in f.items()} for f in frames]}))
-    mmap, rep = refine(start, frames, calib)
-    mmap.extras.update({"camera": cam_name, "views": rep.frames_used, "rms_px": round(rep.rms_after, 3)})
-    # A tip pivoted against an earlier map of this probe: keep it (both maps sit on the
-    # design frame by a best fit, so it moves very little), but say so.
-    old_tip = mmap.extras.get("tip")
-    if old_tip is None and out.exists():
-        old_tip = json.loads(out.read_text()).get("extras", {}).get("tip")
-        if old_tip is not None:
-            mmap.extras["tip"] = old_tip
-    mmap.save(out)
-    weak, missing = session.coverage()
-    print(f"\nMarker map for {design.name}: {rep.frames_used} views ({rep.frames_dropped} unusable), "
-          f"{rep.iterations} iterations")
-    print(f"  reprojection RMS  {rep.rms_before:.2f} px with the nominal layout -> {rep.rms_after:.2f} px measured")
-    print("  marker   views   moved from nominal   fit")
-    for k in sorted(mmap.elements, key=lambda k: int(k[1:])):
-        print(f"  {k:>6}   {rep.observations.get(k, 0):5d}   {rep.moved_mm[k]:8.2f} mm        "
-              f"{rep.element_rms.get(k, float('nan')):.2f} px")
-    if weak or missing:
-        print(f"  WARNING: thin coverage (faces {weak}, neighbour pairs {missing}): more views would firm it up")
-    print(f"\nwrote {out}\nsaved the views to {raw} (raw observations)")
-    if old_tip is not None and old_tip.get("offset") is not None:
-        print(f"  kept the tip from the earlier map {old_tip['offset']}: pivot again to be sure "
-              f"(python -m spt pivot --probe {out} ...)")
+    print()
+    print("\n".join(lines))
     return 0
 
 

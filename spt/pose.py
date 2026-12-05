@@ -78,3 +78,9 @@ def _pose_covariance(J: np.ndarray, rms: float, n: int) -> np.ndarray | None:
         return sigma ** 2 * np.linalg.inv(J.T @ J)
     except np.linalg.LinAlgError:
         return None
+
+
+def pose_row(p: Pose) -> list[float]:
+    """A pose as CSV columns: rotation vector, translation (mm), fit RMS (px), corners."""
+    rvec, _ = cv2.Rodrigues(p.R)
+    return [*np.round(rvec.ravel(), 6), *np.round(p.t, 4), round(p.rms_px, 3), p.corners]

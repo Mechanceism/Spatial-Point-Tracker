@@ -1,0 +1,136 @@
+"""The UI's Map probe and Digitize jobs, fed synthetic frames directly (as the camera
+hub's reader threads would)."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from synth import K, SIZE
+from test_digitize import SCENE, calibrated_probe, photo_touching
+from test_markermap import CALIB, aligned_to, look_from, perturbed
+from test_probemap import markers_seen
+
+from spt import paths
+from spt.calibration import CameraCalibration
+from spt.markermap import MarkerMap
+from spt.prism import SMALL
+from spt.probe import load_probe
+from spt.ui.jobs import JOBS, DigitizeJob, MapProbeJob, PivotJob
+
+
+class FakeHub:
+    def __init__(self, sources):
+        self.sources = {s.key: s for s in sources}
+        self.lines, self.beeps = [], []
+
+    def log(self, text):
+        self.lines.append(text)
+
+    def beep(self, freq, ms):
+        self.beeps.append(freq)
+
+
+def source(key, calib):
+    return SimpleNamespace(key=key, label=f"Fake {key}", calib=calib, calib_path=f"{key}.calib.json", phone=False)
+
+
+@pytest.fixture
+def out(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "PROBES", tmp_path / "probes")
+    monkeypatch.setattr(paths, "MEASUREMENTS", tmp_path / "measurements")
+    monkeypatch.setattr(paths, "SCENES", tmp_path / "scenes")
+    (tmp_path / "probes").mkdir()
+    (tmp_path / "scenes").mkdir()
+    return tmp_path
+
+
+def test_all_jobs_listed_with_their_fields(out):
+    assert set(JOBS) == {"preview", "pivot", "map-probe", "digitize"}
+    assert [f["name"] for f in MapProbeJob.fields()][0] == "camera"
+    assert DigitizeJob.actions == [{"name": "undo", "label": "Undo last point"}]
+
+
+def test_pivot_tip_choice_says_what_the_file_has(out):
+    probe = calibrated_probe()
+    probe.tip.kind, probe.tip.radius_mm = "ball", 5.0
+    probe.save(out / "probes" / "s23.probe.json")
+    tip = PivotJob.fields()[1]
+    assert tip["choices_by"]["field"] == "probe"
+    keep = tip["choices_by"]["choices"][str(out / "probes" / "s23.probe.json")][0]
+    assert keep == ["keep", "as in the file (ball, radius 5 mm)"]
+
+
+def test_map_probe_job_collects_views_and_builds_the_map(out):
+    rng = np.random.default_rng(5)
+    nominal = MarkerMap.from_prism(SMALL)
+    truth = aligned_to(perturbed(nominal, rng), nominal)
+    hub = FakeHub([source("plain", None), source("cam", CALIB)])
+    job = MapProbeJob({"design": SMALL.name, "views": 30})
+    job.start(hub)
+    assert job.src.key == "cam"  # the first calibrated camera
+    cam_src = hub.sources["cam"]
+    with pytest.raises(ValueError, match="only 0 views"):
+        job.finish(save=True)
+    for i in range(36):
+        az, el = np.radians(10 * i), np.radians(20 * np.sin(i))
+        cam = 300 * np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)])
+        R, t = look_from(cam)
+        for n in range(8):
+            job.process(cam_src, i * 8 + n, SimpleNamespace(markers=markers_seen(truth, R, t, cam, rng)))
+        job.process(hub.sources["plain"], 0, None)  # other cameras are ignored
+    st = job.state()
+    assert st["done"] and st["numbers"]["faces needing views"] == "none"
+    assert 1400 in hub.beeps
+    view = np.zeros((540, 960, 3), np.uint8)
+    job.draw(cam_src, view, 0.5)
+    assert view.any()
+    lines = job.finish(save=True)
+    assert lines[0].startswith(f"Marker map for {SMALL.name}")
+    assert (out / "probes" / f"{SMALL.name}.map.json").exists()
+
+
+def test_map_probe_job_needs_a_calibrated_camera(out):
+    with pytest.raises(ValueError, match="calibrated camera"):
+        MapProbeJob({"design": SMALL.name}).start(FakeHub([source("plain", None)]))
+    with pytest.raises(ValueError, match="not an open calibrated"):
+        MapProbeJob({"design": SMALL.name, "camera": "plain"}).start(FakeHub([source("plain", None), source("cam", CALIB)]))
+
+
+def test_digitize_job_captures_saves_as_it_goes_and_undoes(out):
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    scene_file = out / "scenes" / "scene_touch.json"
+    SCENE.save(scene_file)
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+    hub = FakeHub([source("cam", calib)])
+    job = DigitizeJob({"probe": str(probe_file), "scene": str(scene_file), "frames": 5})
+    job.start(hub)
+    src = hub.sources["cam"]
+    name, target = next(iter(SCENE.target_points().items()))
+    img = photo_touching(target)
+    for n in range(8):
+        job.process(src, n, img)
+    st = job.state()
+    assert name in st["numbers"] and st["actions"][0]["name"] == "undo"
+    assert any(line.startswith("captured") for line in hub.lines)
+    rows = job.points_csv.read_text().splitlines()
+    assert len(rows) == 2  # header + the point, written as it was captured
+
+    assert job.action("undo") == [f"undo: removed {name}"]
+    assert len(job.points_csv.read_text().splitlines()) == 1
+    assert job.action("undo") == ["no point to undo"]
+    with pytest.raises(ValueError):
+        job.action("nope")
+    lines = job.finish(save=True)
+    assert lines[0].startswith("Digitized 0 points")
+
+
+def test_digitize_job_needs_a_pivoted_probe(out):
+    probe = calibrated_probe()
+    probe.tip.offset = None
+    probe.save(out / "probes" / "raw.probe.json")
+    assert "not pivoted yet" in DigitizeJob.fields()[1]["choices"][0][1]
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+    with pytest.raises(ValueError, match="pivot first"):
+        DigitizeJob({"probe": str(out / "probes" / "raw.probe.json")}).start(FakeHub([source("cam", calib)]))
+    assert load_probe(out / "probes" / "raw.probe.json").tip.offset is None

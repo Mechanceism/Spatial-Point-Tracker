@@ -25,7 +25,7 @@ import numpy as np
 from . import paths
 from .calibration import CameraCalibration
 from .pivot import PivotResult, solve_pivot, solve_pivot_robust
-from .pose import Pose
+from .pose import Pose, pose_row
 from .probe import MapProbe, ProbeTracker
 
 
@@ -269,7 +269,3 @@ class PivotSession:
         self.saved_result = result
         return lines
 
-
-def pose_row(p: Pose) -> list[float]:
-    rvec, _ = cv2.Rodrigues(p.R)
-    return [*np.round(rvec.ravel(), 6), *np.round(p.t, 4), round(p.rms_px, 3), p.corners]

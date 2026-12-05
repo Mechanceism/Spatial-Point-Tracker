@@ -1,7 +1,7 @@
 # Browser UI
 
-Status: **step 1 done** (base, Preview job); **step 2 in progress**: Pivot done, Map probe
-and Digitize to come.
+Status: **steps 1 and 2 done**: base, Preview, Pivot, Map probe, Digitize. Next: step 3
+(Calibrate camera, Measure).
 
 ## Using it
 
@@ -33,7 +33,19 @@ board screen.
   sample taken, yellow = seen, orange = too fast, magenta = ball lifted). Save turns
   green when the goal is met; it writes the tip into the probe file and the raw
   samples, like the `pivot` command. If there are too few samples, Save says so and
-  the pivot keeps going. Others are listed as "coming".
+  the pivot keeps going. The tip choice "as in the file" says what the chosen probe
+  file has now (e.g. ball, radius 5 mm).
+- **Map probe** (one camera: pick it, or the first calibrated one): turn the prism probe,
+  holding still now and then; markers turn green once their face has enough views,
+  and the numbers list the faces and neighbour pairs still short. Save (green when
+  there are enough views) builds `output/probes/<design>.map.json` like `map-probe`;
+  a tip already pivoted in that file is kept (pivot again to be sure).
+- **Digitize** (one camera): probe (the list says each probe's tip), the board screen's
+  scene for touch targets or none for a printed board, frames per point. Touch a point
+  and hold still; each point is saved as it is captured
+  (`output/measurements/points/points_<time>.csv` + `_frames.csv`). **Undo last point**
+  removes a bad touch. Save or Stop ends it with the summary in the log.
+- Calibrate camera and Measure are listed as "coming".
 - **Live views:** click one to make it full width; "mirror" flips it like a selfie
   (webcams start mirrored, phone lenses not; remembered per camera).
 
@@ -55,8 +67,10 @@ The server listens on 127.0.0.1 only. On top of that:
 |---|---|
 | `spt/ui/server.py` | HTTP server, checks, `/events` (SSE), `/video/<camera>` (MJPEG), `/api/...` |
 | `spt/ui/hub.py` | Camera hub: opens cameras, one reader thread each, live-view JPEGs, log |
-| `spt/ui/jobs.py` | Job base class (with its option fields for the page's form), Preview, Pivot |
+| `spt/ui/jobs.py` | Job base class (option fields for the page's form, action buttons), Preview, Pivot, Map probe, Digitize |
 | `spt/pivot_session.py` | The live pivot (sampling, lifted ball, solving, drawing, saving), shared with `pivot` |
+| `spt/probemap.py`, `spt/digitize.py` | Map-probe and digitize sessions, with their drawing, hints and saving shared by the commands and the jobs |
+| `tests/test_ui_jobs.py` | Map probe and Digitize jobs with synthetic frames |
 | `spt/ui/screen.py` | Board screen: the persistent fullscreen window thread |
 | `spt/ui/static/` | The page: `index.html`, `app.js`, `style.css` |
 | `tests/test_ui.py` | Fake camera with synthetic boards; hub, Preview, server checks, MJPEG, SSE |
@@ -73,6 +87,7 @@ API (all JSON; POST needs the page's Origin):
 | `POST /api/screen/hide` | `{}` |
 | `POST /api/job/start` | `{"name": "pivot", "options": {"probe": "...", "tip": "ball"}}` (fields in `/api/options`) |
 | `POST /api/job/stop` | `{"save": true}` -> `{"lines": [...]}` |
+| `POST /api/job/action` | `{"action": "undo"}` (the running job's `actions`) -> `{"lines": [...]}` |
 | `POST /api/shutdown` | `{}` |
 
 # Design

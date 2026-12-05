@@ -34,7 +34,7 @@ DEFAULT_PORT = 8770
 EVENTS_EVERY_S = 0.25
 PHONE_LENSES = ("phone:main", "phone:ultrawide", "phone:telephoto")
 # Shown in the job list, not yet runnable from the page (later steps of docs/UI.md).
-COMING_JOBS = (("calibrate", "Calibrate camera"), ("measure", "Measure (test)"))
+COMING_JOBS = (("measure", "Measure (test)"),)
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 

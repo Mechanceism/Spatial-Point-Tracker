@@ -23,9 +23,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .. import digitize, paths, probemap
+from .. import digitize, guided, paths, probemap
 from ..boards import BOARDS, REFERENCE
 from ..detect import BoardDetector
+from ..calibration import CameraCalibration
 from ..display import Scene
 from ..markermap import MarkerDetector, MarkerMap
 from ..pivot_session import PivotCam, PivotConfig, PivotSession
@@ -162,21 +163,23 @@ def probe_choices() -> tuple[list[list[str]], dict[str, str]]:
     return [[str(p), p.name] for p in probes], tips
 
 
-def camera_field(label: str = "camera") -> dict:
-    """A camera to use: the page fills the choices from the open calibrated cameras."""
-    return {"name": "camera", "label": label, "type": "camera", "default": ""}
+def camera_field(label: str = "camera", any_camera: bool = False) -> dict:
+    """A camera to use: the page fills the choices from the open (calibrated, unless
+    `any_camera`) cameras."""
+    return {"name": "camera", "label": label, "type": "camera", "default": "", "any": any_camera}
 
 
-def pick_source(hub, key: str | None):
-    """The open calibrated camera `key`, or the first one when not given."""
-    calibrated = [s for s in hub.sources.values() if s.calib is not None]
-    if not calibrated:
-        raise ValueError("open a calibrated camera first (pick a calibration, then Open)")
+def pick_source(hub, key: str | None, any_camera: bool = False):
+    """The open (calibrated) camera `key`, or the first one when not given."""
+    usable = [s for s in hub.sources.values() if any_camera or s.calib is not None]
+    if not usable:
+        raise ValueError("open a camera first" if any_camera else
+                         "open a calibrated camera first (pick a calibration, then Open)")
     if not key:
-        return calibrated[0]
+        return usable[0]
     src = hub.sources.get(key)
-    if src is None or src.calib is None:
-        raise ValueError(f"{key} is not an open calibrated camera")
+    if src is None or not (any_camera or src.calib is not None):
+        raise ValueError(f"{key} is not an open {'' if any_camera else 'calibrated '}camera")
     return src
 
 
@@ -444,4 +447,175 @@ class DigitizeJob(Job):
             return digitize.summary_lines(self.session, self.points_csv, self.frames_csv)
 
 
-JOBS = {j.name: j for j in (PreviewJob, PivotJob, MapProbeJob, DigitizeJob)}
+PHONE_CALIB_FPS = 15.0  # detections/s asked of the phone while calibrating (one lens)
+FOCUS_SETTLE_S = 2.0  # the board steadily in view this long before the phone's focus locks
+
+
+class CalibrateJob(Job):
+    """Guided camera calibration (spt.guided): move the reference board around the
+    view, holding still; views are captured automatically. Save writes
+    output/calibrations/<camera>.calib.json (the old one moves to old/).
+
+    A phone lens first focuses: its autofocus is unlocked, and once the board has
+    been steadily in view for 2 s the focus is locked there; the calibration holds at
+    that focus only (it is recorded in the file)."""
+
+    name = "calibrate"
+    title = "Calibrate camera"
+
+    @classmethod
+    def fields(cls) -> list[dict]:
+        scenes = [[str(p), f"{p.name} (square size)"] for p in list_scenes()]
+        calib_scene = next((v for v, _ in scenes if Path(v).name == "scene_calib.json"), "")
+        return [
+            camera_field(any_camera=True),
+            {"name": "scene", "label": "board shown with", "type": "select", "default": calib_scene,
+             "choices": [["", "printed board (nominal size)"]] + scenes},
+            {"name": "min_views", "label": "views needed", "type": "number", "default": 15, "step": 1},
+            {"name": "coverage", "label": "coverage goal (0-1)", "type": "number", "default": 0.8, "step": 0.05},
+            {"name": "max_rms", "label": "error goal (px)", "type": "number", "default": 0.6, "step": 0.05},
+            {"name": "rational", "label": "lens model", "type": "select", "default": "no",
+             "choices": [["no", "standard"], ["yes", "8-term (wide / ultrawide)"]]},
+        ]
+
+    def start(self, hub) -> None:
+        super().start(hub)
+        o = self.options
+        self.src = pick_source(hub, o.get("camera"), any_camera=True)
+        square = None
+        if o.get("scene"):
+            placed = Scene.load(o["scene"]).board("reference")
+            square = placed.spec.square_mm if placed else None
+        self.spec = REFERENCE.scaled(square)
+        self.cfg = guided.GuideConfig(min_views=_num(o, "min_views", int), target_coverage=_num(o, "coverage"),
+                                      max_rms=_num(o, "max_rms"), rational=o.get("rational") == "yes")
+        live = self.src.live
+        self.phone = self.src.phone
+        self.cam_name = live.name if self.phone else self.src.label
+        safe = guided.safe_name(self.cam_name)
+        self.out = paths.calibration(safe)
+        self.frames_dir = Path(f"captures/calib_live/{safe}_{time.strftime('%Y%m%d_%H%M%S')}")
+        self.guide = None  # made at the first frame (needs the image size)
+        self.size = None
+        self.frames: list = []
+        self.det, self.step = None, guided.Step("none")
+        self.message, self.message_until, self.was_done = "", 0.0, False
+        self.phase = "capture"
+        if self.phone:
+            live.link.set_detector(max_fps=PHONE_CALIB_FPS)
+            if live.focus_d is not None:  # has autofocus: focus on the board first
+                live.link.unlock_focus()
+                self.phase, self.seen_since = "focus", None
+        hub.log(f"calibrate: {self.src.label}, {self.spec.name} board square {self.spec.square_mm:g} mm; "
+                f"Save writes {self.out}" + (" (the current one moves to old/)" if self.out.exists() else ""))
+
+    def _focus(self, det) -> None:
+        """Phone: lock the focus once the board has been steadily in view."""
+        live = self.src.live
+        if self.phase == "focus":
+            now = time.monotonic()
+            if det is not None and len(det) >= 6:
+                if self.seen_since is None:
+                    self.seen_since = now
+                if now - self.seen_since >= FOCUS_SETTLE_S:
+                    live.link.lock_focus()
+                    self.phase, self.lock_asked = "locking", now
+            else:
+                self.seen_since = None
+        elif self.phase == "locking" and live.focus_locked:
+            d = live.focus_d
+            self.hub.log("calibrate: focus locked at " + (f"{d:.3f} D ({1 / d:.2f} m)" if d else "infinity"))
+            self.phase = "capture"
+
+    def process(self, source, number: int, data) -> None:
+        if source.key != self.src.key:
+            return
+        with self.lock:
+            if self.guide is None:
+                self.size = tuple(data.size) if self.phone else (data.shape[1], data.shape[0])
+                cfg = self.cfg.for_stream(self.size[0], PHONE_CALIB_FPS) if self.phone else self.cfg
+                self.guide = guided.GuidedCalibrator(self.spec, self.size, cfg)
+            det = self.guide.detector.detect(data)
+            self.det = det
+            if self.phase != "capture":
+                self._focus(det)
+                return
+            step = self.guide.update(det, time.perf_counter())
+            self.step = step
+            if step.state == "captured":
+                self.frames.append(det if self.phone else data.copy())
+                self.hub.beep(1400, 70)
+            elif step.state == "rejected":
+                self.hub.beep(400, 200)
+            if step.message and step.state in ("captured", "rejected", "duplicate"):
+                self.message, self.message_until = step.message, time.perf_counter() + 1.5
+            if self.guide.done() and not self.was_done:
+                self.hub.beep(1800, 300)
+                self.was_done = True
+
+    def draw(self, source, view: np.ndarray, scale: float) -> None:
+        if source.key != self.src.key or self.guide is None:
+            return
+        with self.lock:
+            guided.draw_guide(view, self.guide, self.det, self.step, scale)
+
+    def state(self) -> dict:
+        with self.lock:
+            g = self.guide
+            if self.phase == "focus":
+                hint = (f"hold the board in view at your working distance: the focus locks after "
+                        f"{FOCUS_SETTLE_S:g} s steady")
+            elif self.phase == "locking":
+                hint = "locking the focus..."
+            elif g is None:
+                hint = "waiting for frames"
+            else:
+                now = self.message if time.perf_counter() < self.message_until else ""
+                hint = now or g.hint()
+            numbers = {}
+            if g is not None:
+                rms = "-" if g.rms is None else f"{g.rms:.2f} px (goal {g.cfg.max_rms:g})"
+                tx, ty = g.tilt_range
+                numbers = {"views": f"{len(g.views)} / {g.cfg.min_views}",
+                           "coverage": f"{g.coverage:.0%} (goal {g.cfg.target_coverage:.0%})",
+                           "tilt": f"L/R {tx:.0f}, F/B {ty:.0f} deg (need {g.cfg.min_tilt_deg:.0f})",
+                           "error": rms}
+            if self.phone:
+                d = self.src.live.focus_d
+                numbers["focus"] = {"focus": "focusing on the board", "locking": "locking"}.get(
+                    self.phase, "locked" + (f" at {d:.3f} D" if d else ""))
+            done = g is not None and g.done()
+        return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers, "done": done}
+
+    def finish(self, save: bool) -> list[str]:
+        live = self.src.live
+        if not save:
+            self._restore_phone(keep_focus=False)
+            return ["cancelled, nothing saved"]
+        with self.lock:
+            if self.guide is None:
+                raise ValueError("no frames yet")
+            lines = guided.save_guided(self.guide, self.frames, self.size, self.out, self.frames_dir,
+                                       guided.calibration_camera(live, self.cam_name, self.size, self.phone),
+                                       self.phone)
+        # The open camera measures with its new calibration from now on.
+        self.src.calib = CameraCalibration.load(self.out)
+        self.src.calib_path = str(self.out)
+        lines.append(f"{self.src.label} now uses the new calibration")
+        self._restore_phone(keep_focus=True)
+        return lines
+
+    def _restore_phone(self, keep_focus: bool) -> None:
+        if not self.phone:
+            return
+        live = self.src.live
+        try:
+            live.link.set_detector(max_fps=live.max_fps)
+            old = self.src.calib.camera.get("focus_d") if self.src.calib is not None else None
+            if not keep_focus and old is not None:  # back to the focus its calibration holds at
+                live.link.set_focus(live.lens, float(old))
+        except Exception as e:  # noqa: BLE001 - the phone may be gone
+            self.hub.log(f"calibrate: restoring the phone: {e}")
+
+
+JOBS = {j.name: j for j in (PreviewJob, PivotJob, MapProbeJob, DigitizeJob, CalibrateJob)}

@@ -1,7 +1,7 @@
 # Browser UI
 
-Status: **steps 1 and 2 done**: base, Preview, Pivot, Map probe, Digitize. Next: step 3
-(Calibrate camera, Measure).
+Status: **steps 1 and 2 done** (base, Preview, Pivot, Map probe, Digitize); **step 3**:
+Calibrate camera done, Measure to come.
 
 ## Using it
 
@@ -45,7 +45,17 @@ board screen.
   and hold still; each point is saved as it is captured
   (`output/measurements/points/points_<time>.csv` + `_frames.csv`). **Undo last point**
   removes a bad touch. Save or Stop ends it with the summary in the log.
-- Calibrate camera and Measure are listed as "coming".
+- **Calibrate camera** (any open camera, with or without a calibration): the board
+  shown with (the `calib` scene sets the square size; or a printed board), goals and
+  lens model. Move the reference board around the view and hold still; views are
+  captured by themselves (beep), red cells still need the board. A **phone lens**
+  first focuses: hold the board at your working distance; once it has been steadily in
+  view for 2 s the focus locks there (the file records it). Save (green when the goals
+  are met) writes `output/calibrations/<camera>.calib.json`, moves the one it replaces
+  to `old/`, saves the raw frames / detections under `captures/calib_live/`, and the
+  open camera uses the new calibration at once. Stop on a phone lens puts its focus
+  back where its old calibration holds.
+- Measure is listed as "coming".
 - **Live views:** click one to make it full width; "mirror" flips it like a selfie
   (webcams start mirrored, phone lenses not; remembered per camera).
 
@@ -69,8 +79,9 @@ The server listens on 127.0.0.1 only. On top of that:
 | `spt/ui/hub.py` | Camera hub: opens cameras, one reader thread each, live-view JPEGs, log |
 | `spt/ui/jobs.py` | Job base class (option fields for the page's form, action buttons), Preview, Pivot, Map probe, Digitize |
 | `spt/pivot_session.py` | The live pivot (sampling, lifted ball, solving, drawing, saving), shared with `pivot` |
+| `spt/guided.py` | Guided calibration, with its drawing, report and saving shared by `calibrate-live` and the job |
 | `spt/probemap.py`, `spt/digitize.py` | Map-probe and digitize sessions, with their drawing, hints and saving shared by the commands and the jobs |
-| `tests/test_ui_jobs.py` | Map probe and Digitize jobs with synthetic frames |
+| `tests/test_ui_jobs.py` | Map probe, Digitize and Calibrate jobs with synthetic frames (and a fake phone) |
 | `spt/ui/screen.py` | Board screen: the persistent fullscreen window thread |
 | `spt/ui/static/` | The page: `index.html`, `app.js`, `style.css` |
 | `tests/test_ui.py` | Fake camera with synthetic boards; hub, Preview, server checks, MJPEG, SSE |

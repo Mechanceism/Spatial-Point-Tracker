@@ -45,7 +45,7 @@ def out(tmp_path, monkeypatch):
 
 
 def test_all_jobs_listed_with_their_fields(out):
-    assert set(JOBS) == {"preview", "pivot", "map-probe", "digitize"}
+    assert set(JOBS) == {"preview", "pivot", "map-probe", "digitize", "calibrate"}
     assert [f["name"] for f in MapProbeJob.fields()][0] == "camera"
     assert DigitizeJob.actions == [{"name": "undo", "label": "Undo last point"}]
 
@@ -134,3 +134,91 @@ def test_digitize_job_needs_a_pivoted_probe(out):
     with pytest.raises(ValueError, match="pivot first"):
         DigitizeJob({"probe": str(out / "probes" / "raw.probe.json")}).start(FakeHub([source("cam", calib)]))
     assert load_probe(out / "probes" / "raw.probe.json").tip.offset is None
+
+
+# -- Calibrate camera ----------------------------------------------------------------------
+
+class Clock:
+    """perf_counter stand-in: 1/30 s per call, so held views count as captured."""
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        self.t += 1 / 30
+        return self.t
+
+
+@pytest.fixture(scope="module")
+def calib_photos():
+    from test_pipeline import calibration_photos
+    return [img for _, img in calibration_photos()]
+
+
+def test_calibrate_job_captures_saves_and_hands_over(out, calib_photos, monkeypatch):
+    from spt.ui import jobs as jobs_mod
+    from spt.ui.jobs import CalibrateJob
+
+    monkeypatch.setattr(paths, "CALIBRATIONS", out / "calibrations")
+    monkeypatch.chdir(out)  # raw frames go to captures/ under the working folder
+    monkeypatch.setattr(jobs_mod.time, "perf_counter", Clock())
+    old = out / "calibrations" / "fake_cam.calib.json"
+    old.parent.mkdir()
+    CameraCalibration(SIZE, K.copy(), np.zeros(5)).save(old)
+    src = source("cam", None)
+    src.label = "Fake Cam"
+    src.live = SimpleNamespace(name="1", fourcc="MJPG")
+    hub = FakeHub([src])
+    job = CalibrateJob({"min_views": 10, "coverage": 0.7})
+    job.start(hub)
+    assert job.out == old
+    for img in calib_photos:
+        for n in range(20):  # hold each view still
+            job.process(src, n, img)
+    st = job.state()
+    assert st["done"] and st["numbers"]["views"] == "12 / 10"
+    view = np.zeros((300, 400, 3), np.uint8)
+    job.draw(src, view, 0.25)
+    assert view.any()
+    lines = job.finish(save=True)
+    assert any("moved to" in line for line in lines)
+    assert len(list((out / "calibrations" / "old").glob("fake_cam_*.calib.json"))) == 1
+    new = CameraCalibration.load(old)
+    assert abs(new.camera_matrix[0, 0] - K[0, 0]) / K[0, 0] < 0.01
+    assert new.camera["name"] == "Fake Cam"
+    assert src.calib is not None and src.calib_path == str(old)  # the open camera uses it now
+    assert len(list((out / "captures" / "calib_live").glob("fake_cam_*/view*.png"))) == 12
+
+
+def test_calibrate_job_phone_focuses_on_the_board_first(out, calib_photos, monkeypatch):
+    from spt.boards import REFERENCE
+    from spt.detect import BoardDetector, Observed
+    from spt.ui import jobs as jobs_mod
+    from spt.ui.jobs import CalibrateJob
+
+    calls = []
+    link = SimpleNamespace(unlock_focus=lambda: calls.append("unlock"), lock_focus=lambda: calls.append("lock"),
+                           set_detector=lambda **kw: calls.append(("detector", kw.get("max_fps"))),
+                           set_focus=lambda lens, d: calls.append(("focus", d)))
+    live = SimpleNamespace(name="phone:5", fourcc="phone", link=link, focus_d=2.5, focus_locked=False,
+                           max_fps=10.0, lens="5", role="main", zoom=1.0)
+    old_calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+    old_calib.camera = {"name": "phone:5", "focus_d": 2.77}
+    src = SimpleNamespace(key="phone:5", label="phone main", calib=old_calib, calib_path="phone_5.calib.json",
+                          phone=True, live=live)
+    hub = FakeHub([src])
+    clock = [0.0]
+    monkeypatch.setattr(jobs_mod.time, "monotonic", lambda: clock[0])
+    job = CalibrateJob({})
+    job.start(hub)
+    assert calls[:2] == [("detector", 15.0), "unlock"]
+    det = BoardDetector(REFERENCE).detect(calib_photos[0])
+    seen = Observed({"reference": det}, SIZE, {})
+    for t in (0.0, 1.0, 2.1):  # board steadily in view for 2 s -> lock
+        clock[0] = t
+        job.process(src, 1, seen)
+    assert "lock" in calls and job.state()["numbers"]["focus"] == "locking"
+    live.focus_locked = True
+    job.process(src, 2, seen)
+    assert job.phase == "capture" and any("focus locked" in line for line in hub.lines)
+    assert job.finish(save=False) == ["cancelled, nothing saved"]
+    assert calls[-2:] == [("detector", 10.0), ("focus", 2.77)]  # back to its calibration's focus

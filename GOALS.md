@@ -19,7 +19,7 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   ended when the battery died: the PC's USB port gives less than the phone uses).
 - Branch **`ui`** (from phone-heat, pushed, not merged): browser UI steps 1-2,
   `python -m spt ui` (camera hub, live views, phone status, board screen; jobs Preview,
-  Pivot, Map probe, Digitize); docs/UI.md. 142 tests, all passing (`.venv\Scripts\python -m pytest`).
+  Pivot, Map probe, Digitize, Calibrate camera); docs/UI.md. 144 tests, all passing (`.venv\Scripts\python -m pytest`).
 - **hex30 built** by the user: template printed and checked at exactly 100 mm, glued,
   rigid wand with a **10 mm ball** (radius 5) on the axis.
 - **hex30 mapped** with the NexiGo (`output\probes\hex30.map.json`): 35 views,
@@ -45,8 +45,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 ### Next session
 
-0. UI: Preview and Pivot tried on hardware (work); Map probe and Digitize not yet. Next:
-   UI step 3 (Calibrate camera, Measure). Heat: 0.12 is installed; run `phone-heat` with defaults, then `--no-roi --camera-fps 30`.
+0. UI: Preview, Pivot and Digitize tried on hardware (work); Map probe and Calibrate
+   camera not yet. Next: the Measure job (step 3b). Heat: 0.12 is installed; run `phone-heat` with defaults, then `--no-roi --camera-fps 30`.
 1. Touch test on the Kamvas with the ball (2026-12-05) is **not valid** (the ball slides
    on the glass; docs/PROBE.md). The seat-plate test that replaces it is parked for
    later (Phase 2 checklist).

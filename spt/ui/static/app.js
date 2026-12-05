@@ -111,9 +111,10 @@ function renderJobForm() {
     if (f.type === "select" || f.type === "camera") {
       let choices = f.choices || [];
       if (f.type === "camera") {
-        // The open calibrated cameras; empty = the first of them.
-        const cams = ((state && state.sources) || []).filter((x) => x.calib);
-        choices = [["", cams.length ? `first calibrated (${cams[0].label})` : "(open a calibrated camera)"]]
+        // The open (calibrated, unless the field takes any) cameras; empty = the first of them.
+        const cams = ((state && state.sources) || []).filter((x) => f.any || x.calib);
+        const what = f.any ? "open" : "calibrated";
+        choices = [["", cams.length ? `first ${what} (${cams[0].label})` : `(open a ${what} camera)`]]
           .concat(cams.map((x) => [x.key, x.label]));
       }
       if (f.choices_by) {
@@ -247,7 +248,7 @@ function render(s) {
   }
 
   // Camera pickers follow the open cameras.
-  const camSig = s.sources.filter((x) => x.calib).map((x) => x.key).join(",");
+  const camSig = s.sources.map((x) => x.key + (x.calib ? "+" : "")).join(",");
   if (camSig !== lastCamSig) { lastCamSig = camSig; if (options) renderJobForm(); }
 }
 let lastCamSig = null;

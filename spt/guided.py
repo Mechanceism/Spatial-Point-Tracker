@@ -221,3 +221,144 @@ class GuidedCalibrator:
         if len(self.views) < cfg.min_views:
             return "keep going: new spots and angles"
         return "DONE - press q to save (or keep adding views)"
+
+
+# -- shared by the calibrate-live command and the UI's Calibrate camera job ------------------
+
+STATE_COLORS = {"captured": (0, 220, 0), "holding": (0, 220, 255), "rejected": (0, 0, 255),
+                "duplicate": (255, 160, 0), "none": (0, 0, 200), "few": (0, 0, 200)}
+
+
+def draw_guide(image: np.ndarray, guide: GuidedCalibrator, det, step: Step, scale: float = 1.0) -> None:
+    """In place on the camera picture (`scale` = picture pixels per camera pixel): the
+    coverage grid (red = still needed), the board corners and a border by state with
+    the hold-still progress."""
+    h, w = image.shape[:2]
+    gx, gy = guide.cfg.grid
+    covered = guide.covered_cells
+    tint = image.copy()
+    for cx in range(gx):
+        for cy in range(gy):
+            if (cx, cy) not in covered:
+                p0 = (round(cx * w / gx), round(cy * h / gy))
+                p1 = (round((cx + 1) * w / gx), round((cy + 1) * h / gy))
+                cv2.rectangle(tint, p0, p1, (0, 0, 255), -1)
+    image[:] = cv2.addWeighted(tint, 0.25, image, 0.75, 0)
+    for cx in range(1, gx):
+        cv2.line(image, (round(cx * w / gx), 0), (round(cx * w / gx), h), (200, 200, 200), 1)
+    for cy in range(1, gy):
+        cv2.line(image, (0, round(cy * h / gy)), (w, round(cy * h / gy)), (200, 200, 200), 1)
+    if det is not None:  # plain dots: id labels would come out mirrored
+        r = max(2, w // 300)
+        for x, y in det.corners:
+            cv2.circle(image, (round(x * scale), round(y * scale)), r, (0, 255, 0), -1, cv2.LINE_AA)
+    color = STATE_COLORS.get(step.state)
+    if color:
+        thick = max(4, w // 100)
+        cv2.rectangle(image, (0, 0), (w - 1, h - 1), color, thick)
+        if step.state == "holding":  # hold-still progress bar along the bottom
+            cv2.rectangle(image, (0, h - thick * 2), (round(w * step.still), h), color, -1)
+
+
+def status_line(guide: GuidedCalibrator) -> str:
+    cfg = guide.cfg
+    rms = "-" if guide.rms is None else f"{guide.rms:.2f} px"
+    tx, ty = guide.tilt_range
+    return (f"views {len(guide.views)}/{cfg.min_views}   coverage {guide.coverage:.0%} (need {cfg.target_coverage:.0%})   "
+            f"tilt L/R {tx:.0f} F/B {ty:.0f} deg (need {cfg.min_tilt_deg:.0f})   RMS {rms}")
+
+
+def rms_verdict(rms: float) -> str:
+    if rms < 0.5:
+        return "(good)"
+    if rms < 1.0:
+        return "(usable; check focus, flatness, motion blur)"
+    return "(poor: focus changed, board not flat, or blurry photos?)"
+
+
+def calibration_lines(calib: CameraCalibration, spec: BoardSpec, size, skipped: list, elapsed: float) -> list[str]:
+    """The calibration report (as `calibrate` and `calibrate-live` print it)."""
+    K = calib.camera_matrix
+    std = calib.std_intrinsics
+    lines = [f"Calibration ({spec.name} board, square {spec.square_mm:g} mm), {elapsed:.1f} s",
+             f"  image size      {size[0]} x {size[1]}",
+             f"  views used      {len(calib.views)}   skipped {len(skipped)}"]
+    lines += [f"    - {name}: {why}" for name, why in skipped]
+    lines += [
+        f"  RMS error       {calib.rms_px:.3f} px   {rms_verdict(calib.rms_px)}",
+        f"  fx, fy          {K[0, 0]:.1f} +/- {std.get('fx', 0):.1f},  {K[1, 1]:.1f} +/- {std.get('fy', 0):.1f} px",
+        f"  cx, cy          {K[0, 2]:.1f} +/- {std.get('cx', 0):.1f},  {K[1, 2]:.1f} +/- {std.get('cy', 0):.1f} px",
+        f"  distortion      {np.array2string(calib.dist_coeffs, precision=4, suppress_small=True)}",
+        f"  frame coverage  {calib.coverage:.0%}   "
+        + ("(good)" if calib.coverage >= 0.7 else "(add photos with the board near the edges/corners of the frame)")]
+    worst = sorted(calib.views, key=lambda v: -v["error_px"])[:5]
+    lines.append("  worst views     " + ", ".join(f"{v['file']} {v['error_px']:.2f}px" for v in worst))
+    if calib.coverage < 0.5:
+        lines += ["", "  WARNING: corners cover under half of the frame, so the lens distortion is",
+                  "  unreliable near the edges (low RMS does not mean a good calibration).",
+                  "  Retake with the board in every part of the frame, especially the corners."]
+    return lines
+
+
+def safe_name(name: str) -> str:
+    """A camera name as a file name: 'NexiGo N930E FHD Webcam' -> 'nexigo_n930e_fhd_webcam'."""
+    return "".join(ch if ch.isalnum() else "_" for ch in name).strip("_").lower()
+
+
+def save_guided(guide: GuidedCalibrator, frames: list, size, out, frames_dir, camera: dict,
+                phone: bool) -> list[str]:
+    """Save the calibration (an older file at `out` moves to old/) and the raw
+    observations: the accepted frames (webcam) or the phone's detections, so it can
+    be redone offline. `camera` goes into the file (name, size, fourcc, and for a
+    phone lens its role, zoom, lenses and focus). Returns the report lines."""
+    import json
+    import shutil
+    import time
+    from pathlib import Path
+
+    calib = guide.calibration
+    if calib is None:
+        raise ValueError(f"only {len(guide.views)} views captured; need at least {guide.cfg.calibrate_after}. "
+                         "Nothing saved.")
+    # A view is only ever dropped in the step that captured it (and its frame is never
+    # stored), so frames and views correspond one to one.
+    assert len(frames) == len(guide.views)
+    out, frames_dir = Path(out), Path(frames_dir)
+    spec = guide.spec
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    if phone:  # the phone's detections are the raw observations
+        views = [{"view": i, "ids": d.ids.tolist(), "corners": d.corners.round(3).tolist()} for i, d in enumerate(frames)]
+        (frames_dir / "views.json").write_text(json.dumps(
+            {"camera": camera.get("name"), "role": camera.get("role"), "size": list(size), "board": spec.name,
+             "square_mm": spec.square_mm, "views": views}, indent=1))
+    else:
+        for i, image in enumerate(frames):
+            cv2.imwrite(str(frames_dir / f"view{i:02d}.png"), image)
+    calib.camera = dict(camera)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    lines = calibration_lines(calib, spec, size, [], 0.0)
+    lines.append(f"  done criteria   {'met' if guide.done() else 'NOT met (saved anyway)'}")
+    if out.exists():  # keep the one it replaces
+        old = out.parent / "old" / f"{out.name.removesuffix('.calib.json')}_{time.strftime('%Y%m%d_%H%M%S')}.calib.json"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(out), str(old))
+        lines.append(f"  the previous calibration moved to {old}")
+    calib.save(out)
+    lines.append(f"wrote {out}")
+    lines.append(f"saved {len(frames)} {'detections' if phone else 'frames'} to {frames_dir}"
+                 + ("" if phone else f" (python -m spt calibrate {frames_dir} redoes it offline)"))
+    return lines
+
+
+def calibration_camera(live, cam_name: str, size, phone: bool) -> dict:
+    """What a new calibration records about its camera."""
+    camera = {"name": live.name if phone else cam_name, "width": size[0], "height": size[1], "fourcc": live.fourcc}
+    if phone:
+        camera["role"] = live.role
+        # The phone crops physical streams by session (zoom, which lenses run): a
+        # calibration holds only for the same session.
+        camera["zoom"] = live.zoom
+        camera["session_lenses"] = [live.lens]
+        if live.focus_d is not None:  # the calibration holds at this focus only
+            camera["focus_d"] = round(float(live.focus_d), 4)
+    return camera

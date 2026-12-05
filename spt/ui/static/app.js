@@ -1,0 +1,213 @@
+// SPT UI page: shows what the program sends (/events, /video/...) and sends commands
+// (/api/...). All measuring happens in the program; this page only shows and sends.
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+let options = null;
+let state = null;
+let openViews = new Map(); // camera key -> view element
+let chosenJob = "preview";
+
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== null && v !== undefined && v !== false) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children) e.append(c);
+  return e;
+}
+
+function log(text) {
+  const line = new Date().toLocaleTimeString() + "  " + text + "\n";
+  const box = $("log");
+  const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+  box.append(line);
+  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+
+async function post(path, body = {}) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    credentials: "same-origin",
+  });
+  let reply = {};
+  try { reply = await r.json(); } catch (e) { reply = { error: r.status + " " + r.statusText }; }
+  if (!r.ok) {
+    log("error: " + (reply.error || r.status));
+    throw new Error(reply.error || r.status);
+  }
+  return reply;
+}
+
+async function busy(button, fn) {
+  button.disabled = true;
+  try { await fn(); } catch (e) { /* already logged */ } finally { button.disabled = false; }
+}
+
+// -- options (what can be opened / shown / run) ---------------------------------------
+async function loadOptions() {
+  const r = await fetch("/api/options", { credentials: "same-origin" });
+  options = await r.json();
+
+  const what = $("open-what");
+  what.replaceChildren();
+  const calGroup = el("optgroup", { label: "Calibrated cameras (for measuring)" });
+  for (const c of options.calibrations) {
+    calGroup.append(el("option", { value: JSON.stringify({ calib: c.path }) },
+      `${c.name}  (${c.camera || "?"}, ${c.size[0]} x ${c.size[1]})`));
+  }
+  if (options.calibrations.length) what.append(calGroup);
+  const camGroup = el("optgroup", { label: "Without calibration (preview only)" });
+  for (const c of options.webcams) camGroup.append(el("option", { value: JSON.stringify({ camera: c.name }) }, c.name));
+  for (const p of options.phone_lenses) camGroup.append(el("option", { value: JSON.stringify({ camera: p }) }, p));
+  what.append(camGroup);
+
+  const mon = $("monitor");
+  mon.replaceChildren();
+  for (const m of options.monitors) {
+    mon.append(el("option", { value: m.index },
+      `${m.index}: ${m.width} x ${m.height}${m.primary ? " (primary)" : ""}`));
+  }
+  // Default: the last monitor that was used for boards (it has a saved pitch), else the last one.
+  const used = options.monitors.filter((m) => m.pitch_mm);
+  const pick = used.length ? used[used.length - 1] : options.monitors[options.monitors.length - 1];
+  if (pick) { mon.value = pick.index; fillPitch(); }
+  mon.onchange = fillPitch;
+
+  const lay = $("layout");
+  lay.replaceChildren(...options.layouts.map((l) => el("option", { value: l }, l)));
+
+  const jobs = $("jobs");
+  jobs.replaceChildren();
+  for (const j of options.jobs) {
+    const input = el("input", { type: "radio", name: "job", value: j.name, disabled: !j.ready, checked: j.name === chosenJob });
+    input.addEventListener("change", () => { chosenJob = j.name; });
+    jobs.append(el("label", { class: j.ready ? "" : "coming" }, input, " " + j.title + (j.ready ? "" : "  (coming)")));
+  }
+}
+
+function fillPitch() {
+  const m = options.monitors.find((x) => String(x.index) === $("monitor").value);
+  if (m && m.pitch_mm) $("pitch").value = m.pitch_mm;
+}
+
+// -- state from the program -------------------------------------------------------------
+function fmt(x, digits = 1) { return x === null || x === undefined ? "-" : Number(x).toFixed(digits); }
+
+function render(s) {
+  state = s;
+  // Camera chips
+  const chips = $("chips");
+  chips.replaceChildren();
+  for (const src of s.sources) {
+    const text = `${src.label}  ${fmt(src.fps)} fps` + (src.calib ? "" : "  (no calibration)");
+    const close = el("button", { title: "close " + src.label, onclick: (ev) => busy(ev.target, () => post("/api/camera/close", { key: src.key })) }, "x");
+    chips.append(el("span", { class: "chip" + (src.error ? " bad" : "") , title: src.error || "" }, text, close));
+  }
+
+  // Phone line
+  const p = s.phone;
+  if (!p) {
+    $("phone").textContent = "not open";
+    $("phone").className = "muted";
+  } else {
+    const t = p.thermal || {};
+    const parts = [`app ${p.version || "?"}`, `lens ${p.lens}`];
+    if (t.battery_c !== undefined) parts.push(`${fmt(t.battery_c)} C`);
+    if (t.status) parts.push(`thermal ${t.status}`);
+    if (t.headroom !== undefined && t.headroom !== null) parts.push(`headroom ${fmt(t.headroom, 2)}`);
+    if (t.level_pct !== undefined && t.level_pct !== null) parts.push(`battery ${t.level_pct} %`);
+    if (t.current_ma !== undefined && t.current_ma !== null && t.voltage_mv) {
+      parts.push(`${(-t.current_ma * t.voltage_mv / 1e6).toFixed(2)} W from battery`);
+    }
+    if (t.charging) parts.push("plugged in");
+    if (p.camera_fps) parts.push(`camera ${fmt(p.camera_fps)} fps`);
+    $("phone").textContent = parts.join(",  ");
+    const hot = ["severe", "critical", "emergency", "shutdown"].includes(t.status);
+    $("phone").className = hot ? "bad" : t.status === "moderate" || t.status === "light" ? "warn" : "";
+  }
+
+  // Board screen
+  const sc = s.screen;
+  $("screen-state").textContent = !sc ? "hidden" :
+    `showing ${sc.layout} on monitor ${sc.monitor}` + (sc.size_ok === false ? "  - " + sc.error : sc.size_ok ? ", size ok" : "");
+  $("screen-state").className = sc && sc.size_ok === false ? "bad" : "muted";
+
+  // Live views: one per open camera
+  const keys = new Set(s.sources.map((x) => x.key));
+  for (const [key, view] of openViews) {
+    if (!keys.has(key)) { view.querySelector("img").src = ""; view.remove(); openViews.delete(key); }
+  }
+  for (const src of s.sources) {
+    if (!openViews.has(src.key)) {
+      const img = el("img", { alt: src.label, src: `/video/${encodeURIComponent(src.key)}?t=${Date.now()}` });
+      const view = el("div", { class: "view" }, img, el("span", { class: "caption" }, src.label));
+      view.addEventListener("click", () => view.classList.toggle("big"));
+      $("views").append(view);
+      openViews.set(src.key, view);
+    }
+  }
+  $("no-views").hidden = s.sources.length > 0;
+
+  // Job
+  const job = s.job;
+  $("job-title").textContent = job ? `${job.title} running` : "no job running";
+  $("hint").textContent = job ? (job.hint || " ") : " ";
+  const nums = $("numbers");
+  nums.replaceChildren();
+  if (job) {
+    for (const [k, v] of Object.entries(job.numbers || {})) {
+      const label = (s.sources.find((x) => x.key === k) || {}).label || k;
+      nums.append(el("dt", {}, label), el("dd", {}, String(v)));
+    }
+  }
+  $("start-btn").disabled = !!job;
+  $("save-btn").disabled = !job;
+  $("stop-btn").disabled = !job;
+}
+
+function connect() {
+  const es = new EventSource("/events");
+  es.onopen = () => { $("link").textContent = "connected"; $("link").className = "good"; };
+  es.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    for (const line of msg.log) log(line.text);
+    render(msg.state);
+  };
+  es.addEventListener("bye", () => {
+    es.close();
+    $("link").textContent = "the program has stopped";
+    $("link").className = "bad";
+  });
+  es.onerror = () => { $("link").textContent = "connection lost, retrying..."; $("link").className = "warn"; };
+}
+
+// -- buttons ---------------------------------------------------------------------------
+function wire() {
+  $("open-btn").onclick = (ev) => {
+    const v = $("open-what").value;
+    if (!v) return;
+    log("opening... (a phone lens takes a few seconds)");
+    busy(ev.target, () => post("/api/camera/open", JSON.parse(v)));
+  };
+  $("show-btn").onclick = (ev) => busy(ev.target, () => post("/api/screen/show", {
+    monitor: Number($("monitor").value), layout: $("layout").value, pitch_mm: Number($("pitch").value),
+  }));
+  $("hide-btn").onclick = (ev) => busy(ev.target, () => post("/api/screen/hide"));
+  $("start-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/start", { name: chosenJob, options: {} }));
+  $("save-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/stop", { save: true }));
+  $("stop-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/stop", { save: false }));
+  $("quit-btn").onclick = (ev) => {
+    if (confirm("Quit SPT? Cameras and the board screen close.")) busy(ev.target, () => post("/api/shutdown"));
+  };
+}
+
+window.addEventListener("DOMContentLoaded", async () => {
+  wire();
+  await loadOptions();
+  connect();
+});

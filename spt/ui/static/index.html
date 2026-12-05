@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPT</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="row">
+    <strong class="brand">SPT</strong>
+    <span class="label">Cameras:</span>
+    <span id="chips"></span>
+    <select id="open-what" aria-label="Camera to open"></select>
+    <button id="open-btn">Open</button>
+    <span class="spacer"></span>
+    <span id="link" class="muted">connecting...</span>
+    <button id="quit-btn" class="danger">Quit</button>
+  </div>
+  <div class="row" id="phone-row">
+    <span class="label">Phone:</span>
+    <span id="phone">not open</span>
+  </div>
+  <div class="row">
+    <span class="label">Board screen:</span>
+    <select id="monitor" aria-label="Monitor"></select>
+    <select id="layout" aria-label="Layout"></select>
+    <label>pitch <input id="pitch" type="number" step="0.0001" min="0.01" max="2" size="8"> mm</label>
+    <button id="show-btn">Show</button>
+    <button id="hide-btn">Hide</button>
+    <span id="screen-state" class="muted"></span>
+  </div>
+</header>
+<main>
+  <section id="views">
+    <p id="no-views" class="muted">No camera open. Pick one above (a calibration opens its camera with it) and press Open.</p>
+  </section>
+  <aside>
+    <h2>Job</h2>
+    <div id="jobs"></div>
+    <div class="buttons">
+      <button id="start-btn">Start</button>
+      <button id="save-btn">Save</button>
+      <button id="stop-btn">Stop</button>
+    </div>
+    <div id="job-title" class="muted">no job running</div>
+    <dl id="numbers"></dl>
+  </aside>
+</main>
+<footer>
+  <div id="hint">&nbsp;</div>
+  <div id="log"></div>
+</footer>
+</body>
+</html>

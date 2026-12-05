@@ -1,0 +1,374 @@
+"""The UI's web server: Python's standard library only, on this PC only.
+
+- ``GET /?key=<session key>`` sets the session cookie and shows the page; every other
+  request needs that cookie (HttpOnly, SameSite=Strict), so only the browser that
+  opened the program's link can watch or drive it.
+- The Host header must be this server's own address (blocks DNS-rebinding pages), and
+  commands (POST) must come from this page (Origin) as JSON.
+- ``/events``: Server-Sent Events, the state (cameras, phone, job, board screen) and
+  new log lines several times a second.
+- ``/video/<camera>``: the camera's live view as MJPEG, drawn on by the current job.
+- ``/api/...``: JSON commands (open / close cameras, show the board screen, start /
+  stop jobs, quit).
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import threading
+import time
+from http import cookies
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable
+from urllib.parse import parse_qs, urlsplit
+
+from ..display import LAYOUTS
+from .hub import CameraHub, SourceSpec, list_calibrations
+from .jobs import JOBS
+
+STATIC = Path(__file__).parent / "static"
+COOKIE = "spt_key"
+DEFAULT_PORT = 8770
+EVENTS_EVERY_S = 0.25
+PHONE_LENSES = ("phone:main", "phone:ultrawide", "phone:telephoto")
+# Shown in the job list, not yet runnable from the page (later steps of docs/UI.md).
+COMING_JOBS = (("calibrate", "Calibrate camera"), ("map-probe", "Map probe"), ("pivot", "Pivot"),
+               ("digitize", "Digitize"), ("measure", "Measure (test)"))
+CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                 ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
+
+
+def default_webcams() -> list[dict]:
+    from ..cameras import list_cameras
+    return [{"name": c.name, "index": c.index} for c in list_cameras(with_modes=False)]
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class UIServer:
+    def __init__(self, hub: CameraHub, screen, port: int = DEFAULT_PORT, token: str | None = None,
+                 webcams: Callable[[], list[dict]] = default_webcams, host: str = "127.0.0.1"):
+        self.hub = hub
+        self.screen = screen
+        self.token = token or secrets.token_urlsafe(24)
+        self.webcams = webcams
+        self.stopping = threading.Event()
+        self.httpd = _bind(host, port)
+        self.httpd.app = self
+        self.host = host
+        self.port = self.httpd.server_address[1]
+        self.allowed_hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
+        self.allowed_origins = {f"http://{h}" for h in self.allowed_hosts}
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/?key={self.token}"
+
+    def serve_forever(self) -> None:
+        self.httpd.serve_forever(poll_interval=0.2)
+
+    def start_background(self) -> threading.Thread:
+        t = threading.Thread(target=self.serve_forever, name="ui-server", daemon=True)
+        t.start()
+        return t
+
+    def shutdown(self) -> None:
+        """Stop serving (returns once the server loop has stopped). The one who ran
+        the loop then calls close_devices()."""
+        if self.stopping.is_set():
+            return
+        self.stopping.set()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def close_devices(self) -> None:
+        """Stop the job, close the cameras and the board screen."""
+        self.hub.stop_job(save=False)
+        self.hub.close_all()
+        if self.screen is not None:
+            self.screen.stop()
+
+    # -- what the page reads ------------------------------------------------------------
+    def state(self) -> dict:
+        s = self.hub.state()
+        s["screen"] = self.screen.state() if self.screen is not None else None
+        return s
+
+    def options(self) -> dict:
+        try:
+            webcams = self.webcams()
+        except Exception as e:  # noqa: BLE001
+            self.hub.log(f"listing webcams: {e}")
+            webcams = []
+        return {
+            "calibrations": list_calibrations(),
+            "webcams": webcams,
+            "phone_lenses": list(PHONE_LENSES),
+            "monitors": self.screen.monitors() if self.screen is not None else [],
+            "layouts": list(LAYOUTS),
+            "jobs": [{"name": j.name, "title": j.title, "ready": True} for j in JOBS.values()]
+                    + [{"name": n, "title": t, "ready": False} for n, t in COMING_JOBS],
+        }
+
+    # -- commands ------------------------------------------------------------------------
+    def command(self, path: str, body: dict) -> dict:
+        hub = self.hub
+        if path == "/api/camera/open":
+            spec = SourceSpec.from_json(body)
+            src = hub.open(spec)
+            return {"opened": src.key}
+        if path == "/api/camera/close":
+            try:
+                hub.close(str(body.get("key")))
+            except KeyError:
+                raise ApiError(404, f"no open camera {body.get('key')}") from None
+            return {}
+        if path == "/api/screen/show":
+            if self.screen is None:
+                raise ApiError(400, "no board screen")
+            try:
+                monitor, pitch = int(body["monitor"]), float(body["pitch_mm"])
+            except (KeyError, TypeError, ValueError):
+                raise ApiError(400, "give monitor and pitch_mm") from None
+            shown = self.screen.show(monitor, str(body.get("layout", "measure")), pitch)
+            hub.log(f"board screen: layout {shown['layout']} on monitor {monitor}"
+                    + (f", scene {shown['scene']}" if shown.get("scene") else ""))
+            return {"screen": shown}
+        if path == "/api/screen/hide":
+            if self.screen is not None:
+                self.screen.hide()
+                hub.log("board screen hidden")
+            return {}
+        if path == "/api/job/start":
+            cls = JOBS.get(str(body.get("name")))
+            if cls is None:
+                raise ApiError(400, f"no job {body.get('name')}")
+            hub.start_job(cls(body.get("options") or {}))
+            return {}
+        if path == "/api/job/stop":
+            return {"lines": hub.stop_job(save=bool(body.get("save")))}
+        if path == "/api/shutdown":
+            hub.log("quitting")
+            threading.Thread(target=self.shutdown, name="ui-shutdown", daemon=True).start()
+            return {}
+        raise ApiError(404, f"no command {path}")
+
+
+def _bind(host: str, port: int) -> ThreadingHTTPServer:
+    """The first free port from `port` (0: any free port)."""
+    last = None
+    for p in ([0] if port == 0 else range(port, port + 10)):
+        try:
+            httpd = ThreadingHTTPServer((host, p), Handler)
+            httpd.daemon_threads = True
+            return httpd
+        except OSError as e:
+            last = e
+    raise OSError(f"no free port from {port}: {last}")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "SPT"
+    protocol_version = "HTTP/1.1"
+
+    @property
+    def app(self) -> UIServer:
+        return self.server.app  # type: ignore[attr-defined]
+
+    def log_message(self, format, *args):  # noqa: A002 - quiet: the page has its own log
+        pass
+
+    # -- checks ---------------------------------------------------------------------------
+    def _host_ok(self) -> bool:
+        return self.headers.get("Host", "") in self.app.allowed_hosts
+
+    def _cookie_ok(self) -> bool:
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return False
+        try:
+            c = cookies.SimpleCookie(raw)
+        except cookies.CookieError:
+            return False
+        return COOKIE in c and secrets.compare_digest(c[COOKIE].value, self.app.token)
+
+    # -- replies --------------------------------------------------------------------------
+    def _send(self, status: int, body: bytes, ctype: str, headers: dict | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, status: int, obj) -> None:
+        self._send(status, json.dumps(obj).encode(), "application/json")
+
+    def _text(self, status: int, text: str) -> None:
+        self._send(status, text.encode(), "text/plain; charset=utf-8")
+
+    # -- GET ------------------------------------------------------------------------------
+    def do_GET(self):  # noqa: N802
+        if not self._host_ok():
+            return self._text(403, "wrong host")
+        url = urlsplit(self.path)
+        path = url.path
+        if path == "/":
+            key = parse_qs(url.query).get("key", [None])[0]
+            if key is not None:
+                if not secrets.compare_digest(key, self.app.token):
+                    return self._text(403, "wrong key: open the link the program printed")
+                # Key -> cookie, then reload without the key in the address bar.
+                return self._send(303, b"", "text/plain", {
+                    "Location": "/",
+                    "Set-Cookie": f"{COOKIE}={self.app.token}; Path=/; HttpOnly; SameSite=Strict"})
+            if not self._cookie_ok():
+                return self._text(403, "open the link the program printed (python -m spt ui)")
+            return self._static("index.html")
+        if not self._cookie_ok():
+            return self._text(403, "not allowed")
+        if path.startswith("/static/"):
+            return self._static(path[len("/static/"):])
+        if path == "/api/state":
+            return self._json(200, self.app.state())
+        if path == "/api/options":
+            return self._json(200, self.app.options())
+        if path == "/events":
+            return self._events()
+        if path.startswith("/video/"):
+            return self._video(path[len("/video/"):])
+        return self._text(404, "not found")
+
+    def _static(self, name: str) -> None:
+        # Only files directly in the static folder, by name.
+        allowed = {p.name: p for p in STATIC.iterdir() if p.is_file()} if STATIC.is_dir() else {}
+        p = allowed.get(name)
+        if p is None or p.suffix not in CONTENT_TYPES:
+            return self._text(404, "not found")
+        headers = {}
+        if p.suffix == ".html":
+            headers["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; "
+                                                  "style-src 'self'; script-src 'self'; connect-src 'self'")
+        self._send(200, p.read_bytes(), CONTENT_TYPES[p.suffix], headers)
+
+    def _stream_headers(self, ctype: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+    def _events(self) -> None:
+        app = self.app
+        self._stream_headers("text/event-stream")
+        last_log = 0
+        try:
+            while not app.stopping.is_set():
+                log = app.hub.log_since(last_log)
+                if log:
+                    last_log = log[-1]["id"]
+                msg = json.dumps({"state": app.state(), "log": log, "t": time.time()})
+                self.wfile.write(f"data: {msg}\n\n".encode())
+                self.wfile.flush()
+                app.stopping.wait(EVENTS_EVERY_S)
+            self.wfile.write(b"event: bye\ndata: {}\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionError, OSError):
+            pass
+
+    def _video(self, key: str) -> None:
+        app = self.app
+        src = app.hub.sources.get(key)
+        if src is None:
+            return self._text(404, "no such camera")
+        self._stream_headers("multipart/x-mixed-replace; boundary=frame")
+        with src.cond:
+            src.viewers += 1
+        try:
+            number = 0
+            while src.running and not app.stopping.is_set():
+                jpeg, n = app.hub.wait_jpeg(src, number, timeout=1.0)
+                if jpeg is None or n == number:
+                    continue
+                number = n
+                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                 + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionError, OSError):
+            pass
+        finally:
+            with src.cond:
+                src.viewers -= 1
+
+    # -- POST -----------------------------------------------------------------------------
+    def do_POST(self):  # noqa: N802
+        if not self._host_ok():
+            return self._text(403, "wrong host")
+        if self.headers.get("Origin") not in self.app.allowed_origins:
+            return self._text(403, "commands only from the SPT page")
+        if not self._cookie_ok():
+            return self._text(403, "not allowed")
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            return self._text(415, "send JSON")
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self._text(400, "bad length")
+        if n > 1_000_000:
+            return self._text(413, "too large")
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("send a JSON object")
+        except ValueError as e:
+            return self._json(400, {"error": f"bad JSON: {e}"})
+        path = urlsplit(self.path).path
+        try:
+            return self._json(200, {"ok": True, **self.app.command(path, body)})
+        except ApiError as e:
+            return self._json(e.status, {"error": str(e)})
+        except (ValueError, KeyError, TimeoutError) as e:
+            self.app.hub.log(f"{path}: {e}")
+            return self._json(400, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001
+            self.app.hub.log(f"{path}: {type(e).__name__}: {e}")
+            return self._json(500, {"error": f"{type(e).__name__}: {e}"})
+
+
+def run(port: int = DEFAULT_PORT, open_browser: bool = True) -> int:
+    """`python -m spt ui`: serve until Quit on the page or Ctrl+C."""
+    import webbrowser
+
+    from ..cli import _beep
+    from .screen import BoardScreen
+
+    hub = CameraHub(beep=_beep)
+    server = UIServer(hub, BoardScreen(), port=port)
+    hub.log("SPT UI started")
+    print(f"SPT UI: {server.url}")
+    print("Open that link (it carries this run's key). Quit on the page or Ctrl+C here to stop.")
+    if open_browser:
+        webbrowser.open(server.url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("stopping...")
+        server.stopping.set()
+        server.httpd.server_close()
+    finally:
+        server.close_devices()
+    return 0

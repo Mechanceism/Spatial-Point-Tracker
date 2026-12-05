@@ -10,10 +10,16 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 ## Current status and handoff (2026-12-05)
 
-- Branch **`probe-marker-map`** (not merged): `pivot` and `digitize` take a probe
-  marker map (`*.map.json`) as the probe, ball tips recorded and handled in the touch
-  test; the pivot's goal counts tilt, not twist; ball-lifted guard; several cameras
-  in one pivot (shared tip). 116 tests, all passing (`.venv\Scripts\python -m pytest`).
+- **main** has probe-marker-map merged: `pivot` and `digitize` take a probe marker map
+  (`*.map.json`), ball tips, ball-lifted guard, several cameras in one pivot.
+- Branch **`phone-heat`** (pushed, not merged): `phone-heat` test command; SPT Camera
+  0.12 (camera frame rate matched to detection, tracking box around known markers with
+  a full scan every 1 s, PC-mode dimming, battery current reporting). 0.12 is built but
+  **not installed**; baseline on 0.10 measured (`output\phone\heat\heat_20261205_145201_app0.10.csv`,
+  ended when the battery died: the PC's USB port gives less than the phone uses).
+- Branch **`ui`** (from phone-heat, pushed, not merged): browser UI step 1,
+  `python -m spt ui` (camera hub, live views, phone status, board screen, Preview job);
+  docs/UI.md. 131 tests, all passing (`.venv\Scripts\python -m pytest`).
 - **hex30 built** by the user: template printed and checked at exactly 100 mm, glued,
   rigid wand with a **10 mm ball** (radius 5) on the axis.
 - **hex30 mapped** with the NexiGo (`output\probes\hex30.map.json`): 35 views,
@@ -40,6 +46,9 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 ### Next session
 
+0. Try `python -m spt ui` (NexiGo, phone lens, board screen on the Kamvas, Preview), then
+   UI step 2 (PivotSession, Pivot / Map probe / Digitize jobs). Heat: install 0.12 (with
+   the user's OK), run `phone-heat` with defaults, then `--no-roi --camera-fps 30`.
 1. Touch test on the Kamvas with the ball (2026-12-05) is **not valid** (the ball slides
    on the glass; docs/PROBE.md). The seat-plate test that replaces it is parked for
    later (Phase 2 checklist).
@@ -158,7 +167,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - [ ] Body lines: traced chains of points; surfaces are built in CAD, not here
 - [ ] Scan alignment: scale / align imported 3D scans to probed points (similarity
       transform, or scaled ICP from surface touches), with leftover-error report
-- [ ] Browser UI talking to the Python service
+- [ ] Browser UI talking to the Python service (step 1 of docs/UI.md done: base +
+      Preview; next: pivot, map probe, digitize, calibrate, measure jobs)
 - [ ] Ball tip support (radius offset along the surface normal); done so far: tip
       type recorded at pivot, touch-test targets compared with the ball centre
 

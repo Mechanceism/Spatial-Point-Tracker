@@ -1,0 +1,296 @@
+"""The browser UI: camera hub with a fake camera (synthetic board frames), the
+Preview job, and the server's checks (key, cookie, Host, Origin, JSON)."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import threading
+import time
+
+import cv2
+import numpy as np
+import pytest
+from synth import look_at, render
+
+from spt.boards import REFERENCE
+from spt.cameras import Frame
+from spt.ui.hub import CameraHub, SourceSpec
+from spt.ui.jobs import PreviewJob
+from spt.ui.server import COOKIE, UIServer
+
+
+def board_image() -> np.ndarray:
+    w, h = REFERENCE.size_mm
+    R, t = look_at(np.array([w / 2, h / 2, 0.0]), 10, -8, 600)
+    return cv2.cvtColor(render([(REFERENCE, R, t)]), cv2.COLOR_GRAY2BGR)
+
+
+IMAGE = board_image()
+
+
+class FakeLive:
+    def __init__(self, image=IMAGE, period=0.02):
+        self.image = image
+        self.period = period
+        self.number = 0
+        self.stopped = False
+
+    def read(self, after: int = 0, timeout: float = 2.0) -> Frame:
+        time.sleep(self.period)
+        self.number += 1
+        return Frame(self.image, self.number, time.perf_counter())
+
+    def stop(self):
+        self.stopped = True
+
+
+def fake_opener(spec: SourceSpec, log):
+    name = spec.camera or "cam"
+    return name, f"Fake {name}", name.startswith("phone"), None, FakeLive()
+
+
+class FakeScreen:
+    def __init__(self):
+        self.shown = None
+        self.stopped = False
+
+    def monitors(self):
+        return [{"index": 3, "name": r"\\.\DISPLAY3", "width": 1920, "height": 1080, "primary": False, "pitch_mm": 0.3}]
+
+    def show(self, monitor, layout, pitch_mm):
+        self.shown = {"monitor": monitor, "layout": layout, "pitch_mm": pitch_mm, "size_ok": True, "scene": None}
+        return self.shown
+
+    def hide(self):
+        self.shown = None
+
+    def stop(self):
+        self.stopped = True
+
+    def state(self):
+        return self.shown
+
+
+def wait_for(cond, timeout=10.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+# -- hub + job ---------------------------------------------------------------------------
+
+def test_hub_preview_job_sees_the_board():
+    hub = CameraHub(opener=fake_opener)
+    try:
+        src = hub.open(SourceSpec(camera="nexigo"))
+        hub.start_job(PreviewJob())
+        assert wait_for(lambda: "nexigo" in hub.job.state()["numbers"])
+        assert wait_for(lambda: "reference" in hub.job._seen["nexigo"]["boards"])
+        assert "markers" in hub.state()["job"]["numbers"]["nexigo"]
+        assert hub.state()["sources"][0]["key"] == "nexigo"
+
+        # A live view is only encoded while someone watches.
+        assert src.jpeg is None
+        src.viewers += 1
+        jpeg, n = hub.wait_jpeg(src, 0, timeout=3.0)
+        assert jpeg is not None and n >= 1
+        view = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        assert view.shape[1] == 960  # reduced from 1600 wide
+        assert view.shape[0] == round(IMAGE.shape[0] * 960 / IMAGE.shape[1])
+        src.viewers -= 1
+
+        with pytest.raises(ValueError):
+            hub.open(SourceSpec(camera="nexigo"))  # already open
+        hub.stop_job(save=False)
+        assert hub.job is None
+    finally:
+        hub.close_all()
+    assert not hub.sources
+    assert any("closed Fake nexigo" in line["text"] for line in hub.log_since(0))
+
+
+def test_hub_one_phone_lens_at_a_time():
+    hub = CameraHub(opener=fake_opener)
+    try:
+        hub.open(SourceSpec(camera="phone:main"))
+        with pytest.raises(ValueError, match="one phone"):
+            hub.open(SourceSpec(camera="phone:ultrawide"))
+        assert hub.phone_status()["lens"] == "phone:main"
+    finally:
+        hub.close_all()
+
+
+def test_job_error_is_logged_not_fatal():
+    class Broken(PreviewJob):
+        name = "broken"
+
+        def process(self, source, number, data):
+            raise RuntimeError("boom")
+
+    hub = CameraHub(opener=fake_opener)
+    try:
+        src = hub.open(SourceSpec(camera="cam"))
+        hub.start_job(Broken())
+        assert wait_for(lambda: any("boom" in x["text"] for x in hub.log_since(0)))
+        n = src.frames
+        assert wait_for(lambda: src.frames > n + 3)  # still reading
+    finally:
+        hub.close_all()
+
+
+# -- server ------------------------------------------------------------------------------
+
+@pytest.fixture
+def server():
+    hub = CameraHub(opener=fake_opener)
+    s = UIServer(hub, FakeScreen(), port=0, token="secret-key", webcams=lambda: [{"name": "NexiGo N60", "index": 0}])
+    s.start_background()
+    yield s
+    s.shutdown()
+    s.close_devices()
+
+
+def request(server, method, path, body=None, headers=None, cookie=True):
+    c = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+    h = {"Host": f"127.0.0.1:{server.port}"}
+    if cookie:
+        h["Cookie"] = f"{COOKIE}={server.token}"
+    if method == "POST":
+        h["Origin"] = f"http://127.0.0.1:{server.port}"
+        h["Content-Type"] = "application/json"
+    h.update(headers or {})
+    data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
+    c.request(method, path, body=data, headers=h)
+    r = c.getresponse()
+    out = r.status, dict(r.getheaders()), r.read()
+    c.close()
+    return out
+
+
+def test_key_sets_cookie_and_page_needs_it(server):
+    status, _, _ = request(server, "GET", "/", cookie=False)
+    assert status == 403
+    status, _, _ = request(server, "GET", "/?key=wrong", cookie=False)
+    assert status == 403
+    status, headers, _ = request(server, "GET", "/?key=secret-key", cookie=False)
+    assert status == 303 and headers["Location"] == "/"
+    cookie = headers["Set-Cookie"]
+    assert f"{COOKIE}=secret-key" in cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    status, headers, body = request(server, "GET", "/")
+    assert status == 200 and b"<title>SPT</title>" in body
+    assert "script-src 'self'" in headers["Content-Security-Policy"]
+    status, _, body = request(server, "GET", "/static/app.js")
+    assert status == 200 and b"EventSource" in body
+
+
+def test_everything_else_needs_the_cookie(server):
+    for path in ("/api/state", "/api/options", "/events", "/video/cam", "/static/app.js"):
+        status, _, _ = request(server, "GET", path, cookie=False)
+        assert status == 403, path
+    status, _, _ = request(server, "GET", "/api/state", headers={"Cookie": f"{COOKIE}=nope"}, cookie=False)
+    assert status == 403
+
+
+def test_wrong_host_is_refused(server):
+    # A page on another site whose name points at 127.0.0.1 (DNS rebinding) sends its own Host.
+    status, _, _ = request(server, "GET", "/api/state", headers={"Host": f"evil.example:{server.port}"})
+    assert status == 403
+    status, _, _ = request(server, "GET", "/api/state", headers={"Host": f"localhost:{server.port}"})
+    assert status == 200
+
+
+def test_commands_need_origin_and_json(server):
+    status, _, _ = request(server, "POST", "/api/job/start", {"name": "preview"},
+                           headers={"Origin": "http://evil.example"})
+    assert status == 403
+    status, _, _ = request(server, "POST", "/api/job/start", b"name=preview",
+                           headers={"Content-Type": "application/x-www-form-urlencoded"})
+    assert status == 415
+    status, _, _ = request(server, "POST", "/api/job/start", {"name": "preview"}, cookie=False)
+    assert status == 403
+    assert server.hub.job is None
+    status, _, body = request(server, "POST", "/api/job/start", {"name": "nope"})
+    assert status == 400 and b"no job" in body
+    status, _, _ = request(server, "POST", "/api/nothing", {})
+    assert status == 404
+
+
+def test_static_cannot_leave_its_folder(server):
+    for path in ("/static/../server.py", "/static/..%2Fserver.py", "/static/%2e%2e/hub.py", "/static/"):
+        status, _, _ = request(server, "GET", path)
+        assert status == 404, path
+
+
+def test_open_camera_run_preview_and_watch(server):
+    status, _, body = request(server, "GET", "/api/options")
+    opts = json.loads(body)
+    assert status == 200
+    assert opts["webcams"][0]["name"] == "NexiGo N60"
+    assert opts["monitors"][0]["index"] == 3
+    assert "touch" in opts["layouts"]
+    assert {"name": "preview", "title": "Preview", "ready": True} in opts["jobs"]
+
+    status, _, body = request(server, "POST", "/api/camera/open", {"camera": "nexigo"})
+    assert status == 200 and json.loads(body)["opened"] == "nexigo"
+    status, _, body = request(server, "POST", "/api/camera/open", {"camera": "nexigo"})
+    assert status == 400 and b"already open" in body
+    status, _, _ = request(server, "POST", "/api/job/start", {"name": "preview"})
+    assert status == 200
+    status, _, _ = request(server, "POST", "/api/screen/show", {"monitor": 3, "layout": "touch", "pitch_mm": 0.3})
+    assert status == 200
+
+    # MJPEG live view: read the first frame of the stream.
+    c = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+    c.request("GET", "/video/nexigo", headers={"Host": f"127.0.0.1:{server.port}", "Cookie": f"{COOKIE}={server.token}"})
+    r = c.getresponse()
+    assert r.status == 200 and r.getheader("Content-Type").startswith("multipart/x-mixed-replace")
+    assert r.fp.readline() == b"--frame\r\n"
+    assert r.fp.readline() == b"Content-Type: image/jpeg\r\n"
+    length = int(r.fp.readline().split(b":")[1])
+    r.fp.readline()
+    jpeg = r.fp.read(length)
+    assert cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR).shape[1] == 960
+    assert server.hub.sources["nexigo"].viewers == 1
+    r.close()
+    c.close()
+    assert wait_for(lambda: server.hub.sources["nexigo"].viewers == 0)
+
+    # Server-Sent Events: state with the camera, the job's numbers, the screen, and the log.
+    c = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+    c.request("GET", "/events", headers={"Host": f"127.0.0.1:{server.port}", "Cookie": f"{COOKIE}={server.token}"})
+    r = c.getresponse()
+    assert r.getheader("Content-Type") == "text/event-stream"
+    msg = None
+    for _ in range(40):
+        line = r.fp.readline()
+        if line.startswith(b"data: "):
+            msg = json.loads(line[6:])
+            if msg["state"]["job"] and msg["state"]["job"]["numbers"].get("nexigo"):
+                break
+    r.close()
+    c.close()
+    assert msg["state"]["sources"][0]["key"] == "nexigo"
+    assert msg["state"]["screen"]["layout"] == "touch"
+    assert "markers" in msg["state"]["job"]["numbers"]["nexigo"]
+    assert any("opened Fake nexigo" in x["text"] for x in msg["log"])
+
+    status, _, _ = request(server, "POST", "/api/job/stop", {"save": False})
+    assert status == 200 and server.hub.job is None
+    status, _, _ = request(server, "POST", "/api/camera/close", {"key": "nexigo"})
+    assert status == 200 and not server.hub.sources
+    status, _, _ = request(server, "POST", "/api/camera/close", {"key": "nexigo"})
+    assert status == 404
+
+
+def test_quit_stops_the_server(server):
+    request(server, "POST", "/api/camera/open", {"camera": "cam"})
+    live = server.hub.sources["cam"].live
+    status, _, _ = request(server, "POST", "/api/shutdown", {})
+    assert status == 200
+    assert server.stopping.wait(5)
+    server.close_devices()  # what `python -m spt ui` does once the server loop ends
+    assert live.stopped and server.screen.stopped

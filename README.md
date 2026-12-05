@@ -42,6 +42,13 @@ python -m spt cameras --test
 python -m spt preview --camera nexigo
 ```
 
+Browser UI (in progress): cameras, phone status, the board screen and the jobs in one
+page that stays open, instead of a window per command ([docs/UI.md](docs/UI.md)):
+
+```
+python -m spt ui
+```
+
 No printer? Show the boards on a flat monitor (`python -m spt show ...`). The true
 position is then known exactly; see [docs/PHASE0.md](docs/PHASE0.md#2a-or-show-the-boards-on-a-flat-screen-no-printer).
 
@@ -60,6 +67,7 @@ position is then known exactly; see [docs/PHASE0.md](docs/PHASE0.md#2a-or-show-t
 | `spt/guided.py` | Guided live calibration logic |
 | `spt/live_measure.py` | Live measurement test logic |
 | `spt/probe.py`, `spt/pivot.py` | Probe files (board or marker map + tip), probe tracking, pivot calibration ([docs/PROBE.md](docs/PROBE.md)) |
+| `spt/ui/` | Browser UI: server, camera hub, jobs, board screen, page ([docs/UI.md](docs/UI.md)) |
 | `spt/cli.py` | `python -m spt ...` commands |
 | `tests/` | Synthetic-image end-to-end tests |
 

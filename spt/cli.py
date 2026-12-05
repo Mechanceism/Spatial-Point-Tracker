@@ -56,6 +56,11 @@ def cmd_monitors(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ui(args: argparse.Namespace) -> int:
+    from .ui.server import run
+    return run(port=args.port, open_browser=not args.no_browser)
+
+
 def cmd_show(args: argparse.Namespace) -> int:
     monitors = {m.index: m for m in list_monitors()}
     if args.monitor not in monitors:
@@ -1702,6 +1707,11 @@ def cmd_marker_sheets(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m spt", description="Spatial Point Tracker phase 0 tools")
     sub = p.add_subparsers(dest="command", required=True)
+
+    ui = sub.add_parser("ui", help="browser UI: cameras, phone, board screen and jobs in one page")
+    ui.add_argument("--port", type=int, default=8770, help="first port to try (default 8770; next ones if busy)")
+    ui.add_argument("--no-browser", action="store_true", help="only print the link")
+    ui.set_defaults(func=cmd_ui)
 
     mb = sub.add_parser("make-boards", help="write the printable reference + target boards (vector PDF)")
     mb.add_argument("--paper", choices=sorted(PAPER_MM), default="letter")

@@ -1,4 +1,71 @@
-# Browser UI (design, for approval)
+# Browser UI
+
+Status: **step 1 done** (base, Preview job). Steps 2-4 below are to come.
+
+## Using it
+
+```
+python -m spt ui              # opens the page in the browser
+python -m spt ui --no-browser # only prints the link
+```
+
+The link carries this run's key (`http://127.0.0.1:8770/?key=...`); the page turns
+it into a cookie and drops it from the address bar. A new run makes a new key: open
+the new link. Quit on the page (or Ctrl+C in the terminal) closes the cameras and the
+board screen.
+
+- **Open a camera:** pick a calibration (opens its camera with it: webcam or phone
+  lens) or a camera without calibration (preview only), then Open. A phone lens takes
+  a few seconds (the app's Live screen must be open, `adb forward` as in
+  [PHONE.md](PHONE.md)); one phone lens at a time for now. The x on a camera's chip
+  closes it.
+- **Board screen:** monitor, layout and pixel pitch (filled in from the last scene shown
+  on that monitor), Show / Hide. The window stays open while the layout changes; each
+  layout shown is saved as `output/scenes/scene_<layout>.json` like `show`. If Windows
+  scales the window, the line turns red: the boards are not the size the scene file says.
+- **Jobs:** Preview draws the markers (yellow, with IDs) and board corners (reference
+  green, target orange, probe magenta) on each view, with the detection time and
+  sharpness per camera. Others are listed as "coming".
+- **Live views:** click one to make it full width.
+
+## Security
+
+The server listens on 127.0.0.1 only. On top of that:
+
+- every request needs the run's key (cookie: HttpOnly, SameSite=Strict), so another
+  program or page on this PC can't watch the cameras or send commands;
+- the Host header must be `127.0.0.1:<port>` or `localhost:<port>` (stops web pages
+  that point their own domain name at 127.0.0.1);
+- commands (POST) must come from the page itself (Origin) and be JSON;
+- the page only loads its own scripts (Content-Security-Policy) and can't be framed;
+- only the files in `spt/ui/static/` are served, by name.
+
+## Code
+
+| File | What |
+|---|---|
+| `spt/ui/server.py` | HTTP server, checks, `/events` (SSE), `/video/<camera>` (MJPEG), `/api/...` |
+| `spt/ui/hub.py` | Camera hub: opens cameras, one reader thread each, live-view JPEGs, log |
+| `spt/ui/jobs.py` | Job base class and the Preview job |
+| `spt/ui/screen.py` | Board screen: the persistent fullscreen window thread |
+| `spt/ui/static/` | The page: `index.html`, `app.js`, `style.css` |
+| `tests/test_ui.py` | Fake camera with synthetic boards; hub, Preview, server checks, MJPEG, SSE |
+
+API (all JSON; POST needs the page's Origin):
+
+| Request | Body / reply |
+|---|---|
+| `GET /api/options` | calibrations, webcams, phone lenses, monitors (with last pitch), layouts, jobs |
+| `GET /api/state` | open cameras (fps, errors), phone status, job state, board screen |
+| `POST /api/camera/open` | `{"calib": path}` or `{"camera": "nexigo" / "phone:main"}` |
+| `POST /api/camera/close` | `{"key": "nexigo"}` |
+| `POST /api/screen/show` | `{"monitor": 3, "layout": "touch", "pitch_mm": 0.153}` |
+| `POST /api/screen/hide` | `{}` |
+| `POST /api/job/start` | `{"name": "preview", "options": {}}` |
+| `POST /api/job/stop` | `{"save": true}` -> `{"lines": [...]}` |
+| `POST /api/shutdown` | `{}` |
+
+# Design
 
 Today every tool is its own command: it opens the cameras (and the phone link), runs
 one OpenCV window, and closes everything when it ends. Moving from map-probe to pivot
@@ -58,8 +125,9 @@ Inside, the program has three parts:
 
 1. **Camera hub:** opens webcams (`LiveCamera`) and phone lenses (`PhoneCamera`) on
    request and keeps them open; one reader thread per camera keeps its newest frame.
-2. **Jobs:** one class per tool with the same shape: `start(options)`, `on_frame(camera,
-   frame)` -> drawing + numbers, `finish()` -> saved files. They wrap the existing
+2. **Jobs:** one class per tool with the same shape: `start(hub)`, `process(camera,
+   number, data)` -> numbers, `draw(camera, view, scale)`, `state()`, `finish(save)` ->
+   saved files. They wrap the existing
    session classes (`GuidedCalibrator`, `ProbeMapSession`, `DigitizeSession`,
    `LiveMeasureSession`); pivot first gets its own `PivotSession` (it is a loop in the
    command today), which the `pivot` command then uses too.
@@ -100,9 +168,9 @@ page only shows and sends. Then:
 - **Phone without a PC:** needs the measuring maths on the phone (Kotlin / C++ port,
   or embedded Python); that cost is the same whatever the UI is.
 
-## Decisions to confirm
+## Decisions (agreed 2026-12-05)
 
 - Standard library server (no new dependencies) rather than a web framework
   (FastAPI/Flask): simpler to install, enough for one user on this PC.
-- Localhost only; no login.
+- Localhost only, with a session key in the link instead of a login.
 - The commands stay; the UI is another way to run the same code.

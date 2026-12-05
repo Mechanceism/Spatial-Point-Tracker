@@ -14,8 +14,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   (`*.map.json`), ball tips, ball-lifted guard, several cameras in one pivot.
 - Branch **`phone-heat`** (pushed, not merged): `phone-heat` test command; SPT Camera
   0.12 (camera frame rate matched to detection, tracking box around known markers with
-  a full scan every 1 s, PC-mode dimming, battery current reporting). 0.12 is built but
-  **not installed**; baseline on 0.10 measured (`output\phone\heat\heat_20261205_145201_app0.10.csv`,
+  a full scan every 1 s, PC-mode dimming, battery current reporting). **0.12 installed
+  2026-12-05** (heat test on it not run yet); baseline on 0.10 measured (`output\phone\heat\heat_20261205_145201_app0.10.csv`,
   ended when the battery died: the PC's USB port gives less than the phone uses).
 - Branch **`ui`** (from phone-heat, pushed, not merged): browser UI step 1,
   `python -m spt ui` (camera hub, live views, phone status, board screen, Preview job);
@@ -34,9 +34,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   harmless). The printed ball is oval (9.6-10.15 mm): a steel bearing ball would fix it.
 - Printed reference / target boards and loose markers (`output\print\print_all_letter.pdf`):
   not confirmed yet; only the hex30 template is known to be printed.
-- **Phone (S23, SPT Camera 0.10 installed; 0.11 built, not installed):** see
-  docs/PHONE.md. 0.10 reads DICT_5X5_100, which covers the prism IDs 60-83; 0.11 is
-  needed only for loose markers 100+. USB debugging is still on: when phone work
+- **Phone (S23, SPT Camera 0.12 installed 2026-12-05):** see docs/PHONE.md. 0.11+
+  reads DICT_5X5_250 (loose markers 100+ too). USB debugging is still on: when phone work
   pauses for a while, uninstall the app, turn USB debugging off, revoke
   authorisations, turn Auto Blocker back on.
 - **Fusion:** phone + NexiGo ~40° apart beat both cameras when neither is biased
@@ -47,8 +46,7 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 ### Next session
 
 0. Try `python -m spt ui` (NexiGo, phone lens, board screen on the Kamvas, Preview), then
-   UI step 2 (PivotSession, Pivot / Map probe / Digitize jobs). Heat: install 0.12 (with
-   the user's OK), run `phone-heat` with defaults, then `--no-roi --camera-fps 30`.
+   UI step 2 (PivotSession, Pivot / Map probe / Digitize jobs). Heat: 0.12 is installed; run `phone-heat` with defaults, then `--no-roi --camera-fps 30`.
 1. Touch test on the Kamvas with the ball (2026-12-05) is **not valid** (the ball slides
    on the glass; docs/PROBE.md). The seat-plate test that replaces it is parked for
    later (Phase 2 checklist).

@@ -30,7 +30,7 @@ from .digitize import DigitizeSession
 from .pivot import solve_pivot_robust
 from .pose import Pose, estimate_pose
 from .prism import DESIGNS, template_pages
-from .probe import ProbeSpec, screen_image, screen_probe
+from .probe import MapProbe, ProbeSpec, ProbeTracker, load_probe, screen_image, screen_probe
 
 
 def cmd_make_boards(args: argparse.Namespace) -> int:
@@ -604,7 +604,7 @@ def cmd_probe_scale(args: argparse.Namespace) -> int:
 
 
 def cmd_pivot(args: argparse.Namespace) -> int:
-    probe = ProbeSpec.load(args.probe)
+    probe = load_probe(args.probe)
     calib = CameraCalibration.load(args.calib)
     query = args.camera or calib.camera.get("name")
     phone = is_phone(query)
@@ -615,11 +615,11 @@ def cmd_pivot(args: argparse.Namespace) -> int:
         cam_info = find_camera(query, list_cameras(with_modes=True, include_virtual=True))
         cam_name = cam_info.name
         mode = cam_info.best_mode()
-    detector = BoardDetector(probe.board)
+    tracker = ProbeTracker(probe)
     K, dist = calib.camera_matrix, calib.dist_coeffs
 
     if phone:
-        live = PhoneCamera(query, boards=[REFERENCE, probe.board], focus=calib.camera.get("focus_d")).start()
+        live = PhoneCamera(query, boards=[REFERENCE, *probe.phone_boards], focus=calib.camera.get("focus_d")).start()
     else:
         live = LiveCamera(cam_info.index, width, height, mode.fps if mode else None, "MJPG").start()
     window = f"Pivot calibration - {cam_name}"
@@ -631,6 +631,7 @@ def cmd_pivot(args: argparse.Namespace) -> int:
             cv2.resizeWindow(window, min(mon.width - 40, args.max_side), min(mon.height - 80, round(args.max_side * height / width)))
     print(f"{cam_name}: put the tip in a small dent and rotate the probe around it. q saves, Esc cancels.")
     poses: list[Pose] = []
+    observed: list[dict] = []  # raw detections of the sampled poses, to re-solve later (e.g. after re-mapping)
     prev: Pose | None = None
     result, keep, was_done = None, [], False
     last = 0
@@ -638,14 +639,15 @@ def cmd_pivot(args: argparse.Namespace) -> int:
         while True:
             frame = live.read(after=last, timeout=5.0)
             last = frame.number
-            det = detector.detect(_gray(frame))
-            pose = estimate_pose(detector, det, calib, min_corners=args.min_corners)
+            det = tracker.detect(_gray(frame))
+            pose = tracker.pose(det, calib, args.min_corners)
             state = "none"
             if pose is not None and pose.rms_px <= args.max_rms:
                 turn = 999.0 if prev is None else _angle_deg(prev.R, pose.R)
                 state = "fast" if turn > args.max_turn else "ok"
                 if state == "ok" and (not poses or min(_angle_deg(p.R, pose.R) for p in poses[-5:]) >= args.min_step):
                     poses.append(pose)
+                    observed.append({"frame": frame.number, **tracker.raw(det)})
                     state = "sample"
                     if len(poses) >= 6 and len(poses) % 3 == 0:
                         result, keep = solve_pivot_robust(poses)
@@ -657,9 +659,8 @@ def cmd_pivot(args: argparse.Namespace) -> int:
                 was_done = True
 
             out = frame.image.copy()
-            if det is not None:
-                for x, y in det.corners:
-                    cv2.circle(out, (round(x), round(y)), 4, (0, 255, 0), -1, cv2.LINE_AA)
+            for x, y in tracker.pixels(det):
+                cv2.circle(out, (round(x), round(y)), 4, (0, 255, 0), -1, cv2.LINE_AA)
             if result is not None and pose is not None:
                 tip_cam = pose.apply(result.tip)
                 piv, _ = cv2.projectPoints(result.pivot.reshape(1, 3), np.zeros(3), np.zeros(3), K, dist)
@@ -681,7 +682,7 @@ def cmd_pivot(args: argparse.Namespace) -> int:
                 line1 = (f"samples {len(keep)}/{args.samples}   spread {result.spread_deg:.0f}/{args.spread:.0f} deg   "
                          f"residual RMS {result.rms_mm:.2f} mm (goal {args.max_residual:g})   tip x {t[0]:.1f} y {t[1]:.1f} z {t[2]:.1f}")
             hint = {
-                "none": "show the probe board to the camera" if pose is None else "board fit poor - check glare / focus",
+                "none": "show the probe to the camera" if pose is None else "probe fit poor - check glare / focus",
                 "fast": "slower",
                 "ok": "keep rotating around the tip: tilt left, right, forward, back",
                 "sample": "keep rotating around the tip: tilt left, right, forward, back",
@@ -714,17 +715,25 @@ def cmd_pivot(args: argparse.Namespace) -> int:
         wr.writerow(["sample", "rx", "ry", "rz", "tx", "ty", "tz", "rms_px", "corners", "kept"])
         for i, p in enumerate(poses):
             wr.writerow([i, *_pose_row(p), int(i in kept)])
+    raw_obs = raw.with_suffix(".json")
+    raw_obs.write_text(json.dumps({"probe": str(args.probe), "camera": cam_name, "calib": str(args.calib),
+                                   "kept": sorted(kept), "samples": observed}))
+    if args.tip:
+        probe.tip.kind = args.tip
+        probe.tip.radius_mm = args.ball_radius_mm if args.tip == "ball" else 0.0
     probe.tip.offset = [round(float(v), 4) for v in result.tip]
     probe.tip.rms_mm = round(result.rms_mm, 4)
     probe.tip.samples = len(keep)
     probe.save(args.probe)
     print(f"\nPivot calibration: {len(keep)} of {len(poses)} samples used, rotation spread {result.spread_deg:.0f} deg")
-    print(f"  tip (probe frame)  x {result.tip[0]:.2f}  y {result.tip[1]:.2f}  z {result.tip[2]:.2f} mm")
+    print(f"  tip (probe frame)  x {result.tip[0]:.2f}  y {result.tip[1]:.2f}  z {result.tip[2]:.2f} mm"
+          + (f"   (ball centre, radius {probe.tip.radius_mm:g} mm)" if probe.tip.kind == "ball" else ""))
     print(f"  residual           RMS {result.rms_mm:.2f} mm, worst {result.residuals.max():.2f} mm")
     if probe.tip.guess:
         d = result.tip - np.array(probe.tip.guess)
-        print(f"  vs hand guess      dx {d[0]:+.1f}  dy {d[1]:+.1f}  dz {d[2]:+.1f} mm")
-    print(f"saved {args.probe}\nraw samples: {raw}")
+        what = "design tip" if isinstance(probe, MapProbe) else "hand guess"
+        print(f"  vs {what:15} dx {d[0]:+.1f}  dy {d[1]:+.1f}  dz {d[2]:+.1f} mm")
+    print(f"saved {args.probe}\nraw samples: {raw} (poses), {raw_obs} (detections)")
     return 0
 
 
@@ -743,7 +752,7 @@ def _open_window(title: str, monitor: int | None, width: int, height: int, max_s
 
 
 def cmd_digitize(args: argparse.Namespace) -> int:
-    probe = ProbeSpec.load(args.probe)
+    probe = load_probe(args.probe)
     calib = CameraCalibration.load(args.calib)
     targets: dict[str, np.ndarray] = {}
     ref_square = args.ref_square_mm
@@ -755,7 +764,7 @@ def cmd_digitize(args: argparse.Namespace) -> int:
         ref_square = ref_square or ref_b.spec.square_mm
         targets = scene.target_points()
     session = DigitizeSession(calib, REFERENCE.scaled(ref_square), probe, targets,
-                              frames_per_point=args.frames, max_rms_px=args.max_rms)
+                              frames_per_point=args.frames, max_rms_px=args.max_rms, min_probe_points=args.min_corners)
     query = args.camera or calib.camera.get("name")
     phone = is_phone(query)
     width, height = calib.image_size
@@ -773,7 +782,7 @@ def cmd_digitize(args: argparse.Namespace) -> int:
     frames_csv = points_csv.with_name(points_csv.stem + "_frames.csv")
 
     if phone:
-        live = PhoneCamera(query, boards=[REFERENCE.scaled(ref_square), probe.board],
+        live = PhoneCamera(query, boards=[REFERENCE.scaled(ref_square), *probe.phone_boards],
                            focus=calib.camera.get("focus_d")).start()
     else:
         live = LiveCamera(cam_info.index, width, height, mode.fps if mode else None, "MJPG").start()
@@ -798,10 +807,10 @@ def cmd_digitize(args: argparse.Namespace) -> int:
                 _save_digitized(session, points_csv, frames_csv)  # saved as you go
 
             out = frame.image.copy()
-            for det, color in zip(session.last_detections, ((0, 255, 0), (255, 200, 0))):
-                if det is not None:
-                    for x, y in det.corners:
-                        cv2.circle(out, (round(x), round(y)), 4, color, -1, cv2.LINE_AA)
+            ref_det, probe_det = session.last_detections
+            for pts, color in ((ProbeTracker.pixels(ref_det), (0, 255, 0)), (ProbeTracker.pixels(probe_det), (255, 200, 0))):
+                for x, y in pts:
+                    cv2.circle(out, (round(x), round(y)), 4, color, -1, cv2.LINE_AA)
             if step.sample is not None:
                 ref = step.sample.ref
                 if targets:  # targets projected through the reference pose: should sit on the crosshairs
@@ -860,6 +869,9 @@ def cmd_digitize(args: argparse.Namespace) -> int:
 
     s = session.summary()
     print(f"\nDigitized {s['points']} points (tip from pivot: residual {probe.tip.rms_mm} mm)")
+    if probe.tip.kind == "ball":
+        print(f"  ball tip: points are the ball centre (radius {probe.tip.radius_mm:g} mm); target errors are "
+              f"from the expected centre, one radius in front of the surface")
     if "xy_rms" in s:
         print(f"  on targets        {s['matched']}")
         print(f"  error in plane    RMS {s['xy_rms']:.2f} mm, worst {s['worst_xy']:.2f} mm")
@@ -1467,6 +1479,13 @@ def cmd_map_probe(args: argparse.Namespace) -> int:
         {k: {"idx": v[0].tolist(), "px": np.round(v[1], 3).tolist()} for k, v in f.items()} for f in frames]}))
     mmap, rep = refine(start, frames, calib)
     mmap.extras.update({"camera": cam_name, "views": rep.frames_used, "rms_px": round(rep.rms_after, 3)})
+    # A tip pivoted against an earlier map of this probe: keep it (both maps sit on the
+    # design frame by a best fit, so it moves very little), but say so.
+    old_tip = mmap.extras.get("tip")
+    if old_tip is None and out.exists():
+        old_tip = json.loads(out.read_text()).get("extras", {}).get("tip")
+        if old_tip is not None:
+            mmap.extras["tip"] = old_tip
     mmap.save(out)
     weak, missing = session.coverage()
     print(f"\nMarker map for {design.name}: {rep.frames_used} views ({rep.frames_dropped} unusable), "
@@ -1479,6 +1498,9 @@ def cmd_map_probe(args: argparse.Namespace) -> int:
     if weak or missing:
         print(f"  WARNING: thin coverage (faces {weak}, neighbour pairs {missing}): more views would firm it up")
     print(f"\nwrote {out}\nsaved the views to {raw} (raw observations)")
+    if old_tip is not None and old_tip.get("offset") is not None:
+        print(f"  kept the tip from the earlier map {old_tip['offset']}: pivot again to be sure "
+              f"(python -m spt pivot --probe {out} ...)")
     return 0
 
 
@@ -1613,7 +1635,7 @@ def build_parser() -> argparse.ArgumentParser:
     ps.set_defaults(func=cmd_probe_scale)
 
     pv2 = sub.add_parser("pivot", help="pivot calibration: find the probe tip by rotating around it")
-    pv2.add_argument("--probe", required=True, help="probe file (from probe-image)")
+    pv2.add_argument("--probe", required=True, help="probe file: *.probe.json (probe-image) or *.map.json (map-probe)")
     pv2.add_argument("--calib", required=True, help="camera calibration (its camera is used unless --camera)")
     pv2.add_argument("--camera", help="default: from the calibration;('phone:main' / 'phone:ultrawide' / 'phone:tele' = the SPT Camera app over USB)")
     pv2.add_argument("--samples", type=int, default=60, help="samples needed")
@@ -1621,7 +1643,9 @@ def build_parser() -> argparse.ArgumentParser:
     pv2.add_argument("--max-residual", type=float, default=1.0, help="residual goal (mm)")
     pv2.add_argument("--min-step", type=float, default=1.0, help="min rotation between samples (deg)")
     pv2.add_argument("--max-turn", type=float, default=3.0, help="max rotation per frame (deg), against blur")
-    pv2.add_argument("--min-corners", type=int, default=8)
+    pv2.add_argument("--min-corners", type=int, default=8, help="board corners, or marker corners (4 per marker) for a map probe")
+    pv2.add_argument("--tip", choices=["sharp", "ball"], help="tip type to record (default: keep the file's)")
+    pv2.add_argument("--ball-radius-mm", type=float, default=5.0, help="ball radius with --tip ball (the tip found is the ball centre)")
     pv2.add_argument("--max-rms", type=float, default=1.0, help="reject poses whose board fit is worse (px)")
     pv2.add_argument("--monitor", type=int)
     pv2.add_argument("--max-side", type=int, default=1800)
@@ -1629,13 +1653,14 @@ def build_parser() -> argparse.ArgumentParser:
     pv2.set_defaults(func=cmd_pivot)
 
     dg = sub.add_parser("digitize", help="capture probe-tip points in the reference frame")
-    dg.add_argument("--probe", required=True, help="calibrated probe file")
+    dg.add_argument("--probe", required=True, help="calibrated probe file (*.probe.json or *.map.json)")
     dg.add_argument("--calib", required=True, help="camera calibration (its camera is used unless --camera)")
     dg.add_argument("--camera", help="default: from the calibration;('phone:main' / 'phone:ultrawide' / 'phone:tele' = the SPT Camera app over USB)")
     dg.add_argument("--scene", help="scene from 'show' (reference square size; touch targets to check against)")
     dg.add_argument("--ref-square-mm", type=float, help="reference square size (printed board)")
     dg.add_argument("--frames", type=int, default=15, help="frames averaged per point")
     dg.add_argument("--max-rms", type=float, default=1.0)
+    dg.add_argument("--min-corners", type=int, default=8, help="probe points needed: board corners, or 4 per marker")
     dg.add_argument("--out", help="points CSV (default output/measurements/points/points_<time>.csv)")
     dg.add_argument("--monitor", type=int)
     dg.add_argument("--max-side", type=int, default=1800)

@@ -203,6 +203,42 @@ from every kept view. The panel lists faces still short of views (6 each) and pa
 of neighbouring faces never seen together; aim for ~40 views. `q` builds the map:
 `output/probes/<design>.map.json` plus the raw views (`*_views.json`).
 
+First map (printed hex30, NexiGo, 2026-12-05): 35 views, reprojection **1.08 px with
+the design layout -> 0.44 px measured**; the markers sat 0.55-1.18 mm from the design.
+Markers 60/61 (face 0) fit worst (0.62-0.64 px) with the fewest views (10-11).
+
+### Pivot and digitize with a map probe
+
+The map file *is* the probe file: `pivot` and `digitize` take a `*.map.json` wherever
+they take a `*.probe.json`. The probe is located from every visible marker of the
+map at once (`markermap.locate`); `--min-corners` then counts marker corners (4 per
+marker, default 8 = two markers). The tip is stored in the map's `extras["tip"]`, in
+the design frame (origin at the prism centre, z up the axis away from the tip), and
+the design tip (0, 0, -80 for hex30) is the guess it is compared with.
+
+```powershell
+.venv\Scripts\python -m spt pivot --probe output\probes\hex30.map.json --calib output\calibrations\nexigo_n930e_fhd_webcam.calib.json --tip ball --ball-radius-mm 5
+.venv\Scripts\python -m spt digitize --probe output\probes\hex30.map.json --calib output\calibrations\nexigo_n930e_fhd_webcam.calib.json --scene output\scenes\scene_touch.json
+```
+
+**Ball tips.** The pivot finds the **ball centre**; seat the ball in a hole or
+countersink smaller than it (a 10 mm ball: a 5-8 mm hole) so it can't slide while
+you rotate. `--tip ball --ball-radius-mm r` records the type (once; later runs keep
+it). Digitized points are the ball centre. In a hole or countersink that is a point
+on the hole's axis; on a flat surface it is one radius off the surface (surface-normal
+compensation is not built yet). In the touch test the targets lie on the screen, so a
+target's expected tip is one radius in front of it (towards the camera, -z) and the
+errors are measured from there.
+
+Besides the pose CSV, `pivot` now saves the raw detections of every sample
+(`pivot_<probe>_<time>.json`), so the tip can be re-solved against a later map.
+Rebuilding a map that already has a tip keeps the tip (both maps are fitted onto the
+design frame, so it moves very little) and says to pivot again to be sure.
+
+Simulation (hex30 glued ~1° / 0.5 mm off, 27 poses about the ball centre, 0.15 px
+noise): with the measured map the tip is **0.03 mm** off (residual 0.13 mm); with the
+design layout, 0.71 mm off (residual 0.89 mm).
+
 ## Loose markers (reference maps)
 
 `python -m spt marker-sheets` writes `output/print/markers/loose_markers.pdf`: one size per

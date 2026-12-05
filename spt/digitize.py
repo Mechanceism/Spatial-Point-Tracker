@@ -6,6 +6,11 @@ When the last N tip positions stay within a small spread, they are averaged into
 captured point. The tip must then move away before the next capture. With known
 targets (e.g. crosshairs on a screen), each point is matched to the nearest target
 and its error is reported.
+
+The probe is a board probe or a map probe (spt.probe.ProbeTracker). For a ball tip the
+tip is the ball centre, so on a touch target it sits one radius in front of the
+surface (towards the camera, -z in the reference frame); target errors are measured
+from that expected centre.
 """
 
 from __future__ import annotations
@@ -18,8 +23,8 @@ import numpy as np
 from .boards import BoardSpec
 from .calibration import CameraCalibration
 from .detect import BoardDetector
-from .pose import Pose, estimate_pose, relative_pose
-from .probe import ProbeSpec
+from .pose import MIN_POSE_CORNERS, Pose, estimate_pose, relative_pose
+from .probe import AnyProbe, ProbeTracker
 
 
 @dataclass
@@ -69,7 +74,7 @@ class DigitizeStep:
 class DigitizeSession:
     calib: CameraCalibration
     reference: BoardSpec
-    probe: ProbeSpec
+    probe: AnyProbe
     targets: dict[str, np.ndarray] = field(default_factory=dict)
     frames_per_point: int = 15
     still_mm: float = 1.5  # RMS spread of the window that counts as held still
@@ -77,6 +82,7 @@ class DigitizeSession:
     rearm_mm: float = 10.0  # move this far from the last point before the next capture
     snap_mm: float = 15.0  # a point within this of a target is matched to it
     max_rms_px: float = 1.0
+    min_probe_points: int = MIN_POSE_CORNERS  # board corners, or marker corners for a map probe
     samples: list[tuple[int, TipSample]] = field(default_factory=list)  # (point number or 0, sample)
     points: list[CapturedPoint] = field(default_factory=list)
 
@@ -85,18 +91,22 @@ class DigitizeSession:
             raise ValueError("the probe tip is not calibrated (run pivot first)")
         self.tip_offset = np.asarray(self.probe.tip.offset, dtype=np.float64)
         self.ref_detector = BoardDetector(self.reference)
-        self.probe_detector = BoardDetector(self.probe.board)
+        self.tracker = ProbeTracker(self.probe)
+        tip = self.probe.tip
+        # Where the tip (ball centre) should be when it touches each target.
+        lift = np.array([0.0, 0.0, -tip.radius_mm]) if tip.kind == "ball" else np.zeros(3)
+        self.expected = {n: np.asarray(t, np.float64) + lift for n, t in self.targets.items()}
         self.last_detections = (None, None)
         self._window: deque[TipSample] = deque(maxlen=self.frames_per_point)
         self._armed = True
 
     def locate(self, name: str, gray: np.ndarray) -> tuple[TipSample | None, str]:
-        ref_det, probe_det = self.ref_detector.detect(gray), self.probe_detector.detect(gray)
+        ref_det, probe_det = self.ref_detector.detect(gray), self.tracker.detect(gray)
         self.last_detections = (ref_det, probe_det)
         ref = estimate_pose(self.ref_detector, ref_det, self.calib)
         if ref is None:
             return None, "reference board not found"
-        probe = estimate_pose(self.probe_detector, probe_det, self.calib)
+        probe = self.tracker.pose(probe_det, self.calib, self.min_probe_points)
         if probe is None:
             return None, "probe not found"
         for label, pose in (("reference", ref), ("probe", probe)):
@@ -140,7 +150,7 @@ class DigitizeSession:
         point = CapturedPoint(len(self.points) + 1, window)
         near = self.nearest_target(point.xyz)
         if near is not None and near[1] <= self.snap_mm:
-            point.target, point.target_xyz = near[0], self.targets[near[0]]
+            point.target, point.target_xyz = near[0], self.expected[near[0]]
         self.points.append(point)
         # Tag the window's samples (the last len(window) - 1 logged ones plus this one).
         n = len(window) - 1

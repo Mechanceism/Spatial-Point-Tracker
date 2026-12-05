@@ -181,6 +181,11 @@ class MarkerDetector:
         self._det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(MARKER_DICTIONARY), params)
 
     def detect(self, gray: np.ndarray) -> dict[int, np.ndarray]:
+        """Markers in a grayscale image; given the phone's own detections
+        (spt.detect.Observed), its markers."""
+        markers = getattr(gray, "markers", None)
+        if markers is not None:
+            return {int(i): np.asarray(c, np.float64).reshape(4, 2) for i, c in markers.items()}
         corners, ids, _ = self._det.detectMarkers(gray)
         if ids is None:
             return {}

@@ -17,9 +17,9 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   a full scan every 1 s, PC-mode dimming, battery current reporting). **0.12 installed
   2026-12-05** (heat test on it not run yet); baseline on 0.10 measured (`output\phone\heat\heat_20261205_145201_app0.10.csv`,
   ended when the battery died: the PC's USB port gives less than the phone uses).
-- Branch **`ui`** (from phone-heat, pushed, not merged): browser UI steps 1-2,
+- Branch **`ui`** (from phone-heat, pushed, not merged): browser UI steps 1-3,
   `python -m spt ui` (camera hub, live views, phone status, board screen; jobs Preview,
-  Pivot, Map probe, Digitize, Calibrate camera); docs/UI.md. 144 tests, all passing (`.venv\Scripts\python -m pytest`).
+  Pivot, Map probe, Digitize, Calibrate camera, Measure); docs/UI.md. 147 tests, all passing (`.venv\Scripts\python -m pytest`).
 - **hex30 built** by the user: template printed and checked at exactly 100 mm, glued,
   rigid wand with a **10 mm ball** (radius 5) on the axis.
 - **hex30 mapped** with the NexiGo (`output\probes\hex30.map.json`): 35 views,
@@ -45,8 +45,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 ### Next session
 
-0. UI: Preview, Pivot and Digitize tried on hardware (work); Map probe and Calibrate
-   camera not yet. Next: the Measure job (step 3b). Heat: 0.12 is installed; run `phone-heat` with defaults, then `--no-roi --camera-fps 30`.
+0. UI: Preview, Pivot and Digitize tried on hardware (work); Map probe, Calibrate camera
+   and Measure not yet. Step 4 (settings, projects, seat plate) later. Heat: 0.12 is installed; run `phone-heat` with defaults, then `--no-roi --camera-fps 30`.
 1. Touch test on the Kamvas with the ball (2026-12-05) is **not valid** (the ball slides
    on the glass; docs/PROBE.md). The seat-plate test that replaces it is parked for
    later (Phase 2 checklist).
@@ -165,8 +165,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - [ ] Body lines: traced chains of points; surfaces are built in CAD, not here
 - [ ] Scan alignment: scale / align imported 3D scans to probed points (similarity
       transform, or scaled ICP from surface touches), with leftover-error report
-- [ ] Browser UI talking to the Python service (steps 1-2 of docs/UI.md done: base,
-      Preview, Pivot, Map probe, Digitize; next: calibrate, measure jobs)
+- [x] Browser UI talking to the Python service (steps 1-3 of docs/UI.md: every live tool
+      as a job); later: settings remembered, projects, seat-plate test
 - [ ] Ball tip support (radius offset along the surface normal); done so far: tip
       type recorded at pivot, touch-test targets compared with the ball centre
 

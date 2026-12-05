@@ -24,6 +24,7 @@ from . import guided
 from .guided import GuideConfig, GuidedCalibrator
 from .phone import PhoneCamera, is_phone
 from . import paths
+from . import live_measure
 from .live_measure import LiveMeasureSession
 from .measure import PointMeasurer, Summary, summarize
 from .pdf import write_pdf
@@ -464,24 +465,8 @@ def cmd_measure_live(args: argparse.Namespace) -> int:
 
 
 def _print_live_summary(session: LiveMeasureSession, truth_mm: float) -> None:
-    st = session.stats()
-    print(f"\nLive measurement vs exact truth (corner distance {truth_mm:.2f} mm)")
-    print(f"  frames measured       {st['frames']}")
-    if "frame_rms" in st:
-        x, y, z = st["frame_rms_xyz"]
-        print(f"  single frame          RMS {st['frame_rms']:.2f} mm   (x {x:.2f}  y {y:.2f}  z {z:.2f})")
-    if "capture_rms" in st:
-        x, y, z = st["capture_rms_xyz"]
-        m = st["all_mean_error"]
-        print(f"  frame noise           {st['frame_noise']:.2f} mm   (spread of frames within one capture)")
-        print(f"  one capture ({session.frames_per_capture} fr)   RMS {st['capture_rms']:.2f} mm   (x {x:.2f}  y {y:.2f}  z {z:.2f}), "
-              f"worst {st['capture_worst']:.2f}")
-        print(f"  mean of {st['captures']} captures    error {np.linalg.norm(m):.2f} mm   (x {m[0]:+.2f}  y {m[1]:+.2f}  z {m[2]:+.2f})")
-        print("\n  capture   error mm   frame noise mm   camera mm")
-        for c in session.captures:
-            err = np.linalg.norm(c.mean - session.truth)
-            dist = np.mean([r.camera_distance_mm for r in c.results])
-            print(f"  {c.number:7d}   {err:8.2f}   {c.frame_spread:14.2f}   {dist:9.0f}")
+    print()
+    print("\n".join(live_measure.summary_lines(session, truth_mm)))
 
 
 def cmd_probe_image(args: argparse.Namespace) -> int:
@@ -1078,7 +1063,7 @@ def _mean_or_none(values) -> float | None:
 def cmd_measure_multi(args: argparse.Namespace) -> int:
     """Live measurement with several cameras at once (phone lenses and/or webcams), each
     measuring the target in the reference frame, fused, against the exact truth."""
-    from .multi import FusedMeasurer, compare
+    from .multi import FusedMeasurer, compare, summary_lines, write_frames_csv
     from .phone import PhoneMulti
 
     calibs, labels = {}, {}
@@ -1253,38 +1238,15 @@ def cmd_measure_multi(args: argparse.Namespace) -> int:
         print("cancelled, nothing saved")
         return 1
 
-    # per-frame CSV: every lens's point and the fused one
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(csv_path, "w", newline="") as f:
-        wr = csv.writer(f)
-        wr.writerow(["frame", "capture", "camera", "x", "y", "z", "err_x", "err_y", "err_z", "fit_rms_px"])
-        for cap, res in session.frames:
-            for cam, pt in [("fused", res.point), *res.points.items()]:
-                e = pt - truth
-                wr.writerow([res.name, cap, cam, *np.round(pt, 4), *np.round(e, 4),
-                             "" if cam == "fused" else round(res.rms_px[cam], 3)])
+    write_frames_csv(session, truth, csv_path)
     if not session.captures:
         print("no captures")
         return 1
-    cmp = compare(session.captures, truth, lenses, fused.weights)
-    print(f"\nMulti-lens measurement vs exact truth ({scene.known_mm():.2f} mm), {len(session.captures)} captures "
-          f"of {args.frames} frame groups, weighting '{args.weighting}'"
-          + (f"; phone groups complete {multi.complete}, partial {multi.partial}" if multi else ""))
-    names = {"fused": f"fused ({args.weighting})", "equal": "equal weights"}
-    for lens in lenses:
-        names[lens] = labels[lens][:22]
-    print(f"  {'':22} {'capture RMS':>11}   {'x':>5} {'y':>5} {'z':>5}   captures")
-    for key in [*lenses, "equal", "fused"]:
-        if key in cmp["rms"]:
-            x, y, z = cmp["rms_xyz"][key]
-            print(f"  {names[key]:22} {cmp['rms'][key]:9.2f} mm   {x:5.2f} {y:5.2f} {z:5.2f}   {cmp['n'][key]}")
-    if cmp["corr"]:
-        print("  error correlation between lenses across captures (x, y, z): "
-              + "   ".join(f"{k} " + "/".join(f"{v:+.2f}" for v in vals) for k, vals in cmp["corr"].items()))
-    print(f"  capture   " + "  ".join(f"{names[k][:12]:>12}" for k in [*lenses, "fused"]))
-    for row in cmp["rows"]:
-        print(f"  {row['capture']:7d}   " + "  ".join(
-            f"{np.linalg.norm(row[k]):12.2f}" if k in row else f"{'-':>12}" for k in [*lenses, "fused"]))
+    title = (f"Multi-lens measurement vs exact truth ({scene.known_mm():.2f} mm), {len(session.captures)} captures "
+             f"of {args.frames} frame groups, weighting '{args.weighting}'"
+             + (f"; phone groups complete {multi.complete}, partial {multi.partial}" if multi else ""))
+    print()
+    print("\n".join(summary_lines(session.captures, truth, lenses, labels, fused.weights, args.weighting, title)))
     print(f"  frame groups {groups}; per lens, frames with no result and why:")
     for lens in lenses:
         why = ", ".join(f"{k} {v}" for k, v in missing[lens].most_common(4)) or "-"

@@ -1,7 +1,7 @@
 # Browser UI
 
-Status: **steps 1 and 2 done** (base, Preview, Pivot, Map probe, Digitize); **step 3**:
-Calibrate camera done, Measure to come.
+Status: **steps 1-3 done**: base, Preview, Pivot, Map probe, Digitize, Calibrate camera,
+Measure. Step 4 (settings, projects, seat plate) is for later.
 
 ## Using it
 
@@ -55,7 +55,12 @@ board screen.
   to `old/`, saves the raw frames / detections under `captures/calib_live/`, and the
   open camera uses the new calibration at once. Stop on a phone lens puts its focus
   back where its old calibration holds.
-- Measure is listed as "coming".
+- **Measure (test)** uses every open calibrated camera against the exact truth of the
+  board screen's `measure` scene: one camera is `measure-live`, several are
+  `measure-multi` (fused; a frame group is taken when every camera has a new frame, so
+  the slowest sets the pace). Hold still to collect a capture (beep, errors in the
+  log), then move or turn the screen. Save writes the per-frame CSV
+  (`output/measurements/measure_live/` or `measure_multi/`) and the summary to the log.
 - **Live views:** click one to make it full width; "mirror" flips it like a selfie
   (webcams start mirrored, phone lenses not; remembered per camera).
 
@@ -79,9 +84,10 @@ The server listens on 127.0.0.1 only. On top of that:
 | `spt/ui/hub.py` | Camera hub: opens cameras, one reader thread each, live-view JPEGs, log |
 | `spt/ui/jobs.py` | Job base class (option fields for the page's form, action buttons), Preview, Pivot, Map probe, Digitize |
 | `spt/pivot_session.py` | The live pivot (sampling, lifted ball, solving, drawing, saving), shared with `pivot` |
+| `spt/live_measure.py`, `spt/multi.py` | Live measuring and fusion, with the CSV and summaries shared by `measure-live` / `measure-multi` and the job |
 | `spt/guided.py` | Guided calibration, with its drawing, report and saving shared by `calibrate-live` and the job |
 | `spt/probemap.py`, `spt/digitize.py` | Map-probe and digitize sessions, with their drawing, hints and saving shared by the commands and the jobs |
-| `tests/test_ui_jobs.py` | Map probe, Digitize and Calibrate jobs with synthetic frames (and a fake phone) |
+| `tests/test_ui_jobs.py` | Map probe, Digitize, Calibrate and Measure jobs with synthetic frames (and a fake phone) |
 | `spt/ui/screen.py` | Board screen: the persistent fullscreen window thread |
 | `spt/ui/static/` | The page: `index.html`, `app.js`, `style.css` |
 | `tests/test_ui.py` | Fake camera with synthetic boards; hub, Preview, server checks, MJPEG, SSE |

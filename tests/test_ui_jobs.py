@@ -45,7 +45,7 @@ def out(tmp_path, monkeypatch):
 
 
 def test_all_jobs_listed_with_their_fields(out):
-    assert set(JOBS) == {"preview", "pivot", "map-probe", "digitize", "calibrate"}
+    assert set(JOBS) == {"preview", "pivot", "map-probe", "digitize", "calibrate", "measure"}
     assert [f["name"] for f in MapProbeJob.fields()][0] == "camera"
     assert DigitizeJob.actions == [{"name": "undo", "label": "Undo last point"}]
 
@@ -222,3 +222,74 @@ def test_calibrate_job_phone_focuses_on_the_board_first(out, calib_photos, monke
     assert job.phase == "capture" and any("focus locked" in line for line in hub.lines)
     assert job.finish(save=False) == ["cancelled, nothing saved"]
     assert calls[-2:] == [("detector", 10.0), ("focus", 2.77)]  # back to its calibration's focus
+
+
+# -- Measure -------------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def measure_photos():
+    from test_live_measure import photo
+    return [photo(15, 0, 420), photo(-15, 10, 450)]
+
+
+def _measure_job(out, sources, **options):
+    from test_live_measure import SCENE as MEASURE_SCENE
+
+    from spt.ui.jobs import MeasureJob
+    scene_file = out / "scenes" / "scene_measure.json"
+    MEASURE_SCENE.save(scene_file)
+    assert MeasureJob.fields()[0]["default"] == str(scene_file)
+    hub = FakeHub(sources)
+    job = MeasureJob(options)
+    job.start(hub)
+    return job, hub
+
+
+def test_measure_job_one_camera_captures_and_saves(out, measure_photos):
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+    src = source("cam", calib)
+    src.size = SIZE
+    job, hub = _measure_job(out, [src], frames=5)
+    assert job.session.frames_per_capture == 5
+    for img in measure_photos:
+        for n in range(8):
+            job.process(src, n, img)
+    st = job.state()
+    assert st["numbers"]["captures"].startswith("2,")
+    assert sum(line.startswith("capture ") for line in hub.lines) == 2
+    view = np.zeros((300, 400, 3), np.uint8)
+    job.draw(src, view, 0.25)
+    assert view.any()
+    lines = job.finish(save=True)
+    assert lines[0].startswith("Live measurement vs exact truth")
+    assert job.csv_path.parent.name == "measure_live" and job.csv_path.exists()
+
+
+def test_measure_job_fuses_several_cameras_frame_groups(out, measure_photos):
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+    a, b = source("a", calib), source("b", calib)
+    a.size = b.size = SIZE
+    job, hub = _measure_job(out, [a, b, source("plain", None)])
+    assert job.keys == ["a", "b"] and job.session.frames_per_capture == 8
+    job.process(a, 1, measure_photos[0])
+    job.process(a, 2, measure_photos[0])
+    assert job.groups == 0  # waits for b's next frame
+    assert job.state()["hint"].startswith("waiting for Fake b")
+    for img in measure_photos:
+        for n in range(11):
+            job.process(a, n, img)
+            job.process(b, n, img)
+    assert job.groups >= 22 and len(job.session.captures) == 2
+    st = job.state()
+    assert "Fake a" in st["numbers"] and "Fake b" in st["numbers"]
+    lines = job.finish(save=True)
+    assert any(line.startswith("Per camera") for line in lines)
+    assert job.csv_path.parent.name == "measure_multi"
+
+
+def test_measure_job_checks_the_camera_size(out):
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+    src = source("cam", calib)
+    src.size = (640, 480)
+    with pytest.raises(ValueError, match="its calibration is for"):
+        _measure_job(out, [src])

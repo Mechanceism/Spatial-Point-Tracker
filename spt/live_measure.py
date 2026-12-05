@@ -127,3 +127,28 @@ class LiveMeasureSession:
             out["frame_noise"] = float(np.sqrt(np.mean([c.frame_spread**2 for c in self.captures])))
             out["all_mean_error"] = cerr.mean(axis=0)
         return out
+
+
+def summary_lines(session: LiveMeasureSession, truth_mm: float) -> list[str]:
+    """The live measurement against the exact truth: single frames, frame noise,
+    captures and their mean (as `measure-live` prints it)."""
+    st = session.stats()
+    lines = [f"Live measurement vs exact truth (corner distance {truth_mm:.2f} mm)",
+             f"  frames measured       {st['frames']}"]
+    if "frame_rms" in st:
+        x, y, z = st["frame_rms_xyz"]
+        lines.append(f"  single frame          RMS {st['frame_rms']:.2f} mm   (x {x:.2f}  y {y:.2f}  z {z:.2f})")
+    if "capture_rms" in st:
+        x, y, z = st["capture_rms_xyz"]
+        m = st["all_mean_error"]
+        lines += [f"  frame noise           {st['frame_noise']:.2f} mm   (spread of frames within one capture)",
+                  f"  one capture ({session.frames_per_capture} fr)   RMS {st['capture_rms']:.2f} mm   "
+                  f"(x {x:.2f}  y {y:.2f}  z {z:.2f}), worst {st['capture_worst']:.2f}",
+                  f"  mean of {st['captures']} captures    error {np.linalg.norm(m):.2f} mm   "
+                  f"(x {m[0]:+.2f}  y {m[1]:+.2f}  z {m[2]:+.2f})",
+                  "", "  capture   error mm   frame noise mm   camera mm"]
+        for c in session.captures:
+            err = np.linalg.norm(c.mean - session.truth)
+            dist = np.mean([r.camera_distance_mm for r in c.results])
+            lines.append(f"  {c.number:7d}   {err:8.2f}   {c.frame_spread:14.2f}   {dist:9.0f}")
+    return lines

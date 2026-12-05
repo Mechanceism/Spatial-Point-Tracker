@@ -23,12 +23,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .. import digitize, guided, paths, probemap
+from .. import digitize, guided, live_measure, multi, paths, probemap
 from ..boards import BOARDS, REFERENCE
 from ..detect import BoardDetector
 from ..calibration import CameraCalibration
 from ..display import Scene
 from ..markermap import MarkerDetector, MarkerMap
+from ..measure import PointMeasurer
 from ..pivot_session import PivotCam, PivotConfig, PivotSession
 from ..prism import DESIGNS
 from ..probe import load_probe
@@ -618,4 +619,155 @@ class CalibrateJob(Job):
             self.hub.log(f"calibrate: restoring the phone: {e}")
 
 
-JOBS = {j.name: j for j in (PreviewJob, PivotJob, MapProbeJob, DigitizeJob, CalibrateJob)}
+MEASURE_COLORS = {"captured": (0, 220, 0), "collecting": (0, 220, 255), "none": (0, 0, 200), "move": (255, 160, 0)}
+MEASURE_HINTS = {"none": "show both boards to the camera(s)", "moving": "hold still to capture",
+                 "collecting": "hold still...", "move": "move or turn the screen for the next capture"}
+
+
+class MeasureJob(Job):
+    """Measurement test against the exact truth of the board screen's `measure` layout
+    (like measure-live, or measure-multi with several cameras): the target corner in
+    the reference frame, fused over every open calibrated camera. A frame group is
+    taken when every camera has a new frame; holding still collects a capture."""
+
+    name = "measure"
+    title = "Measure (test)"
+
+    @classmethod
+    def fields(cls) -> list[dict]:
+        scenes = [[str(p), p.name] for p in list_scenes()]
+        default = next((v for v, _ in scenes if Path(v).name == "scene_measure.json"), scenes[0][0] if scenes else None)
+        return [
+            {"name": "scene", "label": "board screen scene", "type": "select", "default": default, "choices": scenes},
+            {"name": "frames", "label": "frames per capture", "type": "number", "default": "", "step": 1,
+             "placeholder": "15 (one camera), 8 (several)"},
+            {"name": "weighting", "label": "fusion weighting", "type": "select", "default": "cov",
+             "choices": [["cov", "uncertainty (cov)"], ["fx2", "focal length squared"], ["equal", "equal"]]},
+            {"name": "floor_mm", "label": "error floor (mm)", "type": "number", "default": 0.25, "step": 0.05},
+            {"name": "max_rms", "label": "max fit error (px)", "type": "number", "default": 1.0, "step": 0.1},
+        ]
+
+    def start(self, hub) -> None:
+        super().start(hub)
+        o = self.options
+        if not o.get("scene"):
+            raise ValueError("no scene: show the boards with the measure layout first")
+        self.scene = Scene.load(o["scene"])
+        ref_b, tgt_b = self.scene.board("reference"), self.scene.board("target")
+        if ref_b is None or tgt_b is None:
+            raise ValueError("the scene must show both boards (layout measure)")
+        sources = [s for s in hub.sources.values() if s.calib is not None]
+        if not sources:
+            raise ValueError("open a calibrated camera first (pick a calibration, then Open)")
+        for s in sources:  # the phone reports its stream size, a webcam its frame size
+            if s.size != (0, 0) and tuple(s.size) != tuple(s.calib.image_size) and not s.phone:
+                raise ValueError(f"{s.label} gives {s.size[0]}x{s.size[1]}, its calibration is for "
+                                 f"{s.calib.image_size[0]}x{s.calib.image_size[1]}")
+        self.keys = [s.key for s in sources]
+        self.labels = {s.key: s.label for s in sources}
+        frames = _num(o, "frames", int) if o.get("frames") not in (None, "") else (15 if len(sources) == 1 else 8)
+        self.weighting = o.get("weighting") or "cov"
+        measurers = {s.key: PointMeasurer(s.calib, ref_b.spec, tgt_b.spec, max_rms_px=_num(o, "max_rms"))
+                     for s in sources}
+        self.fused = multi.FusedMeasurer(measurers, anchor=self.keys, weighting=self.weighting,
+                                         floor_mm=_num(o, "floor_mm"))
+        self.truth = self.scene.truth()
+        self.session = live_measure.LiveMeasureSession(self.fused, self.truth, frames_per_capture=frames)
+        self.latest: dict = {}
+        self.fresh: set = set()
+        self.groups = 0
+        self.step = live_measure.LiveStep("none")
+        self.message, self.message_until = "", 0.0
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        kind = "measure_live" if len(sources) == 1 else "measure_multi"
+        self.csv_path = paths.measurement(kind, f"{kind}_{stamp}.csv")
+        hub.log(f"measure: {' + '.join(self.labels.values())}, truth {self.scene.known_mm():.2f} mm, "
+                f"{frames} frames per capture" + (f", weighting {self.weighting}" if len(sources) > 1 else ""))
+
+    def process(self, source, number: int, data) -> None:
+        if source.key not in self.labels:
+            return
+        with self.lock:
+            self.latest[source.key] = data
+            self.fresh.add(source.key)
+            if len(self.fresh) < len(self.keys):  # wait for every camera's next frame
+                return
+            self.fresh.clear()
+            self.groups += 1
+            step = self.session.update(f"g{self.groups}", dict(self.latest))
+            self.step = step
+            if step.state == "captured":
+                c = step.capture
+                parts = [f"{'fused ' if len(self.keys) > 1 else ''}{np.linalg.norm(c.mean - self.truth):.2f}"]
+                if len(self.keys) > 1:
+                    for k in self.keys:
+                        pts = [r.points[k] for r in c.results if k in r.points]
+                        if pts:
+                            parts.append(f"{self.labels[k]} {np.linalg.norm(np.mean(pts, axis=0) - self.truth):.2f}")
+                text = f"capture {c.number}: error mm " + "  ".join(parts)
+                self.message, self.message_until = text, time.perf_counter() + 3.0
+                self.hub.log(text)
+                self.hub.beep(1400, 70)
+
+    def draw(self, source, view: np.ndarray, scale: float) -> None:
+        if source.key not in self.labels:
+            return
+        with self.lock:
+            dets, step = self.fused.measurers[source.key].last_detections, self.step
+        h, w = view.shape[:2]
+        dot = max(2, w // 480)
+        for det, color in zip(dets, ((0, 255, 0), (255, 200, 0))):
+            if det is not None:
+                for x, y in det.corners:
+                    cv2.circle(view, (round(x * scale), round(y * scale)), dot, color, -1, cv2.LINE_AA)
+        color = MEASURE_COLORS.get(step.state)
+        if color:
+            thick = max(4, w // 100)
+            cv2.rectangle(view, (0, 0), (w - 1, h - 1), color, thick)
+            if step.state == "collecting":
+                cv2.rectangle(view, (0, h - thick * 2), (round(w * step.progress), h), color, -1)
+
+    def state(self) -> dict:
+        with self.lock:
+            step, truth = self.step, self.truth
+            hint = self.message if time.perf_counter() < self.message_until else MEASURE_HINTS.get(step.state, "")
+            missing = [self.labels[k] for k in self.keys if k not in self.fresh] if self.fresh else []
+            if step.state == "none" and missing and len(self.keys) > 1:
+                hint = f"waiting for {', '.join(missing)}"
+            numbers = {}
+            r = step.result
+            if r is not None:
+                e = r.point - truth
+                numbers["this frame"] = (f"error {np.linalg.norm(e):.2f} mm (x {e[0]:+.2f} y {e[1]:+.2f} z {e[2]:+.2f}), "
+                                         f"camera {r.camera_distance_mm:.0f} mm away")
+                if len(self.keys) > 1:
+                    for k, pt in r.points.items():
+                        numbers[self.labels[k]] = f"{np.linalg.norm(pt - truth):.2f} mm ({r.rms_px[k]:.2f} px)"
+                    for k, why in r.reasons.items():
+                        numbers[self.labels[k]] = f"no result: {why}"
+            else:
+                numbers["this frame"] = step.reason or "-"
+            st = self.session.stats()
+            numbers["captures"] = f"{st['captures']}, frames {st['frames']}"
+            if "capture_rms" in st:
+                numbers["capture error RMS"] = (f"{st['capture_rms']:.2f} mm, mean of captures "
+                                                f"{np.linalg.norm(st['all_mean_error']):.2f} mm")
+        return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers,
+                "done": st["captures"] >= 5}
+
+    def finish(self, save: bool) -> list[str]:
+        if not save:
+            return ["cancelled, nothing saved"]
+        with self.lock:
+            multi.write_frames_csv(self.session, self.truth, self.csv_path)
+            lines = live_measure.summary_lines(self.session, self.scene.known_mm())
+            if len(self.keys) > 1 and self.session.captures:
+                title = (f"Per camera ({len(self.session.captures)} captures of "
+                         f"{self.session.frames_per_capture} frame groups, weighting '{self.weighting}')")
+                lines += [""] + multi.summary_lines(self.session.captures, self.truth, self.keys, self.labels,
+                                                    self.fused.weights, self.weighting, title)
+        lines.append(f"wrote {self.csv_path}")
+        return lines
+
+
+JOBS = {j.name: j for j in (PreviewJob, PivotJob, MapProbeJob, DigitizeJob, CalibrateJob, MeasureJob)}

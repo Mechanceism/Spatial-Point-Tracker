@@ -18,7 +18,9 @@ Weights (``weighting``):
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
@@ -145,3 +147,39 @@ def compare(captures, truth: np.ndarray, cameras: list[str], weights: dict[str, 
                 ]
     out["corr"] = corr
     return out
+
+
+def write_frames_csv(session, truth: np.ndarray, path) -> None:
+    """Every frame group: the fused point and each camera's, with errors against the truth."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="") as f:
+        wr = csv.writer(f)
+        wr.writerow(["frame", "capture", "camera", "x", "y", "z", "err_x", "err_y", "err_z", "fit_rms_px"])
+        for cap, res in session.frames:
+            for cam, pt in [("fused", res.point), *res.points.items()]:
+                e = pt - truth
+                wr.writerow([res.name, cap, cam, *np.round(pt, 4), *np.round(e, 4),
+                             "" if cam == "fused" else round(res.rms_px[cam], 3)])
+
+
+def summary_lines(captures, truth: np.ndarray, cameras: list[str], labels: dict[str, str],
+                  weights: dict[str, float], weighting: str, title: str) -> list[str]:
+    """Capture RMS per camera, equal weights and fused; error correlation; per capture."""
+    cmp = compare(captures, truth, cameras, weights)
+    names = {"fused": f"fused ({weighting})", "equal": "equal weights"}
+    for cam in cameras:
+        names[cam] = labels[cam][:22]
+    lines = [title, f"  {'':22} {'capture RMS':>11}   {'x':>5} {'y':>5} {'z':>5}   captures"]
+    for key in [*cameras, "equal", "fused"]:
+        if key in cmp["rms"]:
+            x, y, z = cmp["rms_xyz"][key]
+            lines.append(f"  {names[key]:22} {cmp['rms'][key]:9.2f} mm   {x:5.2f} {y:5.2f} {z:5.2f}   {cmp['n'][key]}")
+    if cmp["corr"]:
+        lines.append("  error correlation between lenses across captures (x, y, z): "
+                     + "   ".join(f"{k} " + "/".join(f"{v:+.2f}" for v in vals) for k, vals in cmp["corr"].items()))
+    lines.append("  capture   " + "  ".join(f"{names[k][:12]:>12}" for k in [*cameras, "fused"]))
+    for row in cmp["rows"]:
+        lines.append(f"  {row['capture']:7d}   " + "  ".join(
+            f"{np.linalg.norm(row[k]):12.2f}" if k in row else f"{'-':>12}" for k in [*cameras, "fused"]))
+    return lines

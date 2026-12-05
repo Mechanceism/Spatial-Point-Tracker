@@ -233,8 +233,7 @@ def test_open_camera_run_preview_and_watch(server):
     assert opts["monitors"][0]["index"] == 3
     assert "touch" in opts["layouts"]
     jobs = {j["name"]: j for j in opts["jobs"]}
-    assert all(jobs[n]["ready"] for n in ("preview", "pivot", "map-probe", "digitize", "calibrate"))
-    assert not jobs["measure"]["ready"]
+    assert all(j["ready"] for j in jobs.values()) and "measure" in jobs
     assert "probe" in [f["name"] for f in jobs["pivot"]["fields"]]
 
     status, _, body = request(server, "POST", "/api/camera/open", {"camera": "nexigo"})

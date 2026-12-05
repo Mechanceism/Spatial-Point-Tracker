@@ -400,8 +400,8 @@ def test_project_commands(server, tmp_path, monkeypatch):
                               {"csv": "name,group,x,y,z\norigin,datum,0,0,0\nfront,datum,,,\nleft,datum,,,\n"})
     assert json.loads(body)["added"] == ["origin", "front", "left"]
     request(server, "POST", "/api/project/add", {"name": "hp", "group": "front left"})
-    request(server, "POST", "/api/project/add", {})  # no name: P1
-    request(server, "POST", "/api/project/remove", {"name": "P1"})
+    status, _, body = request(server, "POST", "/api/project/add", {})  # the page's Add point: needs Digitize
+    assert status == 400 and b"start Digitize" in body
     request(server, "POST", "/api/project/rename", {"name": "hp", "new": "fl_upper"})
     request(server, "POST", "/api/project/select", {"name": "fl_upper"})
     assert request(server, "POST", "/api/project/visible", {"name": "front", "visible": False})[0] == 200

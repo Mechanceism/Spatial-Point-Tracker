@@ -59,11 +59,17 @@ board screen.
   and the numbers list the faces and neighbour pairs still short. Save (green when
   there are enough views) builds `output/probes/<design>.map.json` like `map-probe`;
   a tip already pivoted in that file is kept (pivot again to be sure).
-- **Digitize** (one camera): probe (the list says each probe's tip), the board screen's
-  scene for touch targets or none for a printed board, frames per point. Touch a point
-  and hold still; each point is saved as it is captured
-  (`output/measurements/points/points_<time>.csv` + `_frames.csv`). **Undo last point**
-  removes a bad touch. Save or Stop ends it with the summary in the log.
+- **Digitize** (one camera): probe (the list says each probe's tip), the reference
+  board, frames per point, measure from. **Reference board: automatic** (default) uses
+  the board screen's board when the screen is showing (its real square size: the
+  `measure` layout's are 24.48 mm at pitch 0.153, not the printed 30 mm), else the
+  printed one; or pick printed, or a layout. The log says the square size used. **The
+  size must be right**: a wrong size makes every point move as the camera moves. Touch a
+  point and hold still, or press **Add point here** (also the Project panel's **Add
+  point**) to record a new point where the tip is now; each point is saved as it is
+  captured (`output/measurements/points/points_<time>.csv` + `_frames.csv`, or the
+  project's folder). **Undo last point** removes a bad touch. Finish or Stop ends it
+  with the summary in the log.
 - **Calibrate camera** (any open camera, with or without a calibration): the board
   shown with (the `calib` scene sets the square size; or a printed board), goals and
   lens model. Move the reference board around the view and hold still; views are

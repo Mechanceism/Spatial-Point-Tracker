@@ -114,6 +114,7 @@ class CameraHub:
         self.beep = beep or (lambda freq, ms: None)
         self.sources: dict[str, Source] = {}
         self.job = None  # spt.ui.jobs.Job
+        self.screen_state: Callable[[], dict | None] = lambda: None  # what the board screen shows
         self.overlay = {"points": True, "tip": True}  # what jobs draw on the views (the page's eyes)
         self.idle_job: Callable | None = None  # makes the job run when no other does (Preview)
         self.project = None  # spt.project.Project: Digitize captures into it when open

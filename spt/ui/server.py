@@ -67,6 +67,8 @@ class UIServer:
         self.hub = hub
         self.settings = settings or Settings()
         self.screen = screen
+        if screen is not None:
+            hub.screen_state = screen.state
         self.token = token or secrets.token_urlsafe(24)
         self.webcams = webcams
         self.stopping = threading.Event()
@@ -257,8 +259,14 @@ class UIServer:
             return {"added": added}
         if what == "add":
             name = body.get("name")
-            p.add_point(name if isinstance(name, str) else None, str(body.get("group") or ""))
-            return {}
+            if isinstance(name, str) and name.strip():  # a named point to capture later (API, lists)
+                p.add_point(name, str(body.get("group") or ""))
+                return {}
+            # The page's Add point: a new point where the wand's tip is now.
+            job = hub.job
+            if job is None or not hasattr(job, "add_here") or getattr(job, "project", None) is not p:
+                raise ApiError(400, "start Digitize: Add point records where the wand's tip is")
+            return {"lines": job.add_here()}
         if what == "remove":
             p.remove_point(_text_arg(body, "name"))
             return {}

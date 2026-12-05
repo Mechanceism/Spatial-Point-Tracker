@@ -173,6 +173,24 @@ class DigitizeSession:
         self._armed = False
         return DigitizeStep("captured", sample, progress=1.0, point=point, nearest=nearest)
 
+    def capture_now(self) -> CapturedPoint | None:
+        """Capture the tip where it is now, without waiting to hold still: the average of
+        the frames since it last moved (up to frames_per_point). None if the tip isn't
+        located in the latest frame."""
+        window = list(self._window)
+        if not window:
+            return None
+        point = CapturedPoint(len(self.points) + 1, window)
+        near = self.nearest_target(point.xyz)
+        if near is not None and near[1] <= self.snap_mm:
+            point.target, point.target_xyz = near[0], self.expected[near[0]]
+        self.points.append(point)
+        used = {id(s) for s in window}
+        self.samples = [(point.number if id(s) in used else n, s) for n, s in self.samples]
+        self._window.clear()
+        self._armed = False
+        return point
+
     def undo(self) -> CapturedPoint | None:
         """Drop the last captured point (a bad touch). Its frames stay in the raw log,
         untagged, and capturing is re-armed."""

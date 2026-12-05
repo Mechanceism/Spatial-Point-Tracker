@@ -660,7 +660,7 @@ function wireProject() {
   $("point-remove").onclick = (ev) => {
     const name = current();
     if (!name) return log("pick a point in the list first");
-    if (confirm(`Remove ${name} and its captures from the project?`)) busy(ev.target, () => post("/api/project/remove", { name }));
+    busy(ev.target, () => post("/api/project/remove", { name }));
   };
 }
 

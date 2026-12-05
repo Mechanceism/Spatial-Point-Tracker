@@ -48,7 +48,7 @@ def out(tmp_path, monkeypatch):
 def test_all_jobs_listed_with_their_fields(out):
     assert set(JOBS) == {"preview", "pivot", "map-probe", "digitize", "calibrate", "measure"}
     assert [f["name"] for f in MapProbeJob.fields()][0] == "camera"
-    assert DigitizeJob.actions == [{"name": "undo", "label": "Undo last point"}]
+    assert [a["name"] for a in DigitizeJob.actions] == ["add", "undo"]
 
 
 def test_pivot_tip_choice_says_what_the_file_has(out):
@@ -112,7 +112,7 @@ def test_digitize_job_captures_saves_as_it_goes_and_undoes(out):
     for n in range(8):
         job.process(src, n, img)
     st = job.state()
-    assert name in st["numbers"] and st["actions"][0]["name"] == "undo"
+    assert name in st["numbers"] and [a["name"] for a in st["actions"]] == ["add", "undo"]
     assert any(line.startswith("captured") for line in hub.lines)
     rows = job.points_csv.read_text().splitlines()
     assert len(rows) == 2  # header + the point, written as it was captured
@@ -488,3 +488,65 @@ def test_digitize_can_measure_from_the_camera_without_the_board(out):
     view = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
     preview.draw(hub.sources["cam"], view, 1.0)
     assert np.all(view == digitize.POINT_COLOR, axis=2).sum() > 20
+
+
+def test_add_point_here_records_where_the_tip_is_now(out):
+    from synth import look_at, render
+
+    from spt.project import Project
+
+    probe_file = out / "probes" / "s23.probe.json"
+    probe = calibrated_probe()
+    probe.save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    project = Project.create("here", out / "projects")
+    project.import_csv("name\nwaiting\n")  # a listed point waits: Add point still makes a new one
+    hub.project = project
+    job = DigitizeJob({"probe": str(probe_file), "frames": 15})
+    job.start(hub)
+    _, target = next(iter(SCENE.target_points().items()))
+    img = photo_touching(target)
+    for n in range(3):  # seen, not held long enough to capture by itself
+        job.process(hub.sources["cam"], n, img)
+    assert project.point("waiting").captures == []
+    lines = job.action("add")
+    assert lines[0].startswith("captured P1") and len(project.point("P1").captures) == 1
+    assert project.point("P1").captures[0].frames == 3 and project.point("waiting").captures == []
+    # Without the board, measuring from the board can't place it: refused, nothing added.
+    R, t = look_at(np.zeros(3), 10, -10, 480)
+    job.process(hub.sources["cam"], 10, render([(probe.board, R, t)], px_per_mm=10))
+    with pytest.raises(ValueError, match="reference board isn't in view"):
+        job.action("add")
+    assert [p.name for p in project.points] == ["waiting", "P1"]
+    # Measuring from the camera, no board is needed.
+    cam_project = Project.create("here cam", out / "projects")
+    hub.project = cam_project
+    cam_job = DigitizeJob({"probe": str(probe_file), "measure_from": "camera"})
+    cam_job.start(hub)
+    cam_job.process(hub.sources["cam"], 11, render([(probe.board, R, t)], px_per_mm=10))
+    cam_job.action("add")
+    assert cam_project.point("P1").captures[0].frame == "camera: Fake cam"
+
+
+def test_digitize_uses_the_board_screens_real_board_size(out, tmp_path):
+    from spt.display import make_scene
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    scene_file = tmp_path / "scene_measure.json"
+    scene = make_scene(1920, 1080, 0.153, "measure")
+    scene.save(scene_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    hub.screen_state = lambda: {"layout": "measure", "scene": str(scene_file)}
+    job = DigitizeJob({"probe": str(probe_file)})  # automatic (also what older settings had)
+    job.start(hub)
+    real = scene.board("reference").spec.square_mm
+    assert job.session.reference.square_mm == pytest.approx(real) and abs(real - 30.0) > 1
+    printed = DigitizeJob({"probe": str(probe_file), "scene": "printed"})
+    printed.start(hub)
+    assert printed.session.reference.square_mm == pytest.approx(30.0)
+    assert any("printed board's size is used" in line for line in hub.lines)
+    hub.screen_state = lambda: None  # nothing shown: the printed board
+    job = DigitizeJob({"probe": str(probe_file)})
+    job.start(hub)
+    assert job.session.reference.square_mm == pytest.approx(30.0)

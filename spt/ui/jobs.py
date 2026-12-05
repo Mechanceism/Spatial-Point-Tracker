@@ -402,19 +402,20 @@ class DigitizeJob(Job):
     save_label = "Finish"
     description = ("Measure points: touch a point with the wand's tip and hold still. Points go into "
                    "the open project (or a points file). The view shows the tip and the points.")
-    actions = [{"name": "undo", "label": "Undo last point"}]
+    actions = [{"name": "add", "label": "Add point here"}, {"name": "undo", "label": "Undo last point"}]
 
     @classmethod
     def fields(cls) -> list[dict]:
         probes, tips = probe_choices()
         probes = [[p, f"{t} - {tips[p]}"] for p, t in probes]
-        scenes = [[str(p), f"{p.name} (touch targets)"] for p in list_scenes()]
+        scenes = [[str(p), f"board screen: {p.stem.removeprefix('scene_')} layout"] for p in list_scenes()]
         return [
             camera_field(),
             {"name": "probe", "label": "probe", "type": "select", "choices": probes,
              "default": probes[0][0] if probes else None},
-            {"name": "scene", "label": "board screen scene", "type": "select", "default": "",
-             "choices": [["", "none (printed reference board)"]] + scenes},
+            {"name": "scene", "label": "reference board", "type": "select", "default": "",
+             "choices": [["", "automatic: the board screen's when it is showing, else printed"],
+                         ["printed", "printed (30 mm squares, or the size below)"]] + scenes},
             {"name": "ref_square_mm", "label": "reference square (mm)", "type": "number", "default": "", "step": 0.001,
              "placeholder": "from the scene / nominal"},
             {"name": "frames", "label": "frames per point", "type": "number", "default": 15, "step": 1},
@@ -433,8 +434,18 @@ class DigitizeJob(Job):
         self.src = pick_source(hub, o.get("camera"))
         ref_square = float(o["ref_square_mm"]) if o.get("ref_square_mm") not in (None, "") else None
         targets = {}
-        if o.get("scene"):
-            scene = Scene.load(o["scene"])
+        # The board's real size matters: a board screen layout's squares are not the printed
+        # board's 30 mm, and a wrong size moves every point as the camera moves.
+        shown = getattr(hub, "screen_state", lambda: None)()
+        scene_file = o.get("scene") or ""
+        if scene_file == "" and not self.camera_frame and shown and shown.get("scene"):
+            scene_file = shown["scene"]
+            hub.log(f"digitize: the board screen shows '{shown['layout']}': using its reference board")
+        elif scene_file == "printed" and shown and not self.camera_frame:
+            hub.log(f"digitize: the board screen is showing '{shown['layout']}', but the printed board's size "
+                    "is used: if the board in view is the screen's, pick 'automatic'")
+        if scene_file not in ("", "printed"):
+            scene = Scene.load(scene_file)
             ref_b = scene.board("reference")
             if ref_b is None:
                 raise ValueError("the scene has no reference board")
@@ -444,6 +455,8 @@ class DigitizeJob(Job):
                                                 frames_per_point=_num(o, "frames", int),
                                                 camera_frame=self.camera_frame)
         self.base = f"camera: {self.src.label}" if self.camera_frame else "reference"
+        if not self.camera_frame:
+            hub.log(f"digitize: reference board squares {self.session.reference.square_mm:.3f} mm")
         stamp = time.strftime("%Y%m%d_%H%M%S")
         # With a project open, captures go into it (named by its current point) and the
         # session's raw logs into its folder.
@@ -545,7 +558,33 @@ class DigitizeJob(Job):
         return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers, "done": False,
                 "actions": self.actions}
 
+    def add_here(self) -> list[str]:
+        """Add a new point where the wand's tip is now (no holding still needed)."""
+        with self.lock:
+            step = self.step
+            if step.sample is None:
+                raise ValueError(digitize.MISSING.get(step.reason, step.reason or "the wand isn't in view"))
+            point = self.session.capture_now()
+            if point is None:
+                raise ValueError("the wand isn't in view")
+            p = self.project
+            if p is not None:
+                p.select(p.add_point().name)  # always a new point
+                try:
+                    self._to_project(point)
+                except ValueError:
+                    self.session.undo()
+                    raise
+            text = digitize.captured_text(point)
+            self._say(text, 3.0)
+            self.hub.log(text)
+            self.hub.beep(1400, 70)
+            digitize.save_points(self.session, self.points_csv, self.frames_csv)
+            return [text]
+
     def action(self, name: str) -> list[str]:
+        if name == "add":
+            return self.add_here()
         if name != "undo":
             return super().action(name)
         with self.lock:

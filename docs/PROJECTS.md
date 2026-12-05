@@ -31,12 +31,12 @@ Importing skips names that are already in the project.
 
 ## Capturing (browser UI)
 
-1. Project panel: pick a project or **New**. Optionally **Import CSV** a point list,
-   or **Add point** (named P1, P2, ...; double-click a name to rename it).
-2. Run **Digitize** (one calibrated camera, the reference board fixed to the object).
-   The hint says which point to touch; each capture is recorded under that name and
-   the next point without a capture comes up. With no point waiting, a capture becomes
-   a new point P1, P2, ... by itself: you can just touch points one after another.
+1. Project panel: pick a project or **New**. Optionally **Import CSV** a point list.
+2. Run **Digitize** (one calibrated camera, the reference board fixed to the object;
+   with the board screen, leave *reference board* on automatic so its real size is
+   used). **Add point** records a new point (P1, P2, ...; double-click a name to rename
+   it) where the wand's tip is now. Holding still also captures: the point the hint
+   names (from an imported list), or with none waiting a new P1, P2, ...
 3. The view shows the tip and the captured points where they are in space (the points
    need the reference board in view; Preview shows them too); the eye
    beside a point hides it from the view (kept in project.json), the one in the list's

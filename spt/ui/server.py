@@ -34,7 +34,7 @@ DEFAULT_PORT = 8770
 EVENTS_EVERY_S = 0.25
 PHONE_LENSES = ("phone:main", "phone:ultrawide", "phone:telephoto")
 # Shown in the job list, not yet runnable from the page (later steps of docs/UI.md).
-COMING_JOBS = (("calibrate", "Calibrate camera"), ("map-probe", "Map probe"), ("pivot", "Pivot"),
+COMING_JOBS = (("calibrate", "Calibrate camera"), ("map-probe", "Map probe"),
                ("digitize", "Digitize"), ("measure", "Measure (test)"))
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
@@ -112,7 +112,7 @@ class UIServer:
             "phone_lenses": list(PHONE_LENSES),
             "monitors": self.screen.monitors() if self.screen is not None else [],
             "layouts": list(LAYOUTS),
-            "jobs": [{"name": j.name, "title": j.title, "ready": True} for j in JOBS.values()]
+            "jobs": [{"name": j.name, "title": j.title, "ready": True, "fields": j.fields()} for j in JOBS.values()]
                     + [{"name": n, "title": t, "ready": False} for n, t in COMING_JOBS],
         }
 

@@ -66,7 +66,7 @@ position is then known exactly; see [docs/PHASE0.md](docs/PHASE0.md#2a-or-show-t
 | `spt/cameras.py` | Camera listing by name, modes, low-latency live capture |
 | `spt/guided.py` | Guided live calibration logic |
 | `spt/live_measure.py` | Live measurement test logic |
-| `spt/probe.py`, `spt/pivot.py` | Probe files (board or marker map + tip), probe tracking, pivot calibration ([docs/PROBE.md](docs/PROBE.md)) |
+| `spt/probe.py`, `spt/pivot.py`, `spt/pivot_session.py` | Probe files (board or marker map + tip), probe tracking, pivot calibration and the live pivot ([docs/PROBE.md](docs/PROBE.md)) |
 | `spt/ui/` | Browser UI: server, camera hub, jobs, board screen, page ([docs/UI.md](docs/UI.md)) |
 | `spt/cli.py` | `python -m spt ...` commands |
 | `tests/` | Synthetic-image end-to-end tests |

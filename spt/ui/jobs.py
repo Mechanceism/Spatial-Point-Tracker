@@ -18,21 +18,32 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
 
+from .. import paths
 from ..boards import BOARDS
 from ..detect import BoardDetector
 from ..markermap import MarkerDetector
+from ..pivot_session import PivotCam, PivotConfig, PivotSession
+from ..probe import load_probe
 
 
 class Job:
     name = "job"
     title = "Job"
 
+    @classmethod
+    def fields(cls) -> list[dict]:
+        """The job's options for the page's form: name, label, type (select / number),
+        default, and for a select its choices ([value, text] pairs)."""
+        return []
+
     def __init__(self, options: dict | None = None):
-        self.options = dict(options or {})
+        self.options = {f["name"]: f.get("default") for f in self.fields()}
+        self.options.update({k: v for k, v in (options or {}).items() if v not in (None, "")})
         self.lock = threading.Lock()
         self.hub = None
         self.started = time.time()
@@ -120,4 +131,86 @@ class PreviewJob(Job):
         return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers}
 
 
-JOBS = {PreviewJob.name: PreviewJob}
+def list_probes() -> list[Path]:
+    """Probe files, newest first: marker maps (map-probe) and board probes (probe-image)."""
+    found = list(Path(paths.PROBES).glob("*.map.json")) + list(Path(paths.PROBES).glob("*.probe.json"))
+    return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def _num(options: dict, key: str, kind=float):
+    try:
+        return kind(options[key])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(f"{key}: give a number") from None
+
+
+class PivotJob(Job):
+    """Pivot calibration with every open calibrated camera (spt.pivot_session): tilt
+    the probe about its tip in a dent; Save writes the tip into the probe file."""
+
+    name = "pivot"
+    title = "Pivot"
+
+    @classmethod
+    def fields(cls) -> list[dict]:
+        probes = [[str(p), p.name] for p in list_probes()]
+        return [
+            {"name": "probe", "label": "probe", "type": "select", "choices": probes,
+             "default": probes[0][0] if probes else None},
+            {"name": "tip", "label": "tip", "type": "select", "default": "keep",
+             "choices": [["keep", "as in the file"], ["ball", "ball"], ["sharp", "sharp"]]},
+            {"name": "ball_radius_mm", "label": "ball radius (mm)", "type": "number", "default": 5.0, "step": 0.01},
+            {"name": "samples", "label": "samples needed", "type": "number", "default": 60, "step": 1},
+            {"name": "spread", "label": "tilt needed (deg)", "type": "number", "default": 25.0, "step": 1},
+            {"name": "max_residual", "label": "residual goal (mm)", "type": "number", "default": 1.0, "step": 0.1},
+            {"name": "lift_mm", "label": "ball lifted at (mm)", "type": "number", "default": 2.0, "step": 0.1},
+        ]
+
+    def start(self, hub) -> None:
+        super().start(hub)
+        o = self.options
+        if not o.get("probe"):
+            raise ValueError("no probe file: make one with map-probe first")
+        self.probe_path = str(o["probe"])
+        if not Path(self.probe_path).is_file():
+            raise ValueError(f"no probe file {self.probe_path}")
+        if o.get("tip") not in ("keep", "ball", "sharp"):
+            raise ValueError("tip: keep, ball or sharp")
+        cfg = PivotConfig(samples=_num(o, "samples", int), spread=_num(o, "spread"),
+                          max_residual=_num(o, "max_residual"), lift_mm=_num(o, "lift_mm"))
+        self.ball_radius_mm = _num(o, "ball_radius_mm")
+        sources = [s for s in hub.sources.values() if s.calib is not None]
+        if not sources:
+            raise ValueError("open a calibrated camera first (pick a calibration, then Open)")
+        self.index = {s.key: i for i, s in enumerate(sources)}
+        self.calib_paths = [s.calib_path for s in sources]
+        self.session = PivotSession(load_probe(self.probe_path),
+                                    [PivotCam(i, s.label, s.calib, s.phone) for i, s in enumerate(sources)],
+                                    cfg, beep=hub.beep)
+        skipped = [s.label for s in hub.sources.values() if s.calib is None]
+        if skipped:
+            hub.log(f"pivot: not using {', '.join(skipped)} (no calibration)")
+        hub.log(f"pivot: {Path(self.probe_path).name} with {' + '.join(s.label for s in sources)}")
+
+    def process(self, source, number: int, data) -> None:
+        i = self.index.get(source.key)
+        if i is not None:
+            self.session.add(i, number, data)
+
+    def draw(self, source, view: np.ndarray, scale: float) -> None:
+        i = self.index.get(source.key)
+        if i is not None:
+            self.session.draw(i, view, scale)
+
+    def state(self) -> dict:
+        return {"name": self.name, "title": self.title, "hint": self.session.hint(),
+                "numbers": self.session.numbers(), "done": self.session.done}
+
+    def finish(self, save: bool) -> list[str]:
+        if not save:
+            return ["cancelled, nothing saved"]
+        tip = None if self.options["tip"] == "keep" else self.options["tip"]
+        return self.session.save(self.probe_path, self.calib_paths, tip=tip, ball_radius_mm=self.ball_radius_mm)
+
+
+JOBS = {j.name: j for j in (PreviewJob, PivotJob)}

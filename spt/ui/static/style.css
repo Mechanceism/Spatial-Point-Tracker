@@ -52,3 +52,10 @@ footer { border-top: 1px solid var(--line); background: var(--panel); padding: 6
   height: 110px; overflow: auto; font-family: Consolas, monospace; font-size: 12px; color: var(--muted);
   white-space: pre-wrap; margin-top: 4px;
 }
+.view img.mirrored { transform: scaleX(-1); }
+.view .caption .mirror { padding: 0 6px; margin-left: 6px; font-size: 11px; }
+#job-form { margin-top: 10px; display: grid; gap: 5px; }
+#job-form label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#job-form span { color: var(--muted); }
+#job-form select, #job-form input { width: 160px; }
+button.ready { border-color: var(--ok); background: #1f3a2c; }

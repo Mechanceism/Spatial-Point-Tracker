@@ -1,6 +1,7 @@
 # Browser UI
 
-Status: **step 1 done** (base, Preview job). Steps 2-4 below are to come.
+Status: **step 1 done** (base, Preview job); **step 2 in progress**: Pivot done, Map probe
+and Digitize to come.
 
 ## Using it
 
@@ -25,8 +26,16 @@ board screen.
   scales the window, the line turns red: the boards are not the size the scene file says.
 - **Jobs:** Preview draws the markers (yellow, with IDs) and board corners (reference
   green, target orange, probe magenta) on each view, with the detection time and
-  sharpness per camera. Others are listed as "coming".
-- **Live views:** click one to make it full width.
+  sharpness per camera. **Pivot** uses every open calibrated camera (cameras without a
+  calibration are left out): pick the probe file, tip type and goals, Start, and tilt
+  the probe about its tip in a dent. Each view shows the probe points (green), the pivot
+  (magenta cross), the estimated tip (red circle) and a border by state (green =
+  sample taken, yellow = seen, orange = too fast, magenta = ball lifted). Save turns
+  green when the goal is met; it writes the tip into the probe file and the raw
+  samples, like the `pivot` command. If there are too few samples, Save says so and
+  the pivot keeps going. Others are listed as "coming".
+- **Live views:** click one to make it full width; "mirror" flips it like a selfie
+  (webcams start mirrored, phone lenses not; remembered per camera).
 
 ## Security
 
@@ -46,7 +55,8 @@ The server listens on 127.0.0.1 only. On top of that:
 |---|---|
 | `spt/ui/server.py` | HTTP server, checks, `/events` (SSE), `/video/<camera>` (MJPEG), `/api/...` |
 | `spt/ui/hub.py` | Camera hub: opens cameras, one reader thread each, live-view JPEGs, log |
-| `spt/ui/jobs.py` | Job base class and the Preview job |
+| `spt/ui/jobs.py` | Job base class (with its option fields for the page's form), Preview, Pivot |
+| `spt/pivot_session.py` | The live pivot (sampling, lifted ball, solving, drawing, saving), shared with `pivot` |
 | `spt/ui/screen.py` | Board screen: the persistent fullscreen window thread |
 | `spt/ui/static/` | The page: `index.html`, `app.js`, `style.css` |
 | `tests/test_ui.py` | Fake camera with synthetic boards; hub, Preview, server checks, MJPEG, SSE |
@@ -61,7 +71,7 @@ API (all JSON; POST needs the page's Origin):
 | `POST /api/camera/close` | `{"key": "nexigo"}` |
 | `POST /api/screen/show` | `{"monitor": 3, "layout": "touch", "pitch_mm": 0.153}` |
 | `POST /api/screen/hide` | `{}` |
-| `POST /api/job/start` | `{"name": "preview", "options": {}}` |
+| `POST /api/job/start` | `{"name": "pivot", "options": {"probe": "...", "tip": "ball"}}` (fields in `/api/options`) |
 | `POST /api/job/stop` | `{"save": true}` -> `{"lines": [...]}` |
 | `POST /api/shutdown` | `{}` |
 

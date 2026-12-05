@@ -52,6 +52,7 @@ async function busy(button, fn) {
 async function loadOptions() {
   const r = await fetch("/api/options", { credentials: "same-origin" });
   options = await r.json();
+  const keep = { what: $("open-what").value, monitor: $("monitor").value, layout: $("layout").value };
 
   const what = $("open-what");
   what.replaceChildren();
@@ -75,19 +76,57 @@ async function loadOptions() {
   // Default: the last monitor that was used for boards (it has a saved pitch), else the last one.
   const used = options.monitors.filter((m) => m.pitch_mm);
   const pick = used.length ? used[used.length - 1] : options.monitors[options.monitors.length - 1];
-  if (pick) { mon.value = pick.index; fillPitch(); }
+  if (keep.monitor) mon.value = keep.monitor;
+  else if (pick) { mon.value = pick.index; fillPitch(); }
   mon.onchange = fillPitch;
 
   const lay = $("layout");
   lay.replaceChildren(...options.layouts.map((l) => el("option", { value: l }, l)));
+  if (keep.layout) lay.value = keep.layout;
+  if (keep.what) what.value = keep.what;
 
   const jobs = $("jobs");
   jobs.replaceChildren();
   for (const j of options.jobs) {
     const input = el("input", { type: "radio", name: "job", value: j.name, disabled: !j.ready, checked: j.name === chosenJob });
-    input.addEventListener("change", () => { chosenJob = j.name; });
+    input.addEventListener("change", () => { chosenJob = j.name; renderJobForm(); });
     jobs.append(el("label", { class: j.ready ? "" : "coming" }, input, " " + j.title + (j.ready ? "" : "  (coming)")));
   }
+  renderJobForm();
+}
+
+// The chosen job's options, from its field list (values kept per job while the page is open).
+const jobValues = {};
+function renderJobForm() {
+  const job = options.jobs.find((j) => j.name === chosenJob);
+  const form = $("job-form");
+  form.replaceChildren();
+  if (!job || !job.fields || !job.fields.length) { form.hidden = true; return; }
+  form.hidden = false;
+  const values = (jobValues[job.name] = jobValues[job.name] || {});
+  for (const f of job.fields) {
+    let input;
+    if (f.type === "select") {
+      input = el("select", {}, ...f.choices.map(([v, t]) => el("option", { value: v }, t)));
+      if (!f.choices.length) input.append(el("option", { value: "" }, "(none)"));
+    } else {
+      input = el("input", { type: "number", step: f.step || "any" });
+    }
+    input.value = values[f.name] !== undefined ? values[f.name] : (f.default ?? "");
+    input.addEventListener("change", () => { values[f.name] = input.value; });
+    values[f.name] = input.value;
+    form.append(el("label", {}, el("span", {}, f.label), input));
+  }
+}
+
+function jobOptions() {
+  const job = options.jobs.find((j) => j.name === chosenJob);
+  const out = {};
+  for (const f of (job && job.fields) || []) {
+    const v = (jobValues[job.name] || {})[f.name];
+    out[f.name] = f.type === "number" && v !== "" ? Number(v) : v;
+  }
+  return out;
 }
 
 function fillPitch() {
@@ -145,7 +184,16 @@ function render(s) {
   for (const src of s.sources) {
     if (!openViews.has(src.key)) {
       const img = el("img", { alt: src.label, src: `/video/${encodeURIComponent(src.key)}?t=${Date.now()}` });
-      const view = el("div", { class: "view" }, img, el("span", { class: "caption" }, src.label));
+      // Mirrored like a selfie (you face the camera); webcams start mirrored, phone lenses not.
+      const mirrorKey = "spt-mirror-" + src.key;
+      const stored = localStorage.getItem(mirrorKey);
+      if (stored === null ? !src.phone : stored === "1") img.classList.add("mirrored");
+      const mirror = el("button", { class: "mirror", title: "mirror this view" }, "mirror");
+      mirror.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        localStorage.setItem(mirrorKey, img.classList.toggle("mirrored") ? "1" : "0");
+      });
+      const view = el("div", { class: "view" }, img, el("span", { class: "caption" }, src.label, " ", mirror));
       view.addEventListener("click", () => view.classList.toggle("big"));
       $("views").append(view);
       openViews.set(src.key, view);
@@ -167,6 +215,7 @@ function render(s) {
   }
   $("start-btn").disabled = !!job;
   $("save-btn").disabled = !job;
+  $("save-btn").classList.toggle("ready", !!(job && job.done));
   $("stop-btn").disabled = !job;
 }
 
@@ -198,8 +247,8 @@ function wire() {
     monitor: Number($("monitor").value), layout: $("layout").value, pitch_mm: Number($("pitch").value),
   }));
   $("hide-btn").onclick = (ev) => busy(ev.target, () => post("/api/screen/hide"));
-  $("start-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/start", { name: chosenJob, options: {} }));
-  $("save-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/stop", { save: true }));
+  $("start-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/start", { name: chosenJob, options: jobOptions() }));
+  $("save-btn").onclick = (ev) => busy(ev.target, async () => { await post("/api/job/stop", { save: true }); await loadOptions(); });
   $("stop-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/stop", { save: false }));
   $("quit-btn").onclick = (ev) => {
     if (confirm("Quit SPT? Cameras and the board screen close.")) busy(ev.target, () => post("/api/shutdown"));

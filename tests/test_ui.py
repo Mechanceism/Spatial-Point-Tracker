@@ -232,7 +232,9 @@ def test_open_camera_run_preview_and_watch(server):
     assert opts["webcams"][0]["name"] == "NexiGo N60"
     assert opts["monitors"][0]["index"] == 3
     assert "touch" in opts["layouts"]
-    assert {"name": "preview", "title": "Preview", "ready": True} in opts["jobs"]
+    jobs = {j["name"]: j for j in opts["jobs"]}
+    assert jobs["preview"]["ready"] and jobs["pivot"]["ready"] and not jobs["digitize"]["ready"]
+    assert "probe" in [f["name"] for f in jobs["pivot"]["fields"]]
 
     status, _, body = request(server, "POST", "/api/camera/open", {"camera": "nexigo"})
     assert status == 200 and json.loads(body)["opened"] == "nexigo"
@@ -306,3 +308,46 @@ def test_phone_view_by_its_encoded_name(server):
     assert r.fp.readline() == b"--frame\r\n"
     r.close()
     c.close()
+
+
+def test_pivot_job_needs_a_calibrated_camera_and_keeps_running_if_save_fails(tmp_path, monkeypatch):
+    from synth import K, SIZE
+
+    from spt.calibration import CameraCalibration
+    from spt.probe import screen_probe
+    from spt.ui import jobs as jobs_mod
+    from spt.ui.jobs import PivotJob
+
+    probe = screen_probe("s23", 1080, 2340, 25.4 / 425)
+    pfile = tmp_path / "s23.probe.json"
+    probe.save(pfile)
+    monkeypatch.setattr(jobs_mod.paths, "PROBES", tmp_path)
+    assert PivotJob.fields()[0]["default"] == str(pfile)
+
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+
+    def opener(spec, log):
+        name = spec.camera
+        return name, f"Fake {name}", False, (calib if name == "cal" else None), FakeLive()
+
+    hub = CameraHub(opener=opener)
+    try:
+        hub.open(SourceSpec(camera="plain"))
+        hub.start_job(PreviewJob())
+        with pytest.raises(ValueError, match="calibrated camera"):
+            hub.start_job(PivotJob())
+        assert hub.job.name == "preview"  # a refused job leaves the running one alone
+
+        hub.open(SourceSpec(camera="cal"))
+        hub.start_job(PivotJob({"tip": "ball"}))
+        job = hub.job
+        assert job.name == "pivot" and list(job.index) == ["cal"]
+        assert wait_for(lambda: job.state()["numbers"]["Fake cal"].startswith(("none", "ok", "fast")))
+        assert job.state()["hint"].startswith("show the probe")
+        with pytest.raises(ValueError, match="not enough samples"):
+            hub.stop_job(save=True)
+        assert hub.job is job  # still running: keep tilting, then save again
+        assert hub.stop_job(save=False) == ["cancelled, nothing saved"]
+        assert hub.job is None
+    finally:
+        hub.close_all()

@@ -220,18 +220,23 @@ class CameraHub:
     # -- jobs -------------------------------------------------------------------------
     def start_job(self, job) -> None:
         with self._lock:
+            job.start(self)  # may refuse (missing camera, file...): the current job stays
             if self.job is not None:
                 self.stop_job(save=False)
-            job.start(self)
             self.job = job
         self.log(f"{job.name}: started")
 
     def stop_job(self, save: bool) -> list[str]:
+        """Finish the job (saving or not). If finishing fails (e.g. not enough samples
+        to save), the job keeps running and the error goes to the caller."""
         with self._lock:
-            job, self.job = self.job, None
+            job = self.job
         if job is None:
             return []
         lines = job.finish(save)
+        with self._lock:
+            if self.job is job:
+                self.job = None
         for line in lines:
             self.log(f"{job.name}: {line}")
         self.log(f"{job.name}: {'saved' if save else 'stopped'}")

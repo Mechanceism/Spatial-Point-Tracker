@@ -19,13 +19,13 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - **hex30 mapped** with the NexiGo (`output\probes\hex30.map.json`): 35 views,
   1.08 px with the design layout -> 0.44 px measured, markers 0.55-1.18 mm off the
   design; face 0 (IDs 60/61) fits worst (0.62-0.64 px), fewest views.
-- **Ball tip pivoted.** Two-camera pivot (NexiGo + phone main, saved): tip
-  (-0.16, -0.63, +80.01) mm, residual 0.77 mm, 122 "ball lifted" frames skipped. Each
-  camera alone disagrees: NexiGo 80.81 (repeats its single-camera run exactly), phone
-  79.21; a ~1.5 % depth-scale bias per camera (opposite signs) would explain it. The
-  tip is at the prism's TOP end (template wrapped the other way; harmless). Low tilt
-  biases the length (run 1). Needs an outside check: calipers, ball far side to the
-  TOP end face: 55.0 (joint) / 55.8 (NexiGo) / 54.2 (phone) mm.
+- **Ball tip pivoted and confirmed.** Two-camera pivot (NexiGo + phone main, saved):
+  tip (-0.16, -0.63, +80.01) mm, residual 0.77 mm. **Calipers agree: ball centre
+  80.0 mm** from the prism centre (55.0 mm TOP face to ball far side, 50.0 to its
+  centre; prism and template within 0.04 mm of design). Each camera alone was ~0.8 mm
+  off in length, in opposite directions (NexiGo 80.81, phone 79.21): pivot with two
+  cameras. The tip is at the prism's TOP end (template wrapped the other way;
+  harmless). The printed ball is oval (9.6-10.15 mm): a steel bearing ball would fix it.
 - Printed reference / target boards and loose markers (`output\print\print_all_letter.pdf`):
   not confirmed yet; only the hex30 template is known to be printed.
 - **Phone (S23, SPT Camera 0.10 installed; 0.11 built, not installed):** see
@@ -40,11 +40,10 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 ### Next session
 
-1. Calipers: TOP end face of the prism to the far side of the ball (55.0 joint /
-   55.8 NexiGo / 54.2 phone). Also each end face to its nearest marker edge, to see
-   whether the template sits centred along the prism (the map's origin assumes it).
-2. If one camera is confirmed biased: re-check its calibration (focal length, focus
-   distance); then the touch test with the hex30 (`digitize --probe output/probes/hex30.map.json`).
+1. Touch test with the hex30 on the Kamvas (`show --layout touch`, then
+   `digitize --probe output/probes/hex30.map.json --calib ... --scene output/scenes/scene_touch.json`);
+   then on printed boards. The ball's ovality (±0.28 mm) is in these numbers.
+2. Optional: steel 10 mm bearing ball in a printed cup, then pivot again with two cameras.
 3. Phone: USB debugging is on, Auto Blocker off (2026-12-05). When phone work pauses
    for a while: uninstall the app, USB debugging off, revoke authorisations, Auto
    Blocker back on.
@@ -88,7 +87,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   - [x] `map-probe`: collect views of a prism probe (still, two+ faces, new angle,
         face / neighbour coverage), refine, save the map
   - [x] Run `map-probe` on the printed hex30 (0.44 px, markers 0.55-1.18 mm off design)
-  - [x] Pivot the printed hex30's ball tip (0.97 mm RMS, 28° tilt, length stable to 0.03 mm)
+  - [x] Pivot the printed hex30's ball tip: two cameras, 0.77 mm RMS, length 80.01 mm =
+        calipers 80.0 mm
   - [x] Loose marker sheets (`marker-sheets`): 165-25 mm, DICT_5X5_250 IDs 100-177
   - [ ] Multi-board reference maps for a car corner; grow by adding boards seen
         together with mapped ones; re-solve without losing stored points

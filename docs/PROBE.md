@@ -313,6 +313,20 @@ barely improves, so the pivot alone can't say which camera is right: it needs an
 outside check (calipers: ball far side to the TOP end face, 55.0 mm for the joint tip,
 55.8 for the NexiGo's, 54.2 for the phone's).
 
+**Calipers (user, 2026-12-05):** TOP end face to the far side of the ball **55.0 mm**,
+to the ball's side (its centre) **50.0 mm**, so the ball centre is 80.0 mm from the
+prism centre. The prism and template are within 0.04 mm of the design (the map's
+origin holds). The **joint pivot (80.01 mm) matches**; the NexiGo alone was 0.8 mm long
+and the phone alone 0.8 mm short. The calibrations rule out a plain focal-length
+error as the cause (fx known to 0.08 % / 0.15 %, a 1.5 % error would be 10-20 sigma), so
+each camera's length bias is more likely orientation-dependent pose error from its
+side of the probe, and two cameras on different sides cancel much of it. Lesson: pivot
+with two cameras at different angles; one camera alone can be ~1 % off in length.
+
+The printed ball is **oval, 9.6-10.15 mm**: its contact radius varies by about ±0.28 mm
+with direction, which limits both the seat in a hole and the radius compensation on a
+surface. A steel bearing ball (round to microns) removes that.
+
 ## Loose markers (reference maps)
 
 `python -m spt marker-sheets` writes `output/print/markers/loose_markers.pdf`: one size per

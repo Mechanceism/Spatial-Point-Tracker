@@ -1258,6 +1258,77 @@ def cmd_phone(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_phone_heat(args: argparse.Namespace) -> int:
+    """Run the phone like a live tool (one lens, PC preview) for a fixed time and log
+    its temperature, thermal headroom and detection load once per second."""
+    from .heat import HeatRow, save, summarize
+
+    boards = [REFERENCE] if args.reference else []
+    live = PhoneCamera(f"phone:{args.lens}", boards=boards, max_fps=args.max_fps).start()
+    hello = live.link.hello or {}
+    version = f"{hello.get('app', '?')} {hello.get('version', '?')}"
+    frames: list[tuple[float, int]] = []  # (detect ms, markers) since the last row
+    lock = threading.Lock()
+    original = live.link.on_frame
+
+    def on_frame(frame):
+        with lock:
+            frames.append((frame.detect_ms, len(frame.markers)))
+        original(frame)
+
+    live.link.on_frame = on_frame
+    out = Path(args.out or paths.PHONE / "heat" / f"heat_{time.strftime('%Y%m%d_%H%M%S')}"
+               f"{'_' + args.label if args.label else ''}.csv")
+    print(f"{version}, lens {live.lens} ({live.role}), {args.max_fps:g} detections/s, {args.seconds:g} s. "
+          f"Keep the probe in view and the phone still. Ctrl+C stops early (saved).")
+    rows: list[HeatRow] = []
+    t0 = time.monotonic()
+    next_t = t0 + 1.0
+    try:
+        while time.monotonic() - t0 < args.seconds:
+            time.sleep(max(0.0, next_t - time.monotonic()))
+            next_t += 1.0
+            if live.link.error:
+                print(f"link lost: {live.link.error}")
+                break
+            with lock:
+                got, frames[:] = list(frames), []
+            st = live.link.status or {}
+            th = st.get("thermal", {})
+            row = HeatRow(
+                t_s=round(time.monotonic() - t0, 2), status=str(th.get("status", "?")), headroom=th.get("headroom"),
+                battery_c=th.get("battery_c"), charging=th.get("charging"), camera=str(st.get("camera", "?")),
+                fps=float(len(got)), detect_ms=float(np.mean([g[0] for g in got])) if got else None,
+                markers=float(np.mean([g[1] for g in got])) if got else None)
+            rows.append(row)
+            if len(rows) % 10 == 0:
+                print(f"  {row.t_s:5.0f} s  {row.status:8} headroom {row.headroom}  battery {row.battery_c} °C  "
+                      f"{row.camera}  {row.fps:4.1f}/s  {row.detect_ms or 0:4.1f} ms  markers {row.markers or 0:.1f}")
+                save(rows, out)
+    except KeyboardInterrupt:
+        print("stopped early")
+    finally:
+        live.stop()
+    save(rows, out)
+    s = summarize(rows)
+    if not s:
+        print("no data")
+        return 1
+
+    def f(v, fmt):
+        return "-" if v is None else format(v, fmt)
+
+    print(f"\nHeat test, {version}, {s['seconds']:.0f} s" + (" (charging)" if s["charging"] else ""))
+    print(f"  thermal headroom  {f(s['headroom_start'], '.2f')} -> {f(s['headroom_60s'], '.2f')} at 60 s "
+          f"-> {f(s['headroom_end'], '.2f')}   late rise {f(s['headroom_per_min_late'], '+.3f')}/min")
+    print(f"  battery           {f(s['battery_c_start'], '.1f')} -> {f(s['battery_c_60s'], '.1f')} at 60 s "
+          f"-> {f(s['battery_c_end'], '.1f')} °C   late rise {f(s['battery_c_per_min_late'], '+.2f')} °C/min")
+    print(f"  detections        {s['fps']:.1f}/s, {f(s['detect_ms'], '.1f')} ms each, "
+          f"{f(s['markers'], '.1f')} markers   paused for heat {s['paused_s']:.0f} s   worst status {s['worst_status']}")
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_measure_multi(args: argparse.Namespace) -> int:
     """Live measurement with several cameras at once (phone lenses and/or webcams), each
     measuring the target in the reference frame, fused, against the exact truth."""
@@ -1773,6 +1844,15 @@ def build_parser() -> argparse.ArgumentParser:
     ph.add_argument("--aruco3", action=argparse.BooleanOptionalAction, default=None,
                     help="ArUco3 fast detection on the phone (app default on)")
     ph.set_defaults(func=cmd_phone)
+
+    hh = sub.add_parser("phone-heat", help="heat test: run one phone lens like a live tool and log temperature and load")
+    hh.add_argument("--seconds", type=float, default=300.0, help="how long (default 300)")
+    hh.add_argument("--lens", default="main", help="main / ultrawide / tele or a lens id (default main)")
+    hh.add_argument("--max-fps", type=float, default=10.0, help="detections per second (default 10, as the live tools)")
+    hh.add_argument("--reference", action="store_true", help="also detect the reference board (digitize load)")
+    hh.add_argument("--label", help="added to the file name, e.g. app version or setting")
+    hh.add_argument("--out", help="CSV (default output/phone/heat/heat_<time>[_label].csv)")
+    hh.set_defaults(func=cmd_phone_heat)
 
     mo = sub.add_parser("monitors", help="list monitors (for show)")
     mo.set_defaults(func=cmd_monitors)

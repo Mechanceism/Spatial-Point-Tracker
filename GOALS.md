@@ -40,9 +40,12 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 ### Next session
 
-1. Touch test with the hex30 on the Kamvas (`show --layout touch`, then
-   `digitize --probe output/probes/hex30.map.json --calib ... --scene output/scenes/scene_touch.json`);
-   then on printed boards. The ball's ovality (±0.28 mm) is in these numbers.
+1. Touch test on the Kamvas with the ball (2026-12-05) is **not valid**: the ball slides on
+   the glass and the crosshairs sit under it (2.77 mm in-plane, depth +1.9; docs/PROBE.md).
+   Proposed instead (not decided): a 3D-printed **seat plate** with 90° countersinks for
+   the 10 mm ball at known spacing, next to a printed (paper) reference board on a flat
+   surface. Tests: repeatability in one seat with different leans (no truth needed) and
+   seat-to-seat distances against the design / calipers.
 2. Optional: steel 10 mm bearing ball in a printed cup, then pivot again with two cameras.
 3. Phone: USB debugging is on, Auto Blocker off (2026-12-05). When phone work pauses
    for a while: uninstall the app, USB debugging off, revoke authorisations, Auto

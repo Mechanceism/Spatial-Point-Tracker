@@ -323,6 +323,19 @@ each camera's length bias is more likely orientation-dependent pose error from i
 side of the probe, and two cameras on different sides cancel much of it. Lesson: pivot
 with two cameras at different angles; one camera alone can be ~1 % off in length.
 
+**Touch test with the hex30 + ball on the Kamvas (2026-12-05): not a valid test.**
+17 points, in-plane 2.77 mm RMS (worst 5.0), depth error **+1.90 mm** (sd 0.60) where about
+-1.5 was expected (the glass). The errors are not a fixed tip offset: an axial tip-length
+term only halves them. Their common part, about (+0.4, -2, +2) mm, points roughly
+*away from the camera* (camera at (212, 249, -295) mm in the reference frame, ~34° off
+the screen normal): the probe comes out ~3 mm deeper than the screen board along the
+camera's view. Candidates: the emissive board under the cover glass seen at an angle
+(the same Kamvas bias as in the fusion runs), and the NexiGo's own ~1 % depth bias on
+the probe. The main problem is the setup: **a ball slides on smooth glass**
+(capture scatter up to the 1.5 mm limit), and aiming over a crosshair 1.5 mm under the
+glass is uncertain. A ball tip needs **seats** (countersinks) at known positions on a
+non-emissive surface: see GOALS.md.
+
 The printed ball is **oval, 9.6-10.15 mm**: its contact radius varies by about ±0.28 mm
 with direction, which limits both the seat in a hole and the radius compensation on a
 surface. A steel bearing ball (round to microns) removes that.

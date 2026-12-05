@@ -40,12 +40,9 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 ### Next session
 
-1. Touch test on the Kamvas with the ball (2026-12-05) is **not valid**: the ball slides on
-   the glass and the crosshairs sit under it (2.77 mm in-plane, depth +1.9; docs/PROBE.md).
-   Proposed instead (not decided): a 3D-printed **seat plate** with 90° countersinks for
-   the 10 mm ball at known spacing, next to a printed (paper) reference board on a flat
-   surface. Tests: repeatability in one seat with different leans (no truth needed) and
-   seat-to-seat distances against the design / calipers.
+1. Touch test on the Kamvas with the ball (2026-12-05) is **not valid** (the ball slides
+   on the glass; docs/PROBE.md). The seat-plate test that replaces it is parked for
+   later (Phase 2 checklist).
 2. Optional: steel 10 mm bearing ball in a printed cup, then pivot again with two cameras.
 3. Phone: USB debugging is on, Auto Blocker off (2026-12-05). When phone work pauses
    for a while: uninstall the app, USB debugging off, revoke authorisations, Auto
@@ -98,7 +95,13 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - [x] Poses from any visible markers of a marker map (`markermap.locate`)
 - [x] pivot / digitize using a probe marker map instead of the phone-screen board
       (`--probe <design>.map.json`; tip in the map file; raw pivot detections saved)
-- [ ] Re-test the touch offset with the printed probe and printed boards (parked until then)
+- [ ] **Seat-plate accuracy test (later, user's call 2026-12-05):** replaces the touch
+      test for ball tips (a ball slides on the Kamvas glass; that run was not valid).
+      A 3D-printed plate with 90° countersinks for the 10 mm ball at known spacing
+      (e.g. a 150 x 100 mm grid + centre seat), next to a paper reference board on a
+      flat surface (no glass, not emissive). Tests: (1) repeatability in one seat at
+      many leans, no truth needed; (2) seat-to-seat distances vs design / calipers.
+      To build: plate STL generator, `digitize --seats` report, tests.
 - [ ] Automatic per-camera "max range" and expected error from calibration + probe design
 
 ## Phone as a smart camera

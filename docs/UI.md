@@ -82,6 +82,24 @@ points, raw observations), in the same places.
 Each step: tests for the logic (jobs are driven with synthetic frames, as the session
 tests do now), docs, commit.
 
+## Future uses this must not block
+
+The rule: **all measuring logic stays in Python behind the HTTP + JSON interface**; the
+page only shows and sends. Then:
+
+- **Its own app window on the PC:** the same page installed as an app (Chrome / Edge)
+  or wrapped in a small desktop shell (pywebview); the page doesn't change.
+- **Phone or tablet as the screen:** the same page opened from the phone's browser,
+  the PC still computing; needs listening on the local network instead of localhost
+  only, with the session key.
+- **Fusion 360 / Blender:** both embed Python, which can't easily take OpenCV or run
+  cameras, so SPT stays a separate program. A small add-in talks to the same
+  interface with the standard library (`urllib`): fetch named points, receive each
+  captured point live, send a list of points to capture. File exports (CSV, OBJ, later
+  STEP) stay alongside.
+- **Phone without a PC:** needs the measuring maths on the phone (Kotlin / C++ port,
+  or embedded Python); that cost is the same whatever the UI is.
+
 ## Decisions to confirm
 
 - Standard library server (no new dependencies) rather than a web framework

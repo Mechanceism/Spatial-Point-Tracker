@@ -12,16 +12,20 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 - Branch **`probe-marker-map`** (not merged): `pivot` and `digitize` take a probe
   marker map (`*.map.json`) as the probe, ball tips recorded and handled in the touch
-  test; the pivot's goal counts tilt, not twist. 114 tests, all passing (`.venv\Scripts\python -m pytest`).
+  test; the pivot's goal counts tilt, not twist; ball-lifted guard; several cameras
+  in one pivot (shared tip). 116 tests, all passing (`.venv\Scripts\python -m pytest`).
 - **hex30 built** by the user: template printed and checked at exactly 100 mm, glued,
   rigid wand with a **10 mm ball** (radius 5) on the axis.
 - **hex30 mapped** with the NexiGo (`output\probes\hex30.map.json`): 35 views,
   1.08 px with the design layout -> 0.44 px measured, markers 0.55-1.18 mm off the
   design; face 0 (IDs 60/61) fits worst (0.62-0.64 px), fewest views.
-- **Ball tip pivoted** (run 2, saved): 28° of tilt, residual 0.97 mm RMS, tip
-  (0.06, -0.59, +80.81) mm, halves agree to 0.03 mm. At the prism's TOP end (template
-  wrapped the other way; harmless). Run 1 (20° tilt, mostly twist) was 0.76 mm longer:
-  low tilt biases the length. Hand check: ball's far side ~55.8 mm from the TOP face.
+- **Ball tip pivoted.** Two-camera pivot (NexiGo + phone main, saved): tip
+  (-0.16, -0.63, +80.01) mm, residual 0.77 mm, 122 "ball lifted" frames skipped. Each
+  camera alone disagrees: NexiGo 80.81 (repeats its single-camera run exactly), phone
+  79.21; a ~1.5 % depth-scale bias per camera (opposite signs) would explain it. The
+  tip is at the prism's TOP end (template wrapped the other way; harmless). Low tilt
+  biases the length (run 1). Needs an outside check: calipers, ball far side to the
+  TOP end face: 55.0 (joint) / 55.8 (NexiGo) / 54.2 (phone) mm.
 - Printed reference / target boards and loose markers (`output\print\print_all_letter.pdf`):
   not confirmed yet; only the hex30 template is known to be printed.
 - **Phone (S23, SPT Camera 0.10 installed; 0.11 built, not installed):** see
@@ -36,12 +40,14 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 ### Next session
 
-1. Optional hand check: calipers from the prism's TOP end face to the far side of the
-   ball, expected ~55.8 mm.
-2. Touch test with the hex30 on the Kamvas: `python -m spt show --monitor 3 --pitch-mm 0.153 --layout touch`,
-   then `python -m spt digitize --probe output\probes\hex30.map.json --calib output\calibrations\nexigo_n930e_fhd_webcam.calib.json --scene output\scenes\scene_touch.json --monitor 1`.
-   Then on printed boards.
-3. Fusion with printed boards (no cover glass).
+1. Calipers: TOP end face of the prism to the far side of the ball (55.0 joint /
+   55.8 NexiGo / 54.2 phone). Also each end face to its nearest marker edge, to see
+   whether the template sits centred along the prism (the map's origin assumes it).
+2. If one camera is confirmed biased: re-check its calibration (focal length, focus
+   distance); then the touch test with the hex30 (`digitize --probe output/probes/hex30.map.json`).
+3. Phone: USB debugging is on, Auto Blocker off (2026-12-05). When phone work pauses
+   for a while: uninstall the app, USB debugging off, revoke authorisations, Auto
+   Blocker back on.
 
 ## Phase 0: feasibility (done)
 

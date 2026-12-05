@@ -300,6 +300,19 @@ and 0.2 mm across): tip error 0.29-0.31 mm for either camera alone, **0.19 mm** 
 at 70° apart (0.24 mm at 40° or 90°). The tilt goal is checked per camera (tilt is
 measured in each camera's frame).
 
+First two-camera pivot (NexiGo + S23 main lens 4K, ~0.44 / 0.47 m, 2026-12-05): 975 of
+1021 samples, 26° tilt, **residual 0.77 mm** (NexiGo 0.71, phone 0.84), 122 frames
+skipped as "ball lifted". Joint tip **(-0.16, -0.63, 80.01) mm** (saved). Each camera
+alone: NexiGo **80.81** (exactly its single-camera run 2 value; halves 80.65 / 80.95),
+phone **79.21** (halves 78.44 / 79.62). The 1.6 mm disagreement is far above either
+camera's scatter, so at least one has a bias along the axis. Letting each camera's
+depth be scaled freely, the best fits are NexiGo × 0.985 and phone × 1.015, and the
+tips then agree within 0.35 mm (80.16 / 79.81). That hints at a ~1.5 % depth-scale
+bias of opposite sign per camera (calibration focal length / focus), but the residual
+barely improves, so the pivot alone can't say which camera is right: it needs an
+outside check (calipers: ball far side to the TOP end face, 55.0 mm for the joint tip,
+55.8 for the NexiGo's, 54.2 for the phone's).
+
 ## Loose markers (reference maps)
 
 `python -m spt marker-sheets` writes `output/print/markers/loose_markers.pdf`: one size per

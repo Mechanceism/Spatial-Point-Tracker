@@ -1,3 +1,4 @@
+import sys
 import threading
 import time
 
@@ -129,3 +130,26 @@ def test_live_camera_reports_dead_camera():
             cam.read(timeout=2.0)
     finally:
         cam.stop()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="DirectShow listing is Windows only")
+def test_list_cameras_from_another_thread():
+    # The UI lists and opens cameras from its web server's threads; DirectShow (COM)
+    # must be set up on each of them, not just the thread that imported comtypes.
+    import comtypes  # noqa: F401 - sets up COM for this (main) thread only
+
+    from spt.cameras import list_cameras
+
+    result = {}
+
+    def worker():
+        try:
+            result["cameras"] = list_cameras(with_modes=False)
+        except Exception as e:  # noqa: BLE001
+            result["error"] = e
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join(30)
+    assert "error" not in result, result.get("error")
+    assert isinstance(result["cameras"], list)

@@ -85,11 +85,24 @@ def _quiet_native_output():
             os.close(fd)
 
 
+def _com_for_this_thread() -> None:
+    """DirectShow is COM: every thread that lists cameras needs COM set up. comtypes
+    does it only for the thread that first imports it, so the UI's request threads
+    (and any other thread) do it here. Already set up: nothing happens."""
+    import comtypes
+
+    try:
+        comtypes.CoInitializeEx(comtypes.COINIT_APARTMENTTHREADED)
+    except OSError:
+        pass  # set up already, in another mode: still usable for this
+
+
 def list_cameras(with_modes: bool = True, include_virtual: bool = False) -> list[CameraInfo]:
     if sys.platform != "win32":
         raise RuntimeError("camera listing is only implemented on Windows (DirectShow)")
     from pygrabber.dshow_graph import FilterGraph
 
+    _com_for_this_thread()
     cameras = []
     with _quiet_native_output():
         names = FilterGraph().get_input_devices()

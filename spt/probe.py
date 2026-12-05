@@ -175,6 +175,10 @@ def load_probe(path: str | Path) -> AnyProbe:
     return ProbeSpec.from_json(data)
 
 
+WAND_COLOR = (0, 255, 0)  # BGR green: the wand's markers, in every job
+REFERENCE_COLOR = (255, 120, 0)  # BGR blue: the reference board
+
+
 def draw_detection(image: np.ndarray, det, color: tuple, scale: float = 1.0) -> None:
     """Draw a detection on a picture (in place; `scale` = picture pixels per camera
     pixel): each marker of a marker map outlined with its ID, a board's corners as dots."""

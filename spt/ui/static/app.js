@@ -94,8 +94,9 @@ async function loadOptions() {
     jobs.append(el("h3", {}, group));
     for (const j of members) {
       const input = el("input", { type: "radio", name: "job", value: j.name, disabled: !j.ready, checked: j.name === chosenJob });
-      input.addEventListener("change", () => { chosenJob = j.name; renderJobForm(); });
-      jobs.append(el("label", { class: j.ready ? "" : "coming" }, input, " " + j.title + (j.ready ? "" : "  (coming)")));
+      input.addEventListener("change", () => { chosenJob = j.name; renderJobForm(); if (state) render(state); });
+      jobs.append(el("label", { class: j.ready ? "" : "coming", "data-job": j.name }, input, " " + j.title
+        + (j.ready ? "" : "  (coming)"), el("span", { class: "running-badge", hidden: true }, "running")));
       if (j.description) jobs.append(el("div", { class: "job-desc" }, j.description));
     }
   }
@@ -234,8 +235,22 @@ function render(s) {
   renderReopen(s.sources);
 
   // Job
+  // Which job runs, always plain: a badge in the list, a line in the settings, and Start
+  // naming the job it starts.
   const job = s.job;
-  $("job-title").textContent = job ? `${job.title} running` : "no job running";
+  const chosen = options && options.jobs.find((j) => j.name === chosenJob);
+  for (const label of document.querySelectorAll("#jobs label[data-job]")) {
+    label.querySelector(".running-badge").hidden = !job || label.dataset.job !== job.name;
+  }
+  const same = job && chosen && job.name === chosen.name;
+  let status = "no job running";
+  if (job && same) status = `${job.title} is running`;
+  else if (job && !job.can_stop) status = `${job.title} is running (the live view). ` + (chosen ? `Start runs ${chosen.title} instead.` : "");
+  else if (job) status = `${job.title} is running: stop it before starting ${chosen ? chosen.title : "another job"}.`;
+  $("job-title").textContent = status;
+  $("job-title").className = same ? "good" : job && job.can_stop ? "warn" : "muted";
+  $("job-pane").classList.toggle("running", !!same); // its settings can't change while it runs
+  $("start-btn").textContent = chosen ? `Start ${chosen.title}` : "Start";
   $("hint").textContent = job ? (job.hint || " ") : " ";
   const nums = $("numbers");
   nums.replaceChildren();
@@ -245,10 +260,13 @@ function render(s) {
       nums.append(el("dt", {}, label), el("dd", {}, String(v)));
     }
   }
-  $("start-btn").disabled = !!job;
-  $("save-btn").disabled = !job;
+  $("start-btn").disabled = !chosen || !!same || !!(job && job.can_stop);
+  $("save-btn").disabled = !job || !job.can_stop;
   $("save-btn").classList.toggle("ready", !!(job && job.done));
-  $("stop-btn").disabled = !job;
+  $("stop-btn").disabled = !job || !job.can_stop;
+  $("save-btn").textContent = job && job.can_stop ? `${job.save_label || "Save"} ${job.title}` : "Save";
+  $("save-btn").title = job && job.save_label === "Finish" ? "end the session (its points are already saved)" : "";
+  $("stop-btn").textContent = job && job.can_stop ? `Stop ${job.title}` : "Stop";
 
   // The job's own buttons (e.g. Undo last point), only while it runs.
   const actions = (job && job.actions) || [];

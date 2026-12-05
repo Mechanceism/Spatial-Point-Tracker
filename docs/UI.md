@@ -30,14 +30,22 @@ board screen.
   reset); the sizes are kept in the browser. The camera views always fit their area
   (no scrolling): the number of columns is picked so the pictures are as large as
   possible; click a view to show it alone, again to go back.
+- **Which job runs** is always shown: a green "running" badge in the list and a line at
+  the top of the settings ("Digitize is running", or "Preview is running (the live
+  view). Start runs Digitize instead."). Start names the job it starts; Save and Stop
+  name the job they end (Digitize's Save is **Finish**: its points are saved as they
+  come). Preview can't be stopped: it is what runs when nothing else does. While a job
+  runs its settings form is hidden, so its numbers (tip x y z, points) show.
+- **Colours:** the wand's markers are green in every job (outlined, with their IDs),
+  the reference board blue, other markers yellow.
 - **Job list:** in three groups, in the order they are done, each with a line saying
   what it is for: **Camera calibration** (Calibrate camera), **Wand calibration** (Map
   probe, then Pivot) and **General use** (Preview, Digitize, Measure test).
 - **Jobs:** Preview runs whenever no other job does (at start, and again after another
-  job stops). It draws the markers (yellow, with IDs) and board corners (reference
-  green, target orange, probe magenta) on each view, with the detection time and
+  job stops). It draws the markers (the wand green, others yellow, with IDs) and board corners (reference
+  blue, target orange, probe magenta) on each view, with the detection time and
   sharpness per camera. Pivot and Digitize outline the markers they use with their IDs
-  too (reference green, probe blue). **Pivot** uses every open calibrated camera (cameras without a
+  too (wand green, reference board blue). **Pivot** uses every open calibrated camera (cameras without a
   calibration are left out): pick the probe file, tip type and goals, Start, and tilt
   the probe about its tip in a dent. Each view shows the probe points (green), the pivot
   (magenta cross), the estimated tip (red circle) and a border by state (green =

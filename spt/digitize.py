@@ -27,7 +27,7 @@ from .boards import BoardSpec
 from .calibration import CameraCalibration
 from .detect import BoardDetector
 from .pose import MIN_POSE_CORNERS, Pose, estimate_pose, pose_row, relative_pose
-from .probe import AnyProbe, ProbeTracker, draw_detection
+from .probe import REFERENCE_COLOR, WAND_COLOR, AnyProbe, ProbeTracker, draw_detection
 
 
 @dataclass
@@ -288,7 +288,7 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
          points: list[tuple[str, np.ndarray, bool]] | None = None, show_points: bool = True,
          show_tip: bool = True) -> None:
     """Draw on the camera picture (in place; `scale` = picture pixels per camera pixel):
-    reference (green) and probe (blue) markers, targets (magenta crosses, should sit on
+    reference board (blue) and wand (green) markers, targets (magenta crosses, should sit on
     the screen's crosshairs), the overlay - the captured points where they are in space
     (cyan, named; `points` = (name, reference xyz, current), default the session's;
     needs the reference board) and the wand's tip (red crosshair; needs only the wand) -
@@ -298,8 +298,8 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
     dot = max(3, w // 320)
     text = max(0.45, w / 1900)
     ref_det, probe_det = session.last_detections
-    draw_detection(image, ref_det, (0, 255, 0), scale)
-    draw_detection(image, probe_det, (255, 200, 0), scale)
+    draw_detection(image, ref_det, REFERENCE_COLOR, scale)
+    draw_detection(image, probe_det, WAND_COLOR, scale)
     ref = step.sample.ref if step.sample is not None else session.last_ref
     if ref is not None and session.targets:
         for q in _project(calib, ref, list(session.targets.values())):

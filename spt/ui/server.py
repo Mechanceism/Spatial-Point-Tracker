@@ -207,6 +207,8 @@ class UIServer:
             self.settings.job_started(cls.name, options)
             return {}
         if path == "/api/job/stop":
+            if hub.job is not None and not getattr(hub.job, "can_stop", True) and hub.idle_job is not None:
+                raise ApiError(400, f"{hub.job.title} runs whenever no other job does: start another job instead")
             return {"lines": hub.stop_job(save=bool(body.get("save")))}
         if path == "/api/job/action":
             job = hub.job

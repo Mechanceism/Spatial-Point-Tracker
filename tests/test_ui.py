@@ -455,3 +455,30 @@ def test_preview_runs_whenever_no_other_job_does():
     hub.resume_idle()
     hub.stop_job(save=False, resume=False)
     assert hub.job is None
+
+
+def test_the_live_view_job_cant_be_stopped_from_the_page(server):
+    server.hub.idle_job = PreviewJob
+    server.hub.resume_idle()
+    job = json.loads(request(server, "GET", "/api/state")[2])["job"]
+    assert job["name"] == "preview" and job["can_stop"] is False and job["save_label"] == "Save"
+    status, _, body = request(server, "POST", "/api/job/stop", {"save": True})
+    assert status == 400 and b"start another job instead" in body
+    assert isinstance(server.hub.job, PreviewJob)
+    server.hub.stop_job(save=False, resume=False)
+
+
+def test_preview_draws_the_wand_green_and_other_markers_yellow():
+    from spt.probe import WAND_COLOR
+    from spt.ui.jobs import MARKER_COLOR
+
+    job = PreviewJob()
+    square = [[100, 100], [200, 100], [200, 200], [100, 200]]
+    other = [[400, 100], [500, 100], [500, 200], [400, 200]]
+    job._seen["cam"] = {"markers": {66: np.array(square, float), 120: np.array(other, float)}, "boards": {},
+                        "ms": 1.0, "sharp": None, "phone_ms": None, "ref": None}
+    view = np.zeros((480, 960, 3), np.uint8)
+    job.draw(type("S", (), {"key": "cam", "calib": None})(), view, 1.0)
+    assert np.all(view[95:106, 140:160] == WAND_COLOR, axis=2).any()
+    assert np.all(view[95:106, 440:460] == MARKER_COLOR, axis=2).any()
+    assert not np.all(view[95:106, 140:160] == MARKER_COLOR, axis=2).any()

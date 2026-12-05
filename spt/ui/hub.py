@@ -276,5 +276,9 @@ class CameraHub:
         with self._lock:
             sources = [s.info() for s in self.sources.values()]
             job = self.job
-        return {"sources": sources, "phone": self.phone_status(), "overlay": dict(self.overlay),
-                "job": None if job is None else job.state()}
+        js = None
+        if job is not None:
+            js = job.state()
+            js["can_stop"] = getattr(job, "can_stop", True)
+            js["save_label"] = getattr(job, "save_label", "Save")
+        return {"sources": sources, "phone": self.phone_status(), "overlay": dict(self.overlay), "job": js}

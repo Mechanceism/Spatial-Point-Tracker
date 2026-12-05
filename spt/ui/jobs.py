@@ -33,7 +33,7 @@ from ..measure import PointMeasurer
 from ..pivot_session import PivotCam, PivotConfig, PivotSession
 from ..pose import estimate_pose
 from ..prism import DESIGNS
-from ..probe import load_probe
+from ..probe import REFERENCE_COLOR, WAND_COLOR, draw_detection, load_probe
 
 
 GROUPS = ("Camera calibration", "Wand calibration", "General use")
@@ -43,6 +43,8 @@ class Job:
     name = "job"
     title = "Job"
     group = "General use"  # one of GROUPS: where the page lists it
+    can_stop = True  # Preview: no (it is what runs when nothing else does)
+    save_label = "Save"  # the Save button's word (Digitize: Finish - its points are saved as they come)
     description = ""  # what it is for, for the page
 
     @classmethod
@@ -82,7 +84,9 @@ class Job:
         return []
 
 
-BOARD_COLORS = {"reference": (0, 220, 0), "target": (0, 200, 255), "probe": (255, 0, 255)}
+BOARD_COLORS = {"reference": REFERENCE_COLOR, "target": (0, 200, 255), "probe": (255, 0, 255)}
+WAND_IDS = {i for d in DESIGNS.values() for i in d.ids}  # the printed wands' marker IDs
+MARKER_COLOR = (0, 220, 255)  # BGR yellow: other markers
 
 
 class PreviewJob(Job):
@@ -93,6 +97,7 @@ class PreviewJob(Job):
     title = "Preview"
     description = ("Check what each camera sees: markers with their IDs, board corners, detection "
                    "time and sharpness. Runs by itself whenever no other job does.")
+    can_stop = False
 
     def __init__(self, options: dict | None = None):
         super().__init__(options)
@@ -142,11 +147,9 @@ class PreviewJob(Job):
             seen = self._seen.get(source.key)
         if seen is None:
             return
-        thick = max(1, round(2 * scale * 2))
-        for mid, c in seen["markers"].items():
-            pts = np.round(np.asarray(c) * scale).astype(np.int32)
-            cv2.polylines(view, [pts], True, (0, 220, 255), thick, cv2.LINE_AA)
-            cv2.putText(view, str(mid), tuple(pts[0]), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 220, 255), 1, cv2.LINE_AA)
+        markers = seen["markers"]
+        draw_detection(view, {i: c for i, c in markers.items() if i in WAND_IDS}, WAND_COLOR, scale)
+        draw_detection(view, {i: c for i, c in markers.items() if i not in WAND_IDS}, MARKER_COLOR, scale)
         for name, d in seen["boards"].items():
             color = BOARD_COLORS.get(name, (255, 255, 255))
             for x, y in np.asarray(d.corners).reshape(-1, 2):
@@ -166,7 +169,7 @@ class PreviewJob(Job):
                 line += f", sharpness {s['sharp']:.0f}"
             numbers[key] = line
         hint = "show markers or boards to the cameras" if not any(s["markers"] for s in seen.values()) else \
-            "detections drawn on each view: markers yellow, board corners by board"
+            "detections drawn on each view: the wand's markers green, others yellow, board corners by board"
         if self._points() and not any(s.get("ref") is not None for s in seen.values()):
             hint += "; the project's points show when a calibrated camera sees the reference board"
         return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers}
@@ -391,6 +394,7 @@ class DigitizeJob(Job):
 
     name = "digitize"
     title = "Digitize"
+    save_label = "Finish"
     description = ("Measure points: touch a point with the wand's tip and hold still. Points go into "
                    "the open project (or a points file). The view shows the tip and the points.")
     actions = [{"name": "undo", "label": "Undo last point"}]

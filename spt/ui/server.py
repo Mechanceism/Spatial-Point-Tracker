@@ -155,8 +155,10 @@ class UIServer:
             except ValueError as e:
                 frame_error = f"{e}; showing reference board coordinates until then"
             capturing = getattr(self.hub.job, "project", None) is p
+            auto = bool(getattr(getattr(self.hub.job, "session", None), "auto_capture", False)) if capturing else False
             return {"name": p.name, "folder": str(p.folder), "frame": p.frame, "frame_text": p.frame_text(),
                     "frame_error": frame_error, "current": p.current, "capturing": capturing,
+                    "auto_capture": auto,
                     "points": p.table()}
 
     def options(self) -> dict:

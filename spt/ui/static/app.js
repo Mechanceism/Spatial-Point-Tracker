@@ -573,9 +573,10 @@ function renderProject(p) {
   $("project-frame").textContent = "frame: " + p.frame_text + (p.frame_error ? "  - " + p.frame_error : "");
   $("project-frame").className = p.frame_error ? "warn" : "muted";
   const capturing = $("project-capturing");
-  capturing.textContent = p.capturing
+  capturing.textContent = !p.capturing ? "" : p.auto_capture
     ? `Digitize is capturing: touch ${p.current || "a new point"} and hold still.`
-    : "Start Digitize (with the probe in view) to capture points.";
+    : "Digitize is running: press Add point to record a point where the tip is.";
+  if (!p.capturing) capturing.textContent = "Start Digitize (with the wand in view) to capture points.";
   capturing.className = p.capturing ? "good" : "warn";
 
   // 3-point frame pickers: rebuilt only when the point names change (keeps a choice being made).

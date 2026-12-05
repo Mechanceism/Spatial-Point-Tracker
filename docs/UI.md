@@ -122,8 +122,10 @@ board screen.
   phone's camera never starts by itself), the board screen's monitor, layout and
   pitch, the last job and each job's options, the project open last.
 - **Overlay:** Digitize shows the wand's tip (red crosshair, "tip") whenever the wand
-  is seen, and every captured point of the project where it is in space (cyan dot with
-  its name; yellow for the point selected to capture again). Preview shows the points
+  is seen, and every captured point of the project where it is in space (a cyan ball with
+  its name; yellow for the point selected to capture again). Each ball is drawn 4 mm in
+  radius at its real distance (true perspective: half as big at twice the distance), and
+  farther ones are drawn first, so near and far points tell apart without moving the camera. Preview shows the points
   too, in every calibrated camera. **The points need the reference board in view**:
   they are measured from it, and placed by it (with the square size they were measured
   with), so they stay in place as the camera or the object moves. Without the board,

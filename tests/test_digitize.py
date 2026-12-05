@@ -187,3 +187,17 @@ def test_interpolated_pose_and_a_held_pose():
     held = sm.update(None, now=0.3)
     assert held is not None and sm.held and held.t[2] == pytest.approx(500.0)
     assert sm.update(None, now=0.6) is None and not sm.held  # gone longer than a flicker
+
+
+def test_points_are_drawn_bigger_when_nearer():
+    from spt.digitize import CAMERA, draw_points, point_radius_px
+
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+    assert point_radius_px(calib, 250.0) == pytest.approx(2 * point_radius_px(calib, 500.0))
+
+    def area(z):
+        img = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
+        draw_points(img, calib, CAMERA, [("p", np.array([0.0, 0.0, z]), False)])
+        return int(np.count_nonzero(img[..., 0] > 200))  # the cyan ball
+
+    assert area(300.0) > 3 * area(600.0) > 0  # area goes with 1 / distance squared

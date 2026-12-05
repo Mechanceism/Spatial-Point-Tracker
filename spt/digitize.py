@@ -351,20 +351,32 @@ def _project(calib: CameraCalibration, ref: Pose, xyz: list) -> list[tuple[float
     return _project_cam(calib, [ref.apply(p) for p in xyz])
 
 
+POINT_RADIUS_MM = 4.0  # a point is drawn as a ball this size, so nearer points look bigger
+
+
+def point_radius_px(calib: CameraCalibration, depth_mm: float, radius_mm: float = POINT_RADIUS_MM) -> float:
+    """How big (camera pixels) a ball of radius_mm looks depth_mm from the camera."""
+    return float(calib.camera_matrix[0, 0]) * radius_mm / depth_mm
+
+
 def draw_points(image: np.ndarray, calib: CameraCalibration, ref: Pose,
                 points: list[tuple[str, np.ndarray, bool]], scale: float = 1.0) -> None:
     """The points (name, reference-frame xyz, current) where they are in space: cyan
-    dots with their names (yellow: the point being captured again)."""
+    balls of POINT_RADIUS_MM, sized by their distance from the camera (true perspective),
+    with their names (yellow: the point being captured again). Farther ones are drawn
+    first, so nearer ones cover them."""
     w = image.shape[1]
-    dot, text = max(3, w // 320), max(0.45, w / 1900)
-    for (name, _, current), q in zip(points, _project(calib, ref, [p[1] for p in points])):
-        if q is None:
-            continue
+    text = max(0.45, w / 1900)
+    cam = [ref.apply(p[1]) for p in points]
+    drawn = [(c[2], name, current, q) for (name, _, current), c, q in zip(points, cam, _project_cam(calib, cam))
+             if q is not None]
+    for depth, name, current, q in sorted(drawn, key=lambda d: -d[0]):
         at = (round(q[0] * scale), round(q[1] * scale))
+        r = int(round(min(max(point_radius_px(calib, depth) * scale, 2.0), w / 12)))
         color = CURRENT_COLOR if current else POINT_COLOR
-        cv2.circle(image, at, dot * 2 + 1, (0, 0, 0), -1, cv2.LINE_AA)
-        cv2.circle(image, at, dot * 2, color, -1, cv2.LINE_AA)
-        _label(image, name, (at[0] + dot * 3, at[1] - dot * 2), color, text)
+        cv2.circle(image, at, r + 1, (0, 0, 0), -1, cv2.LINE_AA)
+        cv2.circle(image, at, r, color, -1, cv2.LINE_AA)
+        _label(image, name, (at[0] + r + 3, at[1] - r), color, text)
 
 
 def _label(image: np.ndarray, text: str, at: tuple[int, int], color: tuple, size: float) -> None:

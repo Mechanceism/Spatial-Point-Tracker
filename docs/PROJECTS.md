@@ -51,7 +51,8 @@ Importing skips names that are already in the project.
 
 ### Confidence
 
-Each point shows how far to trust it: a dot and ±the tip's RMS scatter over the frames
+Coordinates are in millimetres (the list's headers say so). Each point shows how far
+to trust it: a dot and ±the tip's RMS scatter in mm (e.g. "±0.32 mm") over the frames
 averaged (repeatability, not the whole error; hover for frames and notes).
 
 | level | when |

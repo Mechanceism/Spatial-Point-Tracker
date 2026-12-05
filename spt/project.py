@@ -73,7 +73,7 @@ def confidence(c: Capture) -> dict:
         detail += "; taken without the board, joined when it came back (the camera assumed still)"
     elif c.frame.startswith("camera:"):
         detail += "; measured from the camera"
-    return {"level": level, "text": f"\u00b1{c.spread_mm:.2f}", "detail": detail}
+    return {"level": level, "text": f"\u00b1{c.spread_mm:.2f} mm", "detail": detail}
 
 
 @dataclass

@@ -24,6 +24,9 @@ board screen.
   on that monitor), Show / Hide. The window stays open while the layout changes; each
   layout shown is saved as `output/scenes/scene_<layout>.json` like `show`. If Windows
   scales the window, the line turns red: the boards are not the size the scene file says.
+- **Job list:** in three groups, in the order they are done, each with a line saying
+  what it is for: **Camera calibration** (Calibrate camera), **Wand calibration** (Map
+  probe, then Pivot) and **General use** (Preview, Digitize, Measure test).
 - **Jobs:** Preview runs whenever no other job does (at start, and again after another
   job stops). It draws the markers (yellow, with IDs) and board corners (reference
   green, target orange, probe magenta) on each view, with the detection time and

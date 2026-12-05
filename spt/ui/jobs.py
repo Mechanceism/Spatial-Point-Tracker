@@ -35,9 +35,14 @@ from ..prism import DESIGNS
 from ..probe import load_probe
 
 
+GROUPS = ("Camera calibration", "Wand calibration", "General use")
+
+
 class Job:
     name = "job"
     title = "Job"
+    group = "General use"  # one of GROUPS: where the page lists it
+    description = ""  # what it is for, for the page
 
     @classmethod
     def fields(cls) -> list[dict]:
@@ -85,6 +90,8 @@ class PreviewJob(Job):
 
     name = "preview"
     title = "Preview"
+    description = ("Check what each camera sees: markers with their IDs, board corners, detection "
+                   "time and sharpness. Runs by itself whenever no other job does.")
 
     def __init__(self, options: dict | None = None):
         super().__init__(options)
@@ -197,6 +204,10 @@ class PivotJob(Job):
 
     name = "pivot"
     title = "Pivot"
+    group = "Wand calibration"
+    description = ("Find the wand's tip, after mapping it or when the tip changed: rest the tip in a "
+                   "dent and tilt the wand around it (two cameras are more accurate). Save writes the "
+                   "tip into the wand's file.")
 
     @classmethod
     def fields(cls) -> list[dict]:
@@ -270,6 +281,10 @@ class MapProbeJob(Job):
 
     name = "map-probe"
     title = "Map probe"
+    group = "Wand calibration"
+    description = ("Once per new wand (printed or rebuilt): turn it in front of one calibrated camera, "
+                   "holding still now and then, to measure where its markers really are. Save writes "
+                   "the wand's marker map. Then run Pivot.")
 
     @classmethod
     def fields(cls) -> list[dict]:
@@ -351,6 +366,8 @@ class DigitizeJob(Job):
 
     name = "digitize"
     title = "Digitize"
+    description = ("Measure points: touch a point with the wand's tip and hold still. Points go into "
+                   "the open project (or a points file). The view shows the tip and the points.")
     actions = [{"name": "undo", "label": "Undo last point"}]
 
     @classmethod
@@ -500,6 +517,10 @@ class CalibrateJob(Job):
 
     name = "calibrate"
     title = "Calibrate camera"
+    group = "Camera calibration"
+    description = ("Do this first for each camera, and again after changing its focus or resolution: "
+                   "move the reference board around the view, holding still now and then. Save writes "
+                   "the camera's calibration file.")
 
     @classmethod
     def fields(cls) -> list[dict]:
@@ -669,6 +690,8 @@ class MeasureJob(Job):
 
     name = "measure"
     title = "Measure (test)"
+    description = ("Accuracy test: measures the board screen's target corner and compares it with "
+                   "the exact truth of the 'measure' layout.")
 
     @classmethod
     def fields(cls) -> list[dict]:
@@ -807,4 +830,5 @@ class MeasureJob(Job):
         return lines
 
 
-JOBS = {j.name: j for j in (PreviewJob, PivotJob, MapProbeJob, DigitizeJob, CalibrateJob, MeasureJob)}
+# In the order the page lists them (by group, in the order they are done).
+JOBS = {j.name: j for j in (CalibrateJob, MapProbeJob, PivotJob, PreviewJob, DigitizeJob, MeasureJob)}

@@ -28,7 +28,7 @@ from .. import paths
 from ..display import LAYOUTS
 from ..project import Project, list_projects
 from .hub import CameraHub, SourceSpec, list_calibrations
-from .jobs import JOBS
+from .jobs import GROUPS, JOBS
 from .settings import Settings
 
 STATIC = Path(__file__).parent / "static"
@@ -150,8 +150,11 @@ class UIServer:
             "monitors": self.screen.monitors() if self.screen is not None else [],
             "layouts": list(LAYOUTS),
             "projects": list_projects(self.projects_root),
-            "jobs": [{"name": j.name, "title": j.title, "ready": True, "fields": j.fields()} for j in JOBS.values()]
-                    + [{"name": n, "title": t, "ready": False} for n, t in COMING_JOBS],
+            "job_groups": list(GROUPS),
+            "jobs": [{"name": j.name, "title": j.title, "group": j.group, "description": j.description,
+                      "ready": True, "fields": j.fields()} for j in JOBS.values()]
+                    + [{"name": n, "title": t, "group": "General use", "description": "", "ready": False}
+                       for n, t in COMING_JOBS],
         }
 
     # -- commands ------------------------------------------------------------------------

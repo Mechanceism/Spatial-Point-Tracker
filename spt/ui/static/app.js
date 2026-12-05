@@ -85,12 +85,19 @@ async function loadOptions() {
   if (keep.layout) lay.value = keep.layout;
   if (keep.what) what.value = keep.what;
 
+  // Jobs by group (camera calibration, wand calibration, general use), each with what it is for.
   const jobs = $("jobs");
   jobs.replaceChildren();
-  for (const j of options.jobs) {
-    const input = el("input", { type: "radio", name: "job", value: j.name, disabled: !j.ready, checked: j.name === chosenJob });
-    input.addEventListener("change", () => { chosenJob = j.name; renderJobForm(); });
-    jobs.append(el("label", { class: j.ready ? "" : "coming" }, input, " " + j.title + (j.ready ? "" : "  (coming)")));
+  for (const group of options.job_groups || []) {
+    const members = options.jobs.filter((j) => j.group === group);
+    if (!members.length) continue;
+    jobs.append(el("h3", {}, group));
+    for (const j of members) {
+      const input = el("input", { type: "radio", name: "job", value: j.name, disabled: !j.ready, checked: j.name === chosenJob });
+      input.addEventListener("change", () => { chosenJob = j.name; renderJobForm(); });
+      jobs.append(el("label", { class: j.ready ? "" : "coming" }, input, " " + j.title + (j.ready ? "" : "  (coming)")));
+      if (j.description) jobs.append(el("div", { class: "job-desc" }, j.description));
+    }
   }
   renderJobForm();
 }

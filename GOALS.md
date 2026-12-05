@@ -12,12 +12,15 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 - Branch **`probe-marker-map`** (not merged): `pivot` and `digitize` take a probe
   marker map (`*.map.json`) as the probe, ball tips recorded and handled in the touch
-  test. 113 tests, all passing (`.venv\Scripts\python -m pytest`).
+  test; the pivot's goal counts tilt, not twist. 114 tests, all passing (`.venv\Scripts\python -m pytest`).
 - **hex30 built** by the user: template printed and checked at exactly 100 mm, glued,
   rigid wand with a **10 mm ball** (radius 5) on the axis.
 - **hex30 mapped** with the NexiGo (`output\probes\hex30.map.json`): 35 views,
   1.08 px with the design layout -> 0.44 px measured, markers 0.55-1.18 mm off the
   design; face 0 (IDs 60/61) fits worst (0.62-0.64 px), fewest views.
+- **Ball tip pivoted** (first run): residual 0.87 mm RMS, tip (0.17, -0.43, +81.57) mm,
+  at the prism's TOP end (template wrapped the other way; harmless). Only 20° of
+  tilt (mostly twist); halves differ 0.7 mm in length: re-run with more tilt.
 - Printed reference / target boards and loose markers (`output\print\print_all_letter.pdf`):
   not confirmed yet; only the hex30 template is known to be printed.
 - **Phone (S23, SPT Camera 0.10 installed; 0.11 built, not installed):** see
@@ -32,9 +35,10 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 ### Next session
 
-1. Pivot the ball tip: seat it in a 5-8 mm hole or a countersink, then
+1. Re-run the ball-tip pivot with 25-30° of tilt in every direction (the goal now
+   counts tilt only), same hole:
    `python -m spt pivot --probe output\probes\hex30.map.json --calib output\calibrations\nexigo_n930e_fhd_webcam.calib.json --tip ball --ball-radius-mm 5`
-   (docs/PROBE.md, "Pivot and digitize with a map probe").
+   (`--tip` can be left out now; docs/PROBE.md, "Pivot and digitize with a map probe").
 2. Re-run the touch test with the hex30 (Kamvas `show --layout touch`, then
    `digitize --probe output\probes\hex30.map.json --scene ...`), then on printed boards.
 3. Fusion with printed boards (no cover glass).
@@ -78,7 +82,7 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   - [x] `map-probe`: collect views of a prism probe (still, two+ faces, new angle,
         face / neighbour coverage), refine, save the map
   - [x] Run `map-probe` on the printed hex30 (0.44 px, markers 0.55-1.18 mm off design)
-  - [ ] Pivot the printed hex30's ball tip
+  - [x] Pivot the printed hex30's ball tip (0.87 mm; re-run with more tilt)
   - [x] Loose marker sheets (`marker-sheets`): 165-25 mm, DICT_5X5_250 IDs 100-177
   - [ ] Multi-board reference maps for a car corner; grow by adding boards seen
         together with mapped ones; re-solve without losing stored points

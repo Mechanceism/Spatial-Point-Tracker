@@ -4,7 +4,7 @@ import pytest
 
 from spt.calibration import CameraCalibration
 from spt.detect import BoardDetector
-from spt.pivot import rotation_spread, solve_pivot, solve_pivot_robust
+from spt.pivot import rotation_spread, solve_pivot, solve_pivot_robust, tilt_spread
 from spt.pose import Pose, estimate_pose
 from spt.probe import ProbeSpec, screen_image, screen_probe
 
@@ -52,6 +52,18 @@ def test_needs_rotation_to_be_determined():
     r = solve_pivot(same)
     assert r.spread_deg < 1e-6
     assert r.condition > 1e6  # one orientation cannot separate tip from pivot
+
+
+def test_tilt_spread_ignores_twist_about_the_tip_line():
+    """Twisting about the tip-to-probe line pins the tip only across that line: a
+    pivot needs tilt. Twist alone gives a large rotation spread but no tilt."""
+    tip = np.array([0.0, 0.0, -80.0])  # prism probe: tip on its axis (z)
+    twist = poses_about_pivot([(0, 0, rz) for rz in (0, 60, 120, 180)], tip=tip)
+    assert rotation_spread(twist) > 80
+    assert tilt_spread(twist, tip) < 1e-6
+    tilted = poses_about_pivot([(0, 0, 0), (20, 0, 0), (0, 0, 90)], tip=tip)
+    assert tilt_spread(tilted, tip) == pytest.approx(2 / 3 * 20, abs=1.0)  # 20 deg apart, mean in between
+    assert solve_pivot(twist + tilted).tilt_deg == pytest.approx(tilt_spread(twist + tilted, tip), abs=1e-6)
 
 
 def test_rotation_spread():

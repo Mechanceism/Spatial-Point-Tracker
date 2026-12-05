@@ -239,6 +239,20 @@ Simulation (hex30 glued ~1° / 0.5 mm off, 27 poses about the ball centre, 0.15 
 noise): with the measured map the tip is **0.03 mm** off (residual 0.13 mm); with the
 design layout, 0.71 mm off (residual 0.89 mm).
 
+**Tilt, not twist.** With the tip on the probe's axis, twisting the probe in the hole
+pins the tip across the axis but not along it; only tilting does. The pivot's goal
+(`--spread`, 25°) counts the **tilt** of the tip-to-probe line, twist excluded (it
+used to count the whole rotation, twist included).
+
+First ball-tip pivot (hex30, 10 mm ball, NexiGo, ~0.4 m, 2026-12-05): 660 of 674
+samples, **residual 0.87 mm RMS** (worst 2.0), tip at (0.17, -0.43, **+81.57**) mm:
+on the axis, at the TOP end of the prism (the template went on the other way round;
+harmless, the map measured the real markers). The residual is mostly camera depth
+(0.79 mm along the view, 0.35 / 0.14 across) and does not depend on 2 vs 3 faces
+seen. The run was mostly twist (180°) with only **20° of tilt**; the first and second
+halves give tip lengths 0.7 mm apart, so a re-run with 25-30° of tilt in every
+direction should firm up the length.
+
 ## Loose markers (reference maps)
 
 `python -m spt marker-sheets` writes `output/print/markers/loose_markers.pdf`: one size per

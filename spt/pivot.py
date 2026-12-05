@@ -6,6 +6,11 @@ where `tip` is the tip in the probe frame and P is the fixed dent position in th
 camera frame. Stacking [R_i  -I] [tip; P] = -t_i over all poses gives a linear least
 squares problem. The residual (how far each pose puts the tip from P) shows how good
 the calibration is; it needs rotations in several directions to be well determined.
+
+Twisting the probe about the line through the tip (for a prism probe: its own axis)
+fixes the tip's position across that line but says nothing about its distance along
+it; only *tilting* that line does. So the spread that counts is the tilt: how far the
+direction from the tip to the probe origin swings (:func:`tilt_spread`).
 """
 
 from __future__ import annotations
@@ -23,7 +28,8 @@ class PivotResult:
     pivot: np.ndarray  # camera frame (or whatever frame the poses are in), mm
     residuals: np.ndarray  # per pose, mm
     rms_mm: float
-    spread_deg: float  # how widely the probe was rotated (largest angle between poses)
+    spread_deg: float  # how widely the probe was rotated (largest angle from the mean orientation)
+    tilt_deg: float  # how widely the tip-to-probe line was tilted (twist about it excluded)
     condition: float  # condition number of the system (large = poorly determined)
 
     @property
@@ -49,6 +55,7 @@ def solve_pivot(poses: list[Pose]) -> PivotResult:
         residuals=residuals,
         rms_mm=float(np.sqrt(np.mean(residuals**2))),
         spread_deg=rotation_spread(poses),
+        tilt_deg=tilt_spread(poses, tip),
         condition=float(np.linalg.cond(A)),
     )
 
@@ -78,3 +85,19 @@ def rotation_spread(poses: list[Pose]) -> float:
     mean = U @ Vt
     angles = [np.degrees(np.arccos(np.clip((np.trace(mean.T @ p.R) - 1) / 2, -1.0, 1.0))) for p in poses]
     return float(max(angles))
+
+
+def tilt_spread(poses: list[Pose], tip: np.ndarray) -> float:
+    """Largest angle (degrees) between the tip-to-probe-origin direction of any pose
+    and the mean direction. Twist about that line does not count. With the tip at the
+    probe origin there is no line: falls back to :func:`rotation_spread`."""
+    tip = np.asarray(tip, float)
+    if not poses:
+        return 0.0
+    if np.linalg.norm(tip) < 1.0:
+        return rotation_spread(poses)
+    u = np.array([p.R @ (-tip) for p in poses])
+    u /= np.linalg.norm(u, axis=1, keepdims=True)
+    mean = u.mean(0)
+    mean /= np.linalg.norm(mean)
+    return float(np.degrees(np.arccos(np.clip(u @ mean, -1.0, 1.0))).max())

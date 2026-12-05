@@ -652,7 +652,7 @@ def cmd_pivot(args: argparse.Namespace) -> int:
                     if len(poses) >= 6 and len(poses) % 3 == 0:
                         result, keep = solve_pivot_robust(poses)
             prev = pose
-            done = (result is not None and len(keep) >= args.samples and result.spread_deg >= args.spread
+            done = (result is not None and len(keep) >= args.samples and result.tilt_deg >= args.spread
                     and result.rms_mm <= args.max_residual)
             if done and not was_done:
                 _beep(1800, 300)
@@ -679,7 +679,7 @@ def cmd_pivot(args: argparse.Namespace) -> int:
                 line1 = f"samples {len(poses)} - need 6 to start"
             else:
                 t = result.tip
-                line1 = (f"samples {len(keep)}/{args.samples}   spread {result.spread_deg:.0f}/{args.spread:.0f} deg   "
+                line1 = (f"samples {len(keep)}/{args.samples}   tilt {result.tilt_deg:.0f}/{args.spread:.0f} deg   "
                          f"residual RMS {result.rms_mm:.2f} mm (goal {args.max_residual:g})   tip x {t[0]:.1f} y {t[1]:.1f} z {t[2]:.1f}")
             hint = {
                 "none": "show the probe to the camera" if pose is None else "probe fit poor - check glare / focus",
@@ -725,7 +725,8 @@ def cmd_pivot(args: argparse.Namespace) -> int:
     probe.tip.rms_mm = round(result.rms_mm, 4)
     probe.tip.samples = len(keep)
     probe.save(args.probe)
-    print(f"\nPivot calibration: {len(keep)} of {len(poses)} samples used, rotation spread {result.spread_deg:.0f} deg")
+    print(f"\nPivot calibration: {len(keep)} of {len(poses)} samples used, tilt {result.tilt_deg:.0f} deg "
+          f"(rotation incl. twist {result.spread_deg:.0f} deg)")
     print(f"  tip (probe frame)  x {result.tip[0]:.2f}  y {result.tip[1]:.2f}  z {result.tip[2]:.2f} mm"
           + (f"   (ball centre, radius {probe.tip.radius_mm:g} mm)" if probe.tip.kind == "ball" else ""))
     print(f"  residual           RMS {result.rms_mm:.2f} mm, worst {result.residuals.max():.2f} mm")
@@ -733,6 +734,9 @@ def cmd_pivot(args: argparse.Namespace) -> int:
         d = result.tip - np.array(probe.tip.guess)
         what = "design tip" if isinstance(probe, MapProbe) else "hand guess"
         print(f"  vs {what:15} dx {d[0]:+.1f}  dy {d[1]:+.1f}  dz {d[2]:+.1f} mm")
+        if isinstance(probe, MapProbe) and float(np.dot(result.tip, probe.tip.guess)) < 0:
+            print("  note: the tip is at the TOP end of the prism (template wrapped the other way round). "
+                  "That is fine: the map measured where the markers really are.")
     print(f"saved {args.probe}\nraw samples: {raw} (poses), {raw_obs} (detections)")
     return 0
 
@@ -1639,7 +1643,7 @@ def build_parser() -> argparse.ArgumentParser:
     pv2.add_argument("--calib", required=True, help="camera calibration (its camera is used unless --camera)")
     pv2.add_argument("--camera", help="default: from the calibration;('phone:main' / 'phone:ultrawide' / 'phone:tele' = the SPT Camera app over USB)")
     pv2.add_argument("--samples", type=int, default=60, help="samples needed")
-    pv2.add_argument("--spread", type=float, default=25.0, help="rotation spread needed (deg)")
+    pv2.add_argument("--spread", type=float, default=25.0, help="tilt needed (deg): how far the tip-to-probe line swings, twist excluded")
     pv2.add_argument("--max-residual", type=float, default=1.0, help="residual goal (mm)")
     pv2.add_argument("--min-step", type=float, default=1.0, help="min rotation between samples (deg)")
     pv2.add_argument("--max-turn", type=float, default=3.0, help="max rotation per frame (deg), against blur")

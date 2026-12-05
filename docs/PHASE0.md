@@ -2,7 +2,7 @@
 
 Question: can a phone camera and printed markers locate a point to 1-2 mm?
 
-The **reference board** stands in for markers fixed to the car and defines the
+The **reference board** stands in for markers fixed to the object and defines the
 coordinate frame. The **target board** stands in for the probe. Each photo showing
 both gives one independent measurement of where the target's corner 0 is in the
 reference frame:

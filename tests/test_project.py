@@ -1,4 +1,4 @@
-"""Projects: point lists, captures, the car frame, CSV in and out."""
+"""Projects: point lists, captures, the 3-point frame, CSV in and out."""
 
 import csv
 
@@ -6,36 +6,36 @@ import numpy as np
 import pytest
 from synth import rot
 
-from spt.project import Capture, Project, car_frame, list_projects
+from spt.project import Capture, Project, frame_from_points, list_projects
 
 
 def cap(xyz, spread=0.1):
     return Capture(list(map(float, xyz)), spread, 15, "2026-12-05 16:00:00", "cam", "hex30", "ball r5", "s1")
 
 
-def test_car_frame_recovers_a_known_placement():
-    # The car frame sits in the reference frame turned and moved; three car points
-    # measured there must give back the car coordinates of any other point.
+def test_three_point_frame_recovers_a_known_placement():
+    # The object's frame sits in the reference frame turned and moved; three of its
+    # points measured there must give back the object coordinates of any other point.
     R_true = rot(10, -20, 35)
     o_true = np.array([120.0, -40.0, 300.0])
-    to_ref = lambda p: R_true.T @ np.asarray(p, float) + o_true  # car -> reference
-    R, o = car_frame(to_ref([0, 0, 0]), to_ref([500, 0, 0]), to_ref([200, 300, 0]))
+    to_ref = lambda p: R_true.T @ np.asarray(p, float) + o_true  # object -> reference
+    R, o = frame_from_points(to_ref([0, 0, 0]), to_ref([500, 0, 0]), to_ref([200, 300, 0]))
     other = np.array([123.0, -45.0, 67.0])
     assert np.allclose(R @ (to_ref(other) - o), other, atol=1e-9)
     assert np.allclose(R, R_true, atol=1e-12)
 
 
-def test_car_frame_needs_three_spread_points():
+def test_three_point_frame_needs_three_spread_points():
     with pytest.raises(ValueError, match="too close"):
-        car_frame(np.zeros(3), np.array([0.5, 0, 0]), np.array([0, 100.0, 0]))
+        frame_from_points(np.zeros(3), np.array([0.5, 0, 0]), np.array([0, 100.0, 0]))
     with pytest.raises(ValueError, match="on the x axis"):
-        car_frame(np.zeros(3), np.array([100.0, 0, 0]), np.array([300.0, 0, 0]))
+        frame_from_points(np.zeros(3), np.array([100.0, 0, 0]), np.array([300.0, 0, 0]))
 
 
 def test_point_list_csv_capture_order_and_saving(tmp_path):
-    p = Project.create("Test car", tmp_path)
+    p = Project.create("Test part", tmp_path)
     with pytest.raises(ValueError, match="exists"):
-        Project.create("Test car", tmp_path)
+        Project.create("Test part", tmp_path)
     added = p.import_csv("﻿Name,Group,x,y,z\nfl_upper,front left,0,0,0\nfl_lower,front left,,,\n"
                          "fl_tie,front left,10,20,30\nfl_upper,dup,,,\n")
     assert added == ["fl_upper", "fl_lower", "fl_tie"]
@@ -53,11 +53,12 @@ def test_point_list_csv_capture_order_and_saving(tmp_path):
     again = Project.load(p.folder)
     assert [x.name for x in again.points] == ["fl_upper", "fl_lower", "fl_tie"]
     assert again.point("fl_upper").captures[0].probe == "hex30" and again.current == "fl_tie"
-    assert list_projects(tmp_path) == ["Test car"]
+    assert list_projects(tmp_path) == ["Test part"]
+    assert p.add_point().name == "P1" and p.add_point("  ").name == "P2"  # no name needed
 
 
-def test_car_frame_in_the_project_and_export(tmp_path):
-    p = Project.create("car", tmp_path)
+def test_three_point_frame_in_the_project_and_export(tmp_path):
+    p = Project.create("part", tmp_path)
     for name in ("origin", "front", "left", "hardpoint"):
         p.add_point(name)
     p.point("hardpoint").nominal = [100.0, 50.0, 20.0]
@@ -67,7 +68,8 @@ def test_car_frame_in_the_project_and_export(tmp_path):
     p.record("origin", cap(to_ref([0, 0, 0])))
     with pytest.raises(ValueError, match="capture front"):
         p.export_csv()
-    assert p.table()[0]["xyz"] is None  # no frame yet: nothing shown in it
+    # Until the frame's points are captured, the table shows reference coordinates.
+    assert p.table()[0]["xyz"] == pytest.approx(to_ref([0, 0, 0]).tolist(), abs=1e-3)
     p.record("front", cap(to_ref([400, 0, 0])))
     p.record("left", cap(to_ref([0, 300, 0])))
     p.record("hardpoint", cap(to_ref([100.5, 50, 19])))
@@ -76,10 +78,10 @@ def test_car_frame_in_the_project_and_export(tmp_path):
     assert row["deviation_mm"] == pytest.approx([0.5, 0, -1], abs=1e-6)
     out = p.export_csv(tmp_path / "out.csv")
     rows = list(csv.DictReader(open(out)))
-    assert rows[3]["name"] == "hardpoint" and rows[3]["frame"] == "car"
+    assert rows[3]["name"] == "hardpoint" and rows[3]["frame"] == "3-point"
     assert float(rows[3]["x"]) == pytest.approx(100.5) and float(rows[3]["dev_z"]) == pytest.approx(-1)
 
-    with pytest.raises(ValueError, match="defines the car frame"):
+    with pytest.raises(ValueError, match="defines the 3-point frame"):
         p.remove_point("origin")
     p.rename_point("origin", "datum")
     assert p.frame["origin"] == "datum"

@@ -47,7 +47,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 ### Next session
 
 0. UI: Preview, Pivot, Digitize and Measure tried on hardware (work); Map probe,
-   Calibrate camera and projects not yet. Seat-plate test parked (user, 2026-12-05). Heat: 0.12 is installed; run `phone-heat` with defaults, then `--no-roi --camera-fps 30`.
+   Calibrate camera and projects not yet (first project try: fixed no-car wording, no
+   mirroring, Preview always on, no name prompts, reference coordinates shown). Seat-plate test parked (user, 2026-12-05). Heat: 0.12 is installed; run `phone-heat` with defaults, then `--no-roi --camera-fps 30`.
 1. Touch test on the Kamvas with the ball (2026-12-05) is **not valid** (the ball slides
    on the glass; docs/PROBE.md). The seat-plate test that replaces it is parked for
    later (Phase 2 checklist).
@@ -98,7 +99,7 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   - [x] Pivot the printed hex30's ball tip: two cameras, 0.77 mm RMS, length 80.01 mm =
         calipers 80.0 mm
   - [x] Loose marker sheets (`marker-sheets`): 165-25 mm, DICT_5X5_250 IDs 100-177
-  - [ ] Multi-board reference maps for a car corner; grow by adding boards seen
+  - [ ] Multi-board reference maps for a large object; grow by adding boards seen
         together with mapped ones; re-solve without losing stored points
 - [x] Poses from any visible markers of a marker map (`markermap.locate`)
 - [x] pivot / digitize using a probe marker map instead of the phone-screen board
@@ -161,7 +162,7 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - [ ] Confirm with printed boards (no cover glass) and more joint captures
 - [ ] Fusion weights that include systematic error per camera (now a fixed 0.25 mm floor)
 - [x] Project file: named points, point lists from other programs (CSV, docs/PROJECTS.md),
-      car coordinate frame from 3 points; capture by name in the UI's Digitize
+      3-point coordinate frame; capture by name in the UI's Digitize
 - [ ] Derived points: midpoint, circle fit (hole rim), sphere fit (ball joints)
 - [ ] Exports: CSV (done for points), OBJ (Blender), Fusion 360; explicit axes and units
 - [ ] Body lines: traced chains of points; surfaces are built in CAD, not here

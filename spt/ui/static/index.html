@@ -61,9 +61,10 @@
         <input id="project-file" type="file" accept=".csv,text/csv" hidden>
         <button id="project-export">Export CSV</button>
       </div>
+      <div id="project-capturing" class="warn"></div>
       <div id="project-frame" class="muted"></div>
       <details id="frame-edit">
-        <summary>Car frame</summary>
+        <summary>Frame from 3 points</summary>
         <div id="frame-form">
           <label><span>origin</span><select id="frame-origin"></select></label>
           <label><span>+x point</span><select id="frame-x"></select></label>
@@ -80,7 +81,8 @@
         <button id="point-rename">Rename</button>
         <button id="point-remove">Remove</button>
       </div>
-      <div class="muted small">Click a point to capture it next (Digitize). A capture of a captured point replaces it; Undo takes it back.</div>
+      <div class="muted small">Click a point to capture it next; double-click a name to rename it. With no point
+        waiting, a capture becomes a new point P1, P2, ... A capture of a captured point replaces it; Undo takes it back.</div>
     </div>
   </aside>
 </main>

@@ -7,9 +7,9 @@ reference board's frame (mm), so nothing is lost if the frame definition changes
 **The reference board must not move relative to the object between captures** (a
 moved board is a different frame).
 
-The project's frame is either the reference board's, or a **car frame** set from
-three captured points (3-2-1): ``origin``; ``x``: a point along +x; ``xy``: a point
-in the x-y plane on the +y side. Then z = x cross (xy - origin), right-handed.
+The project's frame is either the reference board's, or a **3-point frame** set
+from three captured points (3-2-1): ``origin``; ``x``: a point along +x; ``xy``: a
+point in the x-y plane on the +y side. Then z = x cross (xy - origin), right-handed.
 
 Point lists are CSV with a header: ``name`` (required), ``group``, and ``x``, ``y``,
 ``z`` (optional nominal position in the project frame, mm). Other programs give
@@ -72,9 +72,9 @@ class Point:
                    [Capture(**c) for c in d.get("captures", [])])
 
 
-def car_frame(origin: np.ndarray, x_point: np.ndarray, xy_point: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(R, o): car = R @ (p - o), from an origin, a point along +x and a point in the
-    x-y plane on the +y side."""
+def frame_from_points(origin: np.ndarray, x_point: np.ndarray, xy_point: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(R, o): q = R @ (p - o) in the frame set by an origin, a point along +x and a
+    point in the x-y plane on the +y side."""
     x = np.asarray(x_point, float) - origin
     v = np.asarray(xy_point, float) - origin
     if np.linalg.norm(x) < 1.0:
@@ -146,11 +146,18 @@ class Project:
                 return p
         raise KeyError(f"no point {name}")
 
-    def add_point(self, name: str, group: str = "", nominal: list[float] | None = None) -> Point:
-        name = name.strip()
-        if not name:
-            raise ValueError("give the point a name")
+    def new_name(self) -> str:
+        """The first free P1, P2, ..."""
+        have = {p.name for p in self.points}
+        n = 1
+        while f"P{n}" in have:
+            n += 1
+        return f"P{n}"
+
+    def add_point(self, name: str | None = None, group: str = "", nominal: list[float] | None = None) -> Point:
+        """A point to capture; without a name it is called P1, P2, ... (rename it later)."""
         with self.lock:
+            name = (name or "").strip() or self.new_name()
             if any(p.name == name for p in self.points):
                 raise ValueError(f"there is a point {name} already")
             p = Point(name, group.strip(), nominal)
@@ -164,7 +171,7 @@ class Project:
         with self.lock:
             p = self.point(name)
             if self.frame and name in self.frame.values():
-                raise ValueError(f"{name} defines the car frame: change the frame first")
+                raise ValueError(f"{name} defines the 3-point frame: change the frame first")
             self.points.remove(p)
             if self.current == name:
                 self.current = self.next_point()
@@ -245,7 +252,7 @@ class Project:
 
     # -- the frame -----------------------------------------------------------------------------
     def set_frame(self, origin: str | None, x: str | None = None, xy: str | None = None) -> None:
-        """The car frame from three points, or the reference board's (origin None)."""
+        """The 3-point frame, or the reference board's (origin None)."""
         with self.lock:
             if origin is None:
                 self.frame = None
@@ -254,12 +261,12 @@ class Project:
                 for n in names:
                     self.point(n)
                 if len(set(names)) < 3:
-                    raise ValueError("the car frame needs three different points")
+                    raise ValueError("the 3-point frame needs three different points")
                 self.frame = {"origin": origin, "x": x, "xy": xy}
             self.save()
 
     def transform(self) -> tuple[np.ndarray, np.ndarray] | None:
-        """(R, o) from the reference frame to the car frame, or None (reference frame).
+        """(R, o) from the reference frame to the 3-point frame, or None (reference frame).
         Raises ValueError if the frame's points are not captured yet."""
         if not self.frame:
             return None
@@ -267,15 +274,15 @@ class Project:
         for key in ("origin", "x", "xy"):
             p = self.point(self.frame[key])
             if p.xyz is None:
-                raise ValueError(f"capture {p.name} (the car frame's {key}) first")
+                raise ValueError(f"capture {p.name} (the 3-point frame's {key}) first")
             pts.append(p.xyz)
-        return car_frame(*pts)
+        return frame_from_points(*pts)
 
     def frame_text(self) -> str:
         if not self.frame:
             return "reference board"
         f = self.frame
-        return f"car: origin {f['origin']}, +x {f['x']}, x-y plane {f['xy']}"
+        return f"3-point: origin {f['origin']}, +x {f['x']}, x-y plane {f['xy']}"
 
     def in_frame(self, xyz: np.ndarray) -> np.ndarray:
         """A reference-frame position in the project's frame."""
@@ -286,18 +293,21 @@ class Project:
         return R @ (np.asarray(xyz, float) - o)
 
     # -- results -------------------------------------------------------------------------------
-    def table(self) -> list[dict]:
-        """Every point in the project's frame (for the page and the export)."""
+    def table(self, strict: bool = False) -> list[dict]:
+        """Every point in the project's frame (for the page and the export). While a
+        3-point frame still misses a capture, the reference board's frame is used
+        (``strict``: refuse instead)."""
         try:
             tf = self.transform()
-            frame_error = ""
-        except ValueError as e:
-            tf, frame_error = None, str(e)
+        except ValueError:
+            if strict:
+                raise
+            tf = None
         out = []
         for p in self.points:
             row = {"name": p.name, "group": p.group, "captures": len(p.captures), "xyz": None,
                    "spread_mm": None, "nominal": p.nominal, "deviation_mm": None}
-            if p.xyz is not None and not frame_error:
+            if p.xyz is not None:
                 xyz = p.xyz if tf is None else tf[0] @ (p.xyz - tf[1])
                 row["xyz"] = [round(float(v), 3) for v in xyz]
                 row["spread_mm"] = round(p.captures[-1].spread_mm, 3)
@@ -308,14 +318,14 @@ class Project:
 
     def export_csv(self, path: str | Path | None = None) -> Path:
         """The points in the project's frame (mm), with nominal and deviation if given."""
-        tf = self.transform()  # raises if the car frame's points are missing
+        tf = self.transform()  # raises if the 3-point frame's points are missing
         path = Path(path or self.folder / f"{self.name}_points_{time.strftime('%Y%m%d_%H%M%S')}.csv")
-        frame = "car" if tf is not None else "reference"
+        frame = "3-point" if tf is not None else "reference"
         with open(path, "w", newline="") as f:
             wr = csv.writer(f)
             wr.writerow(["name", "group", "x", "y", "z", "spread_mm", "captures", "frame",
                          "nominal_x", "nominal_y", "nominal_z", "dev_x", "dev_y", "dev_z"])
-            for row in self.table():
+            for row in self.table(strict=True):
                 xyz = row["xyz"] or ["", "", ""]
                 nom = row["nominal"] or ["", "", ""]
                 dev = row["deviation_mm"] or ["", "", ""]

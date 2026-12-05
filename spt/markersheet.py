@@ -1,6 +1,6 @@
 """Printable sheets of loose ArUco markers for reference marker maps.
 
-Loose markers (stuck around a car corner, on a fixture, ...) use DICT_5X5_250 IDs from
+Loose markers (stuck around the object, on a fixture, ...) use DICT_5X5_250 IDs from
 100 upward, so they never clash with the boards (0-55) or the prisms (60-83). Each
 size gets its own page(s), packed as tightly as letter paper allows while every
 marker keeps a white border of at least one cell (marker / 7): detection needs it.

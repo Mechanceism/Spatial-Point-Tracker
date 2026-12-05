@@ -389,35 +389,55 @@ def test_project_commands(server, tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "PROJECTS", tmp_path / "projects")
     status, _, body = request(server, "POST", "/api/project/add", {"name": "a"})
     assert status == 400 and b"no project open" in body
-    assert request(server, "POST", "/api/project/new", {"name": "My car"})[0] == 200
-    assert request(server, "POST", "/api/project/new", {"name": "My car"})[0] == 400  # exists
+    assert request(server, "POST", "/api/project/new", {"name": "My part"})[0] == 200
+    assert request(server, "POST", "/api/project/new", {"name": "My part"})[0] == 400  # exists
     status, _, body = request(server, "POST", "/api/project/import",
                               {"csv": "name,group,x,y,z\norigin,datum,0,0,0\nfront,datum,,,\nleft,datum,,,\n"})
     assert json.loads(body)["added"] == ["origin", "front", "left"]
     request(server, "POST", "/api/project/add", {"name": "hp", "group": "front left"})
+    request(server, "POST", "/api/project/add", {})  # no name: P1
+    request(server, "POST", "/api/project/remove", {"name": "P1"})
     request(server, "POST", "/api/project/rename", {"name": "hp", "new": "fl_upper"})
     request(server, "POST", "/api/project/select", {"name": "fl_upper"})
     assert request(server, "POST", "/api/project/frame", {"origin": "origin", "x": "front", "xy": "left"})[0] == 200
     state = json.loads(request(server, "GET", "/api/state")[2])["project"]
-    assert state["name"] == "My car" and state["current"] == "fl_upper"
+    assert state["name"] == "My part" and state["current"] == "fl_upper"
     assert [p["name"] for p in state["points"]] == ["origin", "front", "left", "fl_upper"]
     assert state["frame_error"].startswith("capture origin")
     status, _, body = request(server, "POST", "/api/project/export", {})
-    assert status == 400 and b"capture origin" in body  # no car frame points captured yet
+    assert status == 400 and b"capture origin" in body  # the 3-point frame's points not captured yet
     request(server, "POST", "/api/project/frame", {"origin": None})
     status, _, body = request(server, "POST", "/api/project/export", {})
     assert status == 200 and json.loads(body)["path"].endswith(".csv")
     assert request(server, "POST", "/api/project/remove", {"name": "fl_upper"})[0] == 200
     opts = json.loads(request(server, "GET", "/api/options")[2])
-    assert opts["projects"] == ["My car"]
-    assert json.loads(request(server, "GET", "/api/settings")[2])["project"] == "My car"
+    assert opts["projects"] == ["My part"]
+    assert json.loads(request(server, "GET", "/api/settings")[2])["project"] == "My part"
     # Remembered: a new run opens it again.
     again = UIServer(CameraHub(opener=fake_opener), FakeScreen(), port=0, token="k",
                      settings=Settings(tmp_path / "settings.json"), webcams=lambda: [])
     try:
-        assert again.hub.project is not None and again.hub.project.name == "My car"
+        assert again.hub.project is not None and again.hub.project.name == "My part"
     finally:
         again.httpd.server_close()
     request(server, "POST", "/api/project/close", {})
     assert json.loads(request(server, "GET", "/api/state")[2])["project"] is None
     assert request(server, "POST", "/api/project/open", {"name": "nope"})[0] == 404
+
+
+def test_preview_runs_whenever_no_other_job_does():
+    hub = CameraHub(opener=fake_opener)
+    hub.idle_job = PreviewJob
+    hub.resume_idle()
+    assert isinstance(hub.job, PreviewJob)
+    other = PreviewJob()
+    other.name = "other"
+    hub.start_job(other)
+    assert hub.job is other  # the preview made room
+    hub.stop_job(save=False)
+    assert isinstance(hub.job, PreviewJob) and hub.job is not other  # and came back
+    hub.stop_job(save=False)
+    assert hub.job is None  # stopping the preview itself leaves it stopped
+    hub.resume_idle()
+    hub.stop_job(save=False, resume=False)
+    assert hub.job is None

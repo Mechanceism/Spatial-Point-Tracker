@@ -27,7 +27,7 @@ from .boards import BoardSpec
 from .calibration import CameraCalibration
 from .detect import BoardDetector
 from .pose import MIN_POSE_CORNERS, Pose, estimate_pose, pose_row, relative_pose
-from .probe import AnyProbe, ProbeTracker
+from .probe import AnyProbe, ProbeTracker, draw_detection
 
 
 @dataclass
@@ -239,11 +239,10 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
     hold-still progress."""
     K, dist = session.calib.camera_matrix, session.calib.dist_coeffs
     h, w = image.shape[:2]
-    dot = max(2, w // 480)
+    dot = max(3, w // 320)
     ref_det, probe_det = session.last_detections
-    for pts, color in ((ProbeTracker.pixels(ref_det), (0, 255, 0)), (ProbeTracker.pixels(probe_det), (255, 200, 0))):
-        for x, y in pts:
-            cv2.circle(image, (round(x * scale), round(y * scale)), dot, color, -1, cv2.LINE_AA)
+    draw_detection(image, ref_det, (0, 255, 0), scale)
+    draw_detection(image, probe_det, (255, 200, 0), scale)
     if step.sample is not None:
         ref = step.sample.ref
         if session.targets:

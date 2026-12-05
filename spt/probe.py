@@ -175,6 +175,27 @@ def load_probe(path: str | Path) -> AnyProbe:
     return ProbeSpec.from_json(data)
 
 
+def draw_detection(image: np.ndarray, det, color: tuple, scale: float = 1.0) -> None:
+    """Draw a detection on a picture (in place; `scale` = picture pixels per camera
+    pixel): each marker of a marker map outlined with its ID, a board's corners as dots."""
+    if det is None:
+        return
+    w = image.shape[1]
+    dot = max(3, w // 320)
+    if isinstance(det, Detection):
+        for x, y in np.asarray(det.corners, float).reshape(-1, 2):
+            cv2.circle(image, (round(x * scale), round(y * scale)), dot, color, -1, cv2.LINE_AA)
+        return
+    thick = max(2, w // 480)
+    for mid, c in det.items():
+        pts = np.round(np.asarray(c, float).reshape(4, 2) * scale).astype(np.int32)
+        cv2.polylines(image, [pts], True, color, thick, cv2.LINE_AA)
+        cv2.circle(image, tuple(int(v) for v in pts[0]), dot, color, -1, cv2.LINE_AA)  # the marker's first corner
+        centre = pts.mean(axis=0)
+        cv2.putText(image, str(mid), (round(centre[0]) - 8, round(centre[1]) + 6), cv2.FONT_HERSHEY_SIMPLEX,
+                    max(0.5, w / 1600), color, max(1, thick // 2 + 1), cv2.LINE_AA)
+
+
 class ProbeTracker:
     """Finds a probe in a frame: a grayscale image, or the phone's own detections
     (spt.detect.Observed). ``detect`` then ``pose``; ``pixels`` for drawing and

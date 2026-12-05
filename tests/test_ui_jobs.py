@@ -303,7 +303,7 @@ def test_digitize_job_captures_into_the_open_project(out):
     calibrated_probe().save(probe_file)
     calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
     hub = FakeHub([source("cam", calib)])
-    project = Project.create("car", out / "projects")
+    project = Project.create("part", out / "projects")
     project.import_csv("name,group\nfl_upper,front left\nfl_lower,front left\n")
     hub.project = project
     job = DigitizeJob({"probe": str(probe_file), "frames": 5})
@@ -321,3 +321,41 @@ def test_digitize_job_captures_into_the_open_project(out):
     job.action("undo")
     assert project.point("fl_upper").captures == [] and project.current == "fl_upper"
     assert Project.load(project.folder).point("fl_upper").captures == []
+
+
+def test_digitize_job_makes_a_new_point_when_none_is_waiting(out):
+    from spt.project import Project
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    project = Project.create("empty", out / "projects")
+    hub.project = project
+    job = DigitizeJob({"probe": str(probe_file), "frames": 5})
+    job.start(hub)
+    assert job.state()["hint"] == "touch a new point and hold still (it becomes P1)"
+    _, target = next(iter(SCENE.target_points().items()))
+    img = photo_touching(target)
+    for n in range(8):
+        job.process(hub.sources["cam"], n, img)
+    assert [p.name for p in project.points] == ["P1"] and len(project.point("P1").captures) == 1
+    assert project.current is None and "P1" in job.points_csv.read_text()
+
+
+def test_markers_are_outlined_with_their_ids():
+    import cv2
+
+    from spt.detect import Detection
+    from spt.probe import draw_detection
+
+    view = np.zeros((480, 960, 3), np.uint8)
+    square = np.array([[100, 100], [200, 100], [200, 200], [100, 200]], float)
+    draw_detection(view, {7: square}, (0, 255, 0), scale=1.0)
+    assert view[100, 150].any() and view[150, 100].any()  # the outline
+    assert view[150:160, 140:160].any()  # the ID in the middle
+    assert not view[300:, 300:].any()
+    view[:] = 0
+    det = Detection(np.array([[300.0, 300.0]]).reshape(-1, 1, 2), np.array([[1]]))
+    draw_detection(view, det, (0, 255, 0))
+    assert view[300, 300].any() and cv2.countNonZero(view[:, :, 1]) < 200
+    draw_detection(view, None, (0, 255, 0))

@@ -9,7 +9,7 @@
       phone/               lens reports, snapshots, phone stream recordings
       debug/               detection overlays (when asked for)
       ui/                  settings.json: what the browser UI remembers between runs
-      projects/            <name>/project.json: point lists, captures, car frame (+ digitize logs)
+      projects/            <name>/project.json: point lists, captures, 3-point frame (+ digitize logs)
 """
 
 from __future__ import annotations

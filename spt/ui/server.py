@@ -110,7 +110,7 @@ class UIServer:
 
     def close_devices(self) -> None:
         """Stop the job, close the cameras and the board screen."""
-        self.hub.stop_job(save=False)
+        self.hub.stop_job(save=False, resume=False)
         self.hub.close_all()
         if self.screen is not None:
             self.screen.stop()
@@ -131,9 +131,11 @@ class UIServer:
                 p.transform()
                 frame_error = ""
             except ValueError as e:
-                frame_error = str(e)
+                frame_error = f"{e}; showing reference board coordinates until then"
+            capturing = getattr(self.hub.job, "project", None) is p
             return {"name": p.name, "folder": str(p.folder), "frame": p.frame, "frame_text": p.frame_text(),
-                    "frame_error": frame_error, "current": p.current, "points": p.table()}
+                    "frame_error": frame_error, "current": p.current, "capturing": capturing,
+                    "points": p.table()}
 
     def options(self) -> dict:
         try:
@@ -241,7 +243,8 @@ class UIServer:
                                                                           + (", ..." if len(added) > 6 else "") + ")" if added else ""))
             return {"added": added}
         if what == "add":
-            p.add_point(_text_arg(body, "name"), str(body.get("group") or ""))
+            name = body.get("name")
+            p.add_point(name if isinstance(name, str) else None, str(body.get("group") or ""))
             return {}
         if what == "remove":
             p.remove_point(_text_arg(body, "name"))
@@ -467,6 +470,8 @@ def run(port: int = DEFAULT_PORT, open_browser: bool = True) -> int:
     hub = CameraHub(beep=_beep)
     server = UIServer(hub, BoardScreen(), port=port)
     hub.log("SPT UI started")
+    hub.idle_job = JOBS["preview"]  # markers shown whenever no other job runs
+    hub.resume_idle()
     print(f"SPT UI: {server.url}")
     print("Open that link (it carries this run's key). Quit on the page or Ctrl+C here to stop.")
     if open_browser:

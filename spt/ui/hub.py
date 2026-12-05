@@ -114,6 +114,7 @@ class CameraHub:
         self.beep = beep or (lambda freq, ms: None)
         self.sources: dict[str, Source] = {}
         self.job = None  # spt.ui.jobs.Job
+        self.idle_job: Callable | None = None  # makes the job run when no other does (Preview)
         self.project = None  # spt.project.Project: Digitize captures into it when open
         self._lock = threading.RLock()
         self._log: deque[tuple[int, float, str]] = deque(maxlen=500)
@@ -225,13 +226,15 @@ class CameraHub:
         with self._lock:
             job.start(self)  # may refuse (missing camera, file...): the current job stays
             if self.job is not None:
-                self.stop_job(save=False)
+                self.stop_job(save=False, resume=False)
             self.job = job
         self.log(f"{job.name}: started")
 
-    def stop_job(self, save: bool) -> list[str]:
+    def stop_job(self, save: bool, resume: bool = True) -> list[str]:
         """Finish the job (saving or not). If finishing fails (e.g. not enough samples
-        to save), the job keeps running and the error goes to the caller."""
+        to save), the job keeps running and the error goes to the caller. Then the idle
+        job (Preview) takes over again, unless it was the one stopped or ``resume`` is
+        False."""
         with self._lock:
             job = self.job
         if job is None:
@@ -243,7 +246,19 @@ class CameraHub:
         for line in lines:
             self.log(f"{job.name}: {line}")
         self.log(f"{job.name}: {'saved' if save else 'stopped'}")
+        if resume and self.idle_job is not None and job.name != getattr(self.idle_job, "name", None):
+            self.resume_idle()
         return lines
+
+    def resume_idle(self) -> None:
+        """Start the idle job (Preview) if no job is running."""
+        with self._lock:
+            if self.idle_job is None or self.job is not None:
+                return
+            try:
+                self.start_job(self.idle_job())
+            except Exception as e:  # noqa: BLE001 - only a convenience
+                self.log(f"preview: {e}")
 
     # -- state for the page ------------------------------------------------------------
     def phone_status(self) -> dict | None:

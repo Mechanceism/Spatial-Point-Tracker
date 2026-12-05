@@ -202,10 +202,9 @@ function render(s) {
   for (const src of s.sources) {
     if (!openViews.has(src.key)) {
       const img = el("img", { alt: src.label, src: `/video/${encodeURIComponent(src.key)}?t=${Date.now()}` });
-      // Mirrored like a selfie (you face the camera); webcams start mirrored, phone lenses not.
-      const mirrorKey = "spt-mirror-" + src.key;
-      const stored = localStorage.getItem(mirrorKey);
-      if (stored === null ? !src.phone : stored === "1") img.classList.add("mirrored");
+      // Shown as the camera sees it; "mirror" flips a view like a selfie (remembered per camera).
+      const mirrorKey = "spt-mirror-v2-" + src.key;
+      if (localStorage.getItem(mirrorKey) === "1") img.classList.add("mirrored");
       const mirror = el("button", { class: "mirror", title: "mirror this view" }, "mirror");
       mirror.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -345,6 +344,7 @@ async function reopen(ev) {
 // -- project -------------------------------------------------------------------------------
 let projectSig = null;
 let frameSig = null;
+let renaming = null; // the point whose name is being edited in the table
 
 function fillProjectPick(current) {
   const pick = $("project-pick");
@@ -361,8 +361,13 @@ function renderProject(p) {
   if (!p) return;
   $("project-frame").textContent = "frame: " + p.frame_text + (p.frame_error ? "  - " + p.frame_error : "");
   $("project-frame").className = p.frame_error ? "warn" : "muted";
+  const capturing = $("project-capturing");
+  capturing.textContent = p.capturing
+    ? `Digitize is capturing: touch ${p.current || "a new point"} and hold still.`
+    : "Start Digitize (with the probe in view) to capture points.";
+  capturing.className = p.capturing ? "good" : "warn";
 
-  // Car frame pickers: rebuilt only when the point names change (keeps a choice being made).
+  // 3-point frame pickers: rebuilt only when the point names change (keeps a choice being made).
   const names = p.points.map((x) => x.name);
   const fsig = names.join("|") + JSON.stringify(p.frame);
   if (fsig !== frameSig) {
@@ -374,6 +379,7 @@ function renderProject(p) {
     }
   }
 
+  if (renaming) return; // keep the name being typed
   const body = $("points").querySelector("tbody");
   const rows = [];
   let group = null;
@@ -385,12 +391,39 @@ function renderProject(p) {
     const xyz = pt.xyz || [null, null, null];
     const dev = pt.deviation_mm ? Math.hypot(...pt.deviation_mm).toFixed(2) + " off" : "";
     const status = pt.captures ? (pt.captures > 1 ? `x${pt.captures} ` : "") + "\u2713 " + dev : "";
+    const nameCell = el("td", { title: "double-click to rename" }, pt.name);
+    nameCell.addEventListener("dblclick", (ev) => { ev.stopPropagation(); startRename(nameCell, pt.name); });
     const tr = el("tr", { class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "") },
-      el("td", {}, pt.name), ...xyz.map((v) => el("td", {}, v === null ? "" : v.toFixed(1))), el("td", {}, status));
+      nameCell, ...xyz.map((v) => el("td", {}, v === null ? "" : v.toFixed(1))), el("td", {}, status));
     tr.addEventListener("click", () => post("/api/project/select", { name: pt.name }).catch(() => {}));
     rows.push(tr);
   }
   body.replaceChildren(...rows);
+}
+
+function startRename(cell, name) {
+  renaming = name;
+  const input = el("input", { type: "text", value: name, class: "rename", "aria-label": "point name" });
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const nw = input.value.trim();
+    try {
+      if (save && nw && nw !== name) await post("/api/project/rename", { name, new: nw });
+    } catch (e) { /* logged */ }
+    renaming = null;
+    if (state) renderProject(state.project);
+  };
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") finish(true);
+    if (ev.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+  input.addEventListener("click", (ev) => ev.stopPropagation());
+  cell.replaceChildren(input);
+  input.focus();
+  input.select();
 }
 
 function wireProject() {
@@ -399,7 +432,7 @@ function wireProject() {
     try { await post(name ? "/api/project/open" : "/api/project/close", { name }); } catch (e) { projectSig = null; }
   };
   $("project-new").onclick = (ev) => {
-    const name = prompt("New project name (e.g. the car):");
+    const name = prompt("New project name:");
     if (name) busy(ev.target, async () => { await post("/api/project/new", { name }); await loadOptions(); projectSig = null; });
   };
   $("project-import").onclick = () => $("project-file").click();
@@ -416,17 +449,12 @@ function wireProject() {
     origin: $("frame-origin").value, x: $("frame-x").value, xy: $("frame-xy").value }));
   $("frame-ref").onclick = (ev) => busy(ev.target, () => post("/api/project/frame", { origin: null }));
   const current = () => state && state.project && state.project.current;
-  $("point-add").onclick = (ev) => {
-    const name = prompt("Point name:");
-    if (!name) return;
-    const group = prompt("Group (optional, e.g. front left):", "") || "";
-    busy(ev.target, () => post("/api/project/add", { name, group }));
-  };
-  $("point-rename").onclick = (ev) => {
+  $("point-add").onclick = (ev) => busy(ev.target, () => post("/api/project/add", {}));
+  $("point-rename").onclick = () => {
     const name = current();
     if (!name) return log("pick a point in the list first");
-    const nw = prompt(`Rename ${name} to:`, name);
-    if (nw && nw !== name) busy(ev.target, () => post("/api/project/rename", { name, new: nw }));
+    const row = $("points").querySelector("tr.current td");
+    if (row) startRename(row, name);
   };
   $("point-remove").onclick = (ev) => {
     const name = current();

@@ -424,18 +424,21 @@ class DigitizeJob(Job):
                 digitize.save_points(self.session, self.points_csv, self.frames_csv)  # saved as you go
 
     def _to_project(self, point) -> None:
-        """Name the capture after the project's current point and record it there."""
+        """Name the capture after the project's current point and record it there; with
+        no point waiting it becomes a new point (P1, P2, ...)."""
         from ..project import Capture
 
         p = self.project
-        if p is None or p.current is None:
+        if p is None:
             return
+        if p.current is None:
+            p.select(p.add_point().name)
         point.label = p.current
         p.record(p.current, Capture([round(float(v), 4) for v in point.xyz], round(point.spread, 4),
                                     len(point.samples), time.strftime("%Y-%m-%d %H:%M:%S"), self.src.label,
                                     self.probe_name, self.tip_text, self.points_csv.name))
         self.hub.log(f"project {p.name}: {point.label} captured; next "
-                     + (p.current or "- every point has a capture"))
+                     + (p.current or "a new point"))
 
     def draw(self, source, view: np.ndarray, scale: float) -> None:
         if source.key != self.src.key:
@@ -450,7 +453,7 @@ class DigitizeJob(Job):
             p = self.project
             if p is not None and step.state in ("none", "moving") and time.perf_counter() >= self.message_until:
                 hint = (f"touch {p.current} and hold still" if p.current
-                        else "every point has a capture: pick one in the list to capture it again")
+                        else f"touch a new point and hold still (it becomes {p.new_name()})")
             tip_line, points_line = digitize.status_lines(self.session, step)
             numbers = {"tip": tip_line.removeprefix("tip").strip(" :"), "points": points_line.removeprefix("points ")}
             if p is not None:

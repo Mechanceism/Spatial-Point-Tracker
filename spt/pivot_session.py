@@ -26,7 +26,7 @@ from . import paths
 from .calibration import CameraCalibration
 from .pivot import PivotResult, solve_pivot, solve_pivot_robust
 from .pose import Pose, pose_row
-from .probe import MapProbe, ProbeTracker
+from .probe import MapProbe, ProbeTracker, draw_detection
 
 
 @dataclass
@@ -192,9 +192,8 @@ class PivotSession:
         with self.lock:
             det, pose, state, r = cam.det, cam.pose, cam.state, self.result
         h, w = image.shape[:2]
-        dot = max(2, w // 480)
-        for x, y in self._trackers[index].pixels(det):
-            cv2.circle(image, (round(x * scale), round(y * scale)), dot, (0, 255, 0), -1, cv2.LINE_AA)
+        dot = max(3, w // 320)
+        draw_detection(image, det, (0, 255, 0), scale)
         if r is not None and pose is not None and index in r.pivots:
             K, dist = cam.calib.camera_matrix, cam.calib.dist_coeffs
             piv, _ = cv2.projectPoints(r.pivots[index].reshape(1, 3), np.zeros(3), np.zeros(3), K, dist)

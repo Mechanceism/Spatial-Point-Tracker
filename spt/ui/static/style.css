@@ -73,3 +73,4 @@ button.ready { border-color: var(--ok); background: #1f3a2c; }
 #frame-form select { width: 160px; }
 #project-pick { flex: 1; }
 .small { font-size: 12px; margin-top: 4px; }
+#points input.rename { width: 100%; padding: 1px 4px; }

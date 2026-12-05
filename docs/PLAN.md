@@ -10,7 +10,7 @@ The first use is suspension hardpoints, but the project is standalone: other pro
 - **Accuracy:** 1-2 mm per point (user-settable later). Every point carries an
   estimate of its own uncertainty, and a capture that cannot meet the target is
   blocked or clearly flagged, never silently accepted.
-- **Scope:** one corner of a car first, then the whole car.
+- **Scope:** one region of an object first, then the whole object.
 - **Devices:** Android (Samsung S23) first; iOS is nice to have. Any camera
   connected to the host computer also works.
 
@@ -45,7 +45,7 @@ points the user chooses, each with a known accuracy.
 | Stack | **Python** (OpenCV, NumPy) for the vision maths on the host: native speed, lowest lag. A browser UI talks to it over a local WebSocket (only small data, no video). Webcams on the host are read by Python directly. |
 | Data | **Store raw observations** (detected corners per photo/frame), not only final XYZ, so every point can be recomputed after a better calibration or a re-solved marker map. |
 | Marker map | Grows over time: a new board must be photographed together with an already-mapped one; then the map is re-solved (bundle adjustment). |
-| Coordinates | Explicit project frame (e.g. car frame defined from measured points), units mm, axis convention converted on export. |
+| Coordinates | Explicit project frame (e.g. a 3-point frame defined from measured points), units mm, axis convention converted on export. |
 | Export | CSV, OBJ (vertices + line elements; Blender), Fusion 360 (CSV/script, later an add-in). Lines and surfaces are built on the host from points later. |
 
 ## Phases
@@ -58,7 +58,7 @@ points the user chooses, each with a known accuracy.
 | 3 | Mode A, phone as probe, markers only (works on iOS too) | Phone browser client |
 | 4 | Mode A plus ARCore bridging of marker gaps, only if gaps are a real problem | Native Android client |
 
-Later: multi-board marker maps for the whole car, body lines, named point lists
+Later: multi-board marker maps for a whole large object, body lines, named point lists
 supplied by other programs, exports, scan alignment.
 
 ## Scan alignment

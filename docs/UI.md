@@ -24,9 +24,11 @@ board screen.
   on that monitor), Show / Hide. The window stays open while the layout changes; each
   layout shown is saved as `output/scenes/scene_<layout>.json` like `show`. If Windows
   scales the window, the line turns red: the boards are not the size the scene file says.
-- **Jobs:** Preview draws the markers (yellow, with IDs) and board corners (reference
+- **Jobs:** Preview runs whenever no other job does (at start, and again after another
+  job stops). It draws the markers (yellow, with IDs) and board corners (reference
   green, target orange, probe magenta) on each view, with the detection time and
-  sharpness per camera. **Pivot** uses every open calibrated camera (cameras without a
+  sharpness per camera. Pivot and Digitize outline the markers they use with their IDs
+  too (reference green, probe blue). **Pivot** uses every open calibrated camera (cameras without a
   calibration are left out): pick the probe file, tip type and goals, Start, and tilt
   the probe about its tip in a dent. Each view shows the probe points (green), the pivot
   (magenta cross), the estimated tip (red circle) and a border by state (green =
@@ -63,13 +65,15 @@ board screen.
   (`output/measurements/measure_live/` or `measure_multi/`) and the summary to the log.
 - **Project panel:** pick or create a project, import a point list (CSV), and Digitize
   captures into it by name, point after point; click a point to capture it (again),
-  set a car frame from three captured points, export CSV. See [PROJECTS.md](PROJECTS.md).
+  set a 3-point frame from three captured points, export CSV. No names needed: Add point
+  and captures with no point waiting make P1, P2, ...; double-click a name to rename
+  it. The panel says when Digitize isn't running. See [PROJECTS.md](PROJECTS.md).
 - **Remembered between runs** (`output/ui/settings.json`, written by the program as
   commands succeed): the cameras open last (a **Reopen** button when none is open; the
   phone's camera never starts by itself), the board screen's monitor, layout and
   pitch, the last job and each job's options, the project open last.
-- **Live views:** click one to make it full width; "mirror" flips it like a selfie
-  (webcams start mirrored, phone lenses not; remembered per camera).
+- **Live views:** click one to make it full width. Views show what the camera sees
+  (not mirrored); "mirror" flips one like a selfie (remembered per camera).
 
 ## Security
 

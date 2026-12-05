@@ -1,12 +1,12 @@
 # Projects
 
-A project is the list of points to capture on one object (a car, a suspension, a
-part), their captures, and the coordinate frame the results are given in. It lives in
+A project is the list of points to capture on one object, their captures, and the
+coordinate frame the results are given in. It lives in
 `output/projects/<name>/`:
 
 ```
 output/projects/<name>/
-  project.json                   point list, captures, car frame, next point
+  project.json                   point list, captures, 3-point frame, next point
   digitize_<time>.csv            each Digitize session's points (+ _frames.csv: every frame)
   <name>_points_<time>.csv       exports
 ```
@@ -31,11 +31,12 @@ Importing skips names that are already in the project.
 
 ## Capturing (browser UI)
 
-1. Project panel: pick a project or **New**; **Import CSV** a point list, or **Add
-   point** by hand.
+1. Project panel: pick a project or **New**. Optionally **Import CSV** a point list,
+   or **Add point** (named P1, P2, ...; double-click a name to rename it).
 2. Run **Digitize** (one calibrated camera, the reference board fixed to the object).
    The hint says which point to touch; each capture is recorded under that name and
-   the next point without a capture comes up.
+   the next point without a capture comes up. With no point waiting, a capture becomes
+   a new point P1, P2, ... by itself: you can just touch points one after another.
 3. Click any point in the list to capture it next. Capturing a point again replaces the
    position used (earlier captures stay in the file); **Undo last point** takes the
    last capture back.
@@ -47,16 +48,17 @@ moved board is a different frame, and the points no longer fit together.
 
 ## Coordinate frame
 
-By default the results are in the reference board's frame. A **car frame** is set from
-three captured points (3-2-1), in the Project panel's *Car frame*:
+By default the results are in the reference board's frame. A **3-point frame** is set
+from three captured points (3-2-1), in the Project panel's *Frame from 3 points*:
 
 - **origin**: the frame's origin;
 - **+x point**: a point along +x from the origin;
 - **x-y plane point**: any point in the x-y plane on the +y side.
 
 z = x cross (plane point - origin): right-handed, mm. The table and the exports switch
-to the car frame once those three points have captures; changing the frame never
-changes the captures themselves.
+to it once those three points have captures (until then the table shows reference
+board coordinates, and says so); changing the frame never changes the captures
+themselves.
 
 ## Export
 

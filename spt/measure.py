@@ -1,6 +1,6 @@
 """Phase 0 measurement test: locate a target-board corner in the reference frame.
 
-The reference board stands in for markers fixed to the car, the target board for
+The reference board stands in for markers fixed to the object, the target board for
 the probe. Every photo gives an independent estimate of the same physical point,
 so the spread across photos is the repeatability, and comparing the distance to a
 hand-measured one gives the accuracy.

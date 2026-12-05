@@ -67,7 +67,7 @@ position is then known exactly; see [docs/PHASE0.md](docs/PHASE0.md#2a-or-show-t
 | `spt/guided.py` | Guided live calibration logic |
 | `spt/live_measure.py` | Live measurement test logic |
 | `spt/probe.py`, `spt/pivot.py`, `spt/pivot_session.py` | Probe files (board or marker map + tip), probe tracking, pivot calibration and the live pivot ([docs/PROBE.md](docs/PROBE.md)) |
-| `spt/project.py` | Projects: point lists (CSV), captures, car coordinate frame, export ([docs/PROJECTS.md](docs/PROJECTS.md)) |
+| `spt/project.py` | Projects: point lists (CSV), captures, 3-point coordinate frame, export ([docs/PROJECTS.md](docs/PROJECTS.md)) |
 | `spt/ui/` | Browser UI: server, camera hub, jobs, board screen, page ([docs/UI.md](docs/UI.md)) |
 | `spt/cli.py` | `python -m spt ...` commands |
 | `tests/` | Synthetic-image end-to-end tests |
@@ -86,7 +86,7 @@ output/
   print/          print_all_letter.pdf, boards/, markers/, templates/
   measurements/   measure/, measure_live/, measure_multi/, points/, pivot/
   ui/             settings.json   what the browser UI remembers
-  projects/       <name>/project.json   point list, captures, car frame; exports and digitize logs
+  projects/       <name>/project.json   point list, captures, 3-point frame; exports and digitize logs
   phone/          reports/, snapshots/, streams/, logs/
   debug/          detection overlays
 ```

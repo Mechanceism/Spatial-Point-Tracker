@@ -45,7 +45,24 @@ Importing skips names that are already in the project.
    position used (earlier captures stay in the file); **Undo last point** takes the
    last capture back.
 
-Captures are stored as measured, in the **reference board's frame**, with their spread,
+### Measured from the board, or from the camera
+
+Digitize's **measure from** setting:
+
+- **the reference board** (default, recommended): points are measured relative to the
+  board fixed to the object, so they stay valid when the camera or the object moves.
+  Without the board in view nothing is recorded (the hint says so; the numbers still
+  show the tip's x/y/z in the camera's frame, marked "not recorded").
+- **the camera**: no board; points are in the camera's own frame (mm, x right, y down,
+  z away from the camera). **The camera must not move during the project**: a bumped
+  camera puts every later point in a different frame. Depth (z) is a single camera's
+  weakest direction.
+
+A project keeps one: its first capture sets it (the reference board, or one named
+camera), and captures from anything else are refused (use another project). The
+Project panel shows it ("frame: ...").
+
+Captures are stored as measured (in the board's or the camera's frame), with their spread,
 time, camera, probe and tip (`ball r5`: the position is the ball's centre). **The
 reference board must not move relative to the object while a project is captured**: a
 moved board is a different frame, and the points no longer fit together.

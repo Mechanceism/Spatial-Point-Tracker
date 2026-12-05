@@ -95,7 +95,9 @@ board screen.
   too, in every calibrated camera. **The points need the reference board in view**:
   they are measured from it, and placed by it (with the square size they were measured
   with), so they stay in place as the camera or the object moves. Without the board,
-  Digitize says so in the hint. Eyes (as in Blender) switch them: one beside each point in the project list,
+  Digitize says so in the hint and shows the tip's x/y/z in the camera's frame ("not
+  recorded"); its **measure from: the camera** setting records without a board (the
+  camera must not move; see [PROJECTS.md](PROJECTS.md)). Eyes (as in Blender) switch them: one beside each point in the project list,
   one for all points (in the list's header, and "points" under the job) and one for
   the tip ("tip" under the job). A point's eye is kept in project.json; the other two in
   the settings.

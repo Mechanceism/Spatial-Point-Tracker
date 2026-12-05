@@ -46,6 +46,7 @@ class Capture:
     tip: str = ""  # "ball r5" / "sharp"
     session: str = ""  # the digitize log it came from
     ref_square_mm: float | None = None  # the reference board's square size it was measured with
+    frame: str = "reference"  # measured from: "reference" (the board) or "camera: <camera name>"
 
     def to_json(self) -> dict:
         return dict(self.__dict__)
@@ -255,9 +256,20 @@ class Project:
             self.current = name
             self.save()
 
-    def record(self, name: str, capture: Capture) -> str | None:
-        """Add a capture to `name`; the next point to capture becomes current."""
+    def base_frame(self) -> str | None:
+        """What this project's captures are measured from (set by its first capture):
+        "reference" or "camera: <camera name>"; None before any capture."""
         with self.lock:
+            return next((c.frame for p in self.points for c in p.captures), None)
+
+    def record(self, name: str, capture: Capture) -> str | None:
+        """Add a capture to `name`; the next point to capture becomes current. Refuses a
+        capture measured from something else than the project's other captures."""
+        with self.lock:
+            base = self.base_frame()
+            if base is not None and capture.frame != base:
+                raise ValueError(f"not recorded: this project's points are measured from {describe_base(base)}, "
+                                 f"this capture from {describe_base(capture.frame)}; use another project")
             self.point(name).captures.append(capture)
             self.current = self.next_point(after=name)
             self.save()
@@ -301,7 +313,8 @@ class Project:
 
     def frame_text(self) -> str:
         if not self.frame:
-            return "reference board"
+            base = self.base_frame()
+            return "reference board" if base in (None, "reference") else describe_base(base)
         f = self.frame
         return f"3-point: origin {f['origin']}, +x {f['x']}, x-y plane {f['xy']}"
 
@@ -341,7 +354,7 @@ class Project:
         """The points in the project's frame (mm), with nominal and deviation if given."""
         tf = self.transform()  # raises if the 3-point frame's points are missing
         path = Path(path or self.folder / f"{self.name}_points_{time.strftime('%Y%m%d_%H%M%S')}.csv")
-        frame = "3-point" if tf is not None else "reference"
+        frame = "3-point" if tf is not None else (self.base_frame() or "reference")
         with open(path, "w", newline="") as f:
             wr = csv.writer(f)
             wr.writerow(["name", "group", "x", "y", "z", "spread_mm", "captures", "frame",
@@ -353,6 +366,12 @@ class Project:
                 wr.writerow([row["name"], row["group"], *xyz, "" if row["spread_mm"] is None else row["spread_mm"],
                              row["captures"], frame, *nom, *dev])
         return path
+
+
+def describe_base(base: str) -> str:
+    if base == "reference":
+        return "the reference board"
+    return f"the camera {base.removeprefix('camera:').strip()} (it must not move)"
 
 
 def list_projects(root: str | Path | None = None) -> list[str]:

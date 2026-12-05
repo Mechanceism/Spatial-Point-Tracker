@@ -437,9 +437,54 @@ def test_digitize_shows_the_tip_without_the_reference_board(out):
     img = render([(probe.board, R, t)], px_per_mm=10)  # the wand only
     job.process(hub.sources["cam"], 1, img)
     assert "reference board isn't in view" in job.state()["hint"]
+    tip_cam = Pose(R, t).apply(job.session.tip_offset)
+    live = job.state()["numbers"]["tip, camera frame (not recorded)"]  # values without the board
+    # One camera: depth (z) is its weakest direction (0.3 mm here at 490 mm).
+    assert np.allclose([float(v) for v in live.split()[1::2]], tip_cam, atol=0.5)
     view = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
     job.draw(hub.sources["cam"], view, 1.0)
     assert np.all(view == digitize.TIP_COLOR, axis=2).sum() > 20
     tip_px = digitize._project_cam(job.session.calib, [Pose(R, t).apply(job.session.tip_offset)])[0]
     near = view[round(tip_px[1]) - 6: round(tip_px[1]) + 7, round(tip_px[0]) - 6: round(tip_px[0]) + 7]
     assert np.all(near == digitize.TIP_COLOR, axis=2).any()  # drawn where the tip is
+
+
+def test_digitize_can_measure_from_the_camera_without_the_board(out):
+    from synth import look_at, render
+
+    from spt import digitize
+    from spt.pose import Pose
+    from spt.project import Capture, Project
+    from spt.ui.jobs import PreviewJob
+
+    probe_file = out / "probes" / "s23.probe.json"
+    probe = calibrated_probe()
+    probe.save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    hub.overlay = {"points": True, "tip": True}
+    project = Project.create("no board", out / "projects")
+    hub.project = project
+    job = DigitizeJob({"probe": str(probe_file), "frames": 5, "measure_from": "camera"})
+    job.start(hub)
+    R, t = look_at(np.zeros(3), 10, -10, 480)
+    img = render([(probe.board, R, t)], px_per_mm=10)  # the wand only, held still
+    for n in range(8):
+        job.process(hub.sources["cam"], n, img)
+    cap = project.point("P1").captures[0]
+    assert cap.frame == "camera: Fake cam" and cap.ref_square_mm is None
+    assert np.allclose(cap.xyz, Pose(R, t).apply(job.session.tip_offset), atol=0.5)  # depth ~0.3 mm off
+    assert job.state()["numbers"]["measured from"] == "the camera (keep it still)"
+    assert project.frame_text() == "the camera Fake cam (it must not move)"
+    # One base per project: a board-measured capture is refused, and so is starting
+    # Digitize from the board on it.
+    with pytest.raises(ValueError, match="measured from the camera Fake cam"):
+        project.record("P1", Capture([0.0, 0.0, 0.0], 0.1, 5, "t", frame="reference"))
+    with pytest.raises(ValueError, match="pick that in 'measure from'"):
+        DigitizeJob({"probe": str(probe_file)}).start(hub)
+    # Preview shows the points in that camera, no board needed.
+    preview = PreviewJob()
+    preview.start(hub)
+    preview.process(hub.sources["cam"], 1, img)
+    view = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
+    preview.draw(hub.sources["cam"], view, 1.0)
+    assert np.all(view == digitize.POINT_COLOR, axis=2).sum() > 20

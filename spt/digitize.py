@@ -30,6 +30,9 @@ from .pose import MIN_POSE_CORNERS, Pose, estimate_pose, pose_row, relative_pose
 from .probe import REFERENCE_COLOR, WAND_COLOR, AnyProbe, ProbeTracker, draw_detection
 
 
+CAMERA = Pose(np.eye(3), np.zeros(3))  # the camera's own frame (camera-frame mode)
+
+
 @dataclass
 class TipSample:
     frame: str
@@ -87,6 +90,7 @@ class DigitizeSession:
     snap_mm: float = 15.0  # a point within this of a target is matched to it
     max_rms_px: float = 1.0
     min_probe_points: int = MIN_POSE_CORNERS  # board corners, or marker corners for a map probe
+    camera_frame: bool = False  # measure in the camera's own frame (no reference board; the camera must not move)
     samples: list[tuple[int, TipSample]] = field(default_factory=list)  # (point number or 0, sample)
     points: list[CapturedPoint] = field(default_factory=list)
 
@@ -107,9 +111,10 @@ class DigitizeSession:
         self._armed = True
 
     def locate(self, name: str, gray: np.ndarray) -> tuple[TipSample | None, str]:
-        ref_det, probe_det = self.ref_detector.detect(gray), self.tracker.detect(gray)
+        ref_det = None if self.camera_frame else self.ref_detector.detect(gray)
+        probe_det = self.tracker.detect(gray)
         self.last_detections = (ref_det, probe_det)
-        ref = estimate_pose(self.ref_detector, ref_det, self.calib)
+        ref = CAMERA if self.camera_frame else estimate_pose(self.ref_detector, ref_det, self.calib)
         probe = self.tracker.pose(probe_det, self.calib, self.min_probe_points)
         self.last_ref, self.last_probe = ref, probe
         if ref is None:

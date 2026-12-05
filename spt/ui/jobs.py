@@ -135,7 +135,12 @@ class PreviewJob(Job):
     def _reference_pose(self, source, det):
         """The reference board's pose in a calibrated camera (to place the project's
         points), with the square size the captures were measured with."""
-        if det is None or getattr(source, "calib", None) is None or not self._points():
+        if getattr(source, "calib", None) is None or not self._points():
+            return None
+        base = self.hub.project.base_frame()
+        if base is not None and base.startswith("camera:"):  # measured from one camera: shown in that one
+            return digitize.CAMERA if base == f"camera: {source.label}" else None
+        if det is None:
             return None
         square = self.hub.project.reference_square_mm()
         if square not in self._ref_pose:
@@ -413,6 +418,9 @@ class DigitizeJob(Job):
             {"name": "ref_square_mm", "label": "reference square (mm)", "type": "number", "default": "", "step": 0.001,
              "placeholder": "from the scene / nominal"},
             {"name": "frames", "label": "frames per point", "type": "number", "default": 15, "step": 1},
+            {"name": "measure_from", "label": "measure from", "type": "select", "default": "reference",
+             "choices": [["reference", "the reference board (recommended)"],
+                         ["camera", "the camera: no board, the camera must not move"]]},
         ]
 
     def start(self, hub) -> None:
@@ -420,6 +428,7 @@ class DigitizeJob(Job):
         o = self.options
         if not o.get("probe"):
             raise ValueError("no probe file")
+        self.camera_frame = o.get("measure_from") == "camera"
         probe = load_probe(o["probe"])
         self.src = pick_source(hub, o.get("camera"))
         ref_square = float(o["ref_square_mm"]) if o.get("ref_square_mm") not in (None, "") else None
@@ -432,12 +441,19 @@ class DigitizeJob(Job):
             ref_square = ref_square or ref_b.spec.square_mm
             targets = scene.target_points()
         self.session = digitize.DigitizeSession(self.src.calib, REFERENCE.scaled(ref_square), probe, targets,
-                                                frames_per_point=_num(o, "frames", int))
+                                                frames_per_point=_num(o, "frames", int),
+                                                camera_frame=self.camera_frame)
+        self.base = f"camera: {self.src.label}" if self.camera_frame else "reference"
         stamp = time.strftime("%Y%m%d_%H%M%S")
         # With a project open, captures go into it (named by its current point) and the
         # session's raw logs into its folder.
         self.project = hub.project
         if self.project is not None:
+            base = self.project.base_frame()
+            if base is not None and base != self.base:
+                from ..project import describe_base
+                raise ValueError(f"project {self.project.name} is measured from {describe_base(base)}: "
+                                 f"pick that in 'measure from', or use another project")
             self.points_csv = self.project.folder / f"digitize_{stamp}.csv"
         else:
             self.points_csv = paths.measurement("points", f"points_{stamp}.csv")
@@ -462,7 +478,13 @@ class DigitizeJob(Job):
             step = self.session.update(f"f{number}", data)
             self.step = step
             if step.state == "captured":
-                self._to_project(step.point)
+                try:
+                    self._to_project(step.point)
+                except ValueError as e:  # measured from something else than the project's points
+                    self.session.undo()
+                    self._say(str(e), 5.0)
+                    self.hub.log(f"digitize: {e}")
+                    return
                 text = digitize.captured_text(step.point)
                 self._say(text, 3.0)
                 self.hub.log(text)
@@ -483,7 +505,7 @@ class DigitizeJob(Job):
         p.record(p.current, Capture([round(float(v), 4) for v in point.xyz], round(point.spread, 4),
                                     len(point.samples), time.strftime("%Y-%m-%d %H:%M:%S"), self.src.label,
                                     self.probe_name, self.tip_text, self.points_csv.name,
-                                    self.session.reference.square_mm))
+                                    None if self.camera_frame else self.session.reference.square_mm, self.base))
         self.hub.log(f"project {p.name}: {point.label} captured; next "
                      + (p.current or "a new point"))
 
@@ -507,6 +529,13 @@ class DigitizeJob(Job):
                         else f"touch a new point and hold still (it becomes {p.new_name()})")
             tip_line, points_line = digitize.status_lines(self.session, step)
             numbers = {"tip": tip_line.removeprefix("tip").strip(" :"), "points": points_line.removeprefix("points ")}
+            if self.camera_frame:
+                numbers["measured from"] = "the camera (keep it still)"
+            probe = self.session.last_probe
+            if step.sample is None and probe is not None:
+                # The wand is seen but there is no board: its tip in the camera's frame.
+                t = probe.apply(self.session.tip_offset)
+                numbers["tip, camera frame (not recorded)"] = f"x {t[0]:7.1f}  y {t[1]:7.1f}  z {t[2]:6.1f} mm"
             if p is not None:
                 numbers["next point"] = p.current or "-"
             for p in self.session.points[-5:][::-1]:

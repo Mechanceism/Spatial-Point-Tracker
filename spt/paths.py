@@ -8,6 +8,7 @@
       measurements/        measure/, measure_live/, measure_multi/, points/, pivot/
       phone/               lens reports, snapshots, phone stream recordings
       debug/               detection overlays (when asked for)
+      ui/                  settings.json: what the browser UI remembers between runs
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ TEMPLATES_PRINT = PRINT / "templates"
 MEASUREMENTS = OUTPUT / "measurements"
 PHONE = OUTPUT / "phone"
 DEBUG = OUTPUT / "debug"
+UI_SETTINGS = OUTPUT / "ui" / "settings.json"
 
 
 def calibration(name: str) -> Path:

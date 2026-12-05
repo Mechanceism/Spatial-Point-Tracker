@@ -218,6 +218,9 @@ function render(s) {
     }
   }
   $("no-views").hidden = s.sources.length > 0;
+  if (s.sources.length === 0 && lastSourceCount > 0) loadSettings().then(() => renderReopen(state.sources));
+  lastSourceCount = s.sources.length;
+  renderReopen(s.sources);
 
   // Job
   const job = s.job;
@@ -252,6 +255,7 @@ function render(s) {
   if (camSig !== lastCamSig) { lastCamSig = camSig; if (options) renderJobForm(); }
 }
 let lastCamSig = null;
+let lastSourceCount = 0;
 
 function connect() {
   const es = new EventSource("/events");
@@ -271,6 +275,7 @@ function connect() {
 
 // -- buttons ---------------------------------------------------------------------------
 function wire() {
+  $("reopen-btn").onclick = (ev) => busy(ev.target, () => reopen(ev));
   $("open-btn").onclick = (ev) => {
     const v = $("open-what").value;
     if (!v) return;
@@ -289,8 +294,56 @@ function wire() {
   };
 }
 
+// -- settings remembered by the program (output/ui/settings.json) ------------------------
+let settings = null;
+
+async function loadSettings() {
+  const r = await fetch("/api/settings", { credentials: "same-origin" });
+  settings = await r.json();
+}
+
+function applySettings() {
+  // Job: the last one started, with each job's last options (as text, like the form).
+  const last = options.jobs.find((j) => j.name === settings.job && j.ready);
+  if (last) chosenJob = last.name;
+  for (const [name, opts] of Object.entries(settings.jobs || {})) {
+    jobValues[name] = Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, v === null ? "" : String(v)]));
+  }
+  for (const input of document.querySelectorAll('input[name="job"]')) input.checked = input.value === chosenJob;
+  renderJobForm();
+  // Board screen: monitor, layout and pitch last shown.
+  const sc = settings.screen;
+  if (sc && options.monitors.some((m) => m.index === sc.monitor)) {
+    $("monitor").value = sc.monitor;
+    $("layout").value = sc.layout;
+    $("pitch").value = sc.pitch_mm;
+  }
+}
+
+function cameraName(spec) {
+  if (spec.calib) return spec.calib.split(/[\\/]/).pop().replace(".calib.json", "");
+  return spec.camera;
+}
+
+function renderReopen(sources) {
+  const btn = $("reopen-btn");
+  const cams = (settings && settings.cameras) || [];
+  btn.hidden = sources.length > 0 || cams.length === 0;
+  btn.textContent = "Reopen " + cams.map(cameraName).join(" + ");
+}
+
+async function reopen(ev) {
+  await loadSettings();  // what the program has now
+  for (const spec of settings.cameras) {
+    log(`opening ${cameraName(spec)}...`);
+    try { await post("/api/camera/open", spec); } catch (e) { /* logged; go on with the others */ }
+  }
+}
+
 window.addEventListener("DOMContentLoaded", async () => {
   wire();
   await loadOptions();
+  await loadSettings();
+  applySettings();
   connect();
 });

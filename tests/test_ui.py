@@ -18,6 +18,7 @@ from spt.cameras import Frame
 from spt.ui.hub import CameraHub, SourceSpec
 from spt.ui.jobs import PreviewJob
 from spt.ui.server import COOKIE, UIServer
+from spt.ui.settings import Settings
 
 
 def board_image() -> np.ndarray:
@@ -145,9 +146,10 @@ def test_job_error_is_logged_not_fatal():
 # -- server ------------------------------------------------------------------------------
 
 @pytest.fixture
-def server():
+def server(tmp_path):
     hub = CameraHub(opener=fake_opener)
-    s = UIServer(hub, FakeScreen(), port=0, token="secret-key", webcams=lambda: [{"name": "NexiGo N60", "index": 0}])
+    s = UIServer(hub, FakeScreen(), port=0, token="secret-key", webcams=lambda: [{"name": "NexiGo N60", "index": 0}],
+                 settings=Settings(tmp_path / "settings.json"))
     s.start_background()
     yield s
     s.shutdown()
@@ -351,3 +353,32 @@ def test_pivot_job_needs_a_calibrated_camera_and_keeps_running_if_save_fails(tmp
         assert hub.job is None
     finally:
         hub.close_all()
+
+
+def test_settings_are_remembered_between_runs(server, tmp_path):
+    request(server, "POST", "/api/camera/open", {"camera": "nexigo"})
+    request(server, "POST", "/api/camera/open", {"camera": "phone:main"})
+    request(server, "POST", "/api/camera/close", {"key": "nexigo"})
+    request(server, "POST", "/api/screen/show", {"monitor": 3, "layout": "touch", "pitch_mm": 0.153})
+    request(server, "POST", "/api/job/start", {"name": "preview", "options": {"x": 1}})
+    status, _, body = request(server, "GET", "/api/settings")
+    got = json.loads(body)
+    assert status == 200
+    assert got["cameras"] == [{"camera": "phone:main"}]  # closed ones are dropped
+    assert got["screen"] == {"monitor": 3, "layout": "touch", "pitch_mm": 0.153}
+    assert got["job"] == "preview" and got["jobs"]["preview"] == {"x": 1}
+    # Quitting closes the cameras but keeps them as "open last" for Reopen.
+    server.close_devices()
+    again = Settings(tmp_path / "settings.json").get()
+    assert again["cameras"] == [{"camera": "phone:main"}] and again["screen"]["layout"] == "touch"
+    status, _, _ = request(server, "GET", "/api/settings", cookie=False)
+    assert status == 403
+
+
+def test_settings_file_damaged_or_missing(tmp_path):
+    (tmp_path / "s.json").write_text("{not json")
+    s = Settings(tmp_path / "s.json")
+    assert s.get()["cameras"] == [] and s.get()["job"] == "preview"
+    s.camera_opened({"calib": "a.calib.json", "camera": None})
+    s.camera_opened({"calib": "a.calib.json"})  # same camera again: once, moved to the end
+    assert Settings(tmp_path / "s.json").get()["cameras"] == [{"calib": "a.calib.json"}]

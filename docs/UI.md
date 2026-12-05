@@ -1,7 +1,7 @@
 # Browser UI
 
 Status: **steps 1-3 done**: base, Preview, Pivot, Map probe, Digitize, Calibrate camera,
-Measure. Step 4 (settings, projects, seat plate) is for later.
+Measure. **Step 4**: settings remembered (done); projects and the seat-plate test to come.
 
 ## Using it
 
@@ -61,6 +61,10 @@ board screen.
   the slowest sets the pace). Hold still to collect a capture (beep, errors in the
   log), then move or turn the screen. Save writes the per-frame CSV
   (`output/measurements/measure_live/` or `measure_multi/`) and the summary to the log.
+- **Remembered between runs** (`output/ui/settings.json`, written by the program as
+  commands succeed): the cameras open last (a **Reopen** button when none is open; the
+  phone's camera never starts by itself), the board screen's monitor, layout and
+  pitch, the last job and each job's options.
 - **Live views:** click one to make it full width; "mirror" flips it like a selfie
   (webcams start mirrored, phone lenses not; remembered per camera).
 
@@ -89,6 +93,7 @@ The server listens on 127.0.0.1 only. On top of that:
 | `spt/probemap.py`, `spt/digitize.py` | Map-probe and digitize sessions, with their drawing, hints and saving shared by the commands and the jobs |
 | `tests/test_ui_jobs.py` | Map probe, Digitize, Calibrate and Measure jobs with synthetic frames (and a fake phone) |
 | `spt/ui/screen.py` | Board screen: the persistent fullscreen window thread |
+| `spt/ui/settings.py` | What the UI remembers between runs |
 | `spt/ui/static/` | The page: `index.html`, `app.js`, `style.css` |
 | `tests/test_ui.py` | Fake camera with synthetic boards; hub, Preview, server checks, MJPEG, SSE |
 
@@ -98,6 +103,7 @@ API (all JSON; POST needs the page's Origin):
 |---|---|
 | `GET /api/options` | calibrations, webcams, phone lenses, monitors (with last pitch), layouts, jobs |
 | `GET /api/state` | open cameras (fps, errors), phone status, job state, board screen |
+| `GET /api/settings` | cameras open last, board screen, last job, each job's options |
 | `POST /api/camera/open` | `{"calib": path}` or `{"camera": "nexigo" / "phone:main"}` |
 | `POST /api/camera/close` | `{"key": "nexigo"}` |
 | `POST /api/screen/show` | `{"monitor": 3, "layout": "touch", "pitch_mm": 0.153}` |

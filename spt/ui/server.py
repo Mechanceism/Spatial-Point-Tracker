@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from ..display import LAYOUTS
 from .hub import CameraHub, SourceSpec, list_calibrations
 from .jobs import JOBS
+from .settings import Settings
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "spt_key"
@@ -52,8 +53,10 @@ class ApiError(Exception):
 
 class UIServer:
     def __init__(self, hub: CameraHub, screen, port: int = DEFAULT_PORT, token: str | None = None,
-                 webcams: Callable[[], list[dict]] = default_webcams, host: str = "127.0.0.1"):
+                 webcams: Callable[[], list[dict]] = default_webcams, host: str = "127.0.0.1",
+                 settings: Settings | None = None):
         self.hub = hub
+        self.settings = settings or Settings()
         self.screen = screen
         self.token = token or secrets.token_urlsafe(24)
         self.webcams = webcams
@@ -121,12 +124,15 @@ class UIServer:
         if path == "/api/camera/open":
             spec = SourceSpec.from_json(body)
             src = hub.open(spec)
+            self.settings.camera_opened({"calib": spec.calib, "camera": spec.camera})
             return {"opened": src.key}
         if path == "/api/camera/close":
             try:
-                hub.close(str(body.get("key")))
+                src = hub.close(str(body.get("key")))
             except KeyError:
                 raise ApiError(404, f"no open camera {body.get('key')}") from None
+            if src.spec is not None:
+                self.settings.camera_closed({"calib": src.spec.calib, "camera": src.spec.camera})
             return {}
         if path == "/api/screen/show":
             if self.screen is None:
@@ -136,6 +142,7 @@ class UIServer:
             except (KeyError, TypeError, ValueError):
                 raise ApiError(400, "give monitor and pitch_mm") from None
             shown = self.screen.show(monitor, str(body.get("layout", "measure")), pitch)
+            self.settings.screen_shown(monitor, shown["layout"], pitch)
             hub.log(f"board screen: layout {shown['layout']} on monitor {monitor}"
                     + (f", scene {shown['scene']}" if shown.get("scene") else ""))
             return {"screen": shown}
@@ -148,7 +155,9 @@ class UIServer:
             cls = JOBS.get(str(body.get("name")))
             if cls is None:
                 raise ApiError(400, f"no job {body.get('name')}")
-            hub.start_job(cls(body.get("options") or {}))
+            options = body.get("options") or {}
+            hub.start_job(cls(options))
+            self.settings.job_started(cls.name, options)
             return {}
         if path == "/api/job/stop":
             return {"lines": hub.stop_job(save=bool(body.get("save")))}
@@ -252,6 +261,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, self.app.state())
         if path == "/api/options":
             return self._json(200, self.app.options())
+        if path == "/api/settings":
+            return self._json(200, self.app.settings.get())
         if path == "/events":
             return self._events()
         if path.startswith("/video/"):

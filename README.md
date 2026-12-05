@@ -84,6 +84,7 @@ output/
   probes/         probe definitions: *.probe.json, *.prism.json, *.map.json
   print/          print_all_letter.pdf, boards/, markers/, templates/
   measurements/   measure/, measure_live/, measure_multi/, points/, pivot/
+  ui/             settings.json   what the browser UI remembers
   phone/          reports/, snapshots/, streams/, logs/
   debug/          detection overlays
 ```

@@ -59,6 +59,7 @@ class Source:
     running: bool = True
     thread: threading.Thread | None = None
     last_encode: float = 0.0
+    spec: SourceSpec | None = None  # how it was opened (remembered for Reopen)
 
     def info(self) -> dict:
         return {"key": self.key, "label": self.label, "phone": self.phone, "fps": round(self.meter.fps, 1),
@@ -137,14 +138,14 @@ class CameraHub:
             if phone and any(s.phone for s in self.sources.values()):
                 live.stop()
                 raise ValueError("one phone lens at a time for now")
-            src = Source(key, label, phone, calib, spec.calib, live)
+            src = Source(key, label, phone, calib, spec.calib, live, spec=spec)
             self.sources[key] = src
         src.thread = threading.Thread(target=self._read_loop, args=(src,), name=f"ui-{key}", daemon=True)
         src.thread.start()
         self.log(f"opened {label}" + (f" with {Path(spec.calib).name}" if spec.calib else " (no calibration)"))
         return src
 
-    def close(self, key: str) -> None:
+    def close(self, key: str) -> "Source":
         with self._lock:
             src = self.sources.pop(key, None)
         if src is None:
@@ -159,6 +160,7 @@ class CameraHub:
         except Exception as e:  # noqa: BLE001
             self.log(f"closing {src.label}: {e}")
         self.log(f"closed {src.label}")
+        return src
 
     def close_all(self) -> None:
         for key in list(self.sources):

@@ -18,9 +18,10 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - **hex30 mapped** with the NexiGo (`output\probes\hex30.map.json`): 35 views,
   1.08 px with the design layout -> 0.44 px measured, markers 0.55-1.18 mm off the
   design; face 0 (IDs 60/61) fits worst (0.62-0.64 px), fewest views.
-- **Ball tip pivoted** (first run): residual 0.87 mm RMS, tip (0.17, -0.43, +81.57) mm,
-  at the prism's TOP end (template wrapped the other way; harmless). Only 20° of
-  tilt (mostly twist); halves differ 0.7 mm in length: re-run with more tilt.
+- **Ball tip pivoted** (run 2, saved): 28° of tilt, residual 0.97 mm RMS, tip
+  (0.06, -0.59, +80.81) mm, halves agree to 0.03 mm. At the prism's TOP end (template
+  wrapped the other way; harmless). Run 1 (20° tilt, mostly twist) was 0.76 mm longer:
+  low tilt biases the length. Hand check: ball's far side ~55.8 mm from the TOP face.
 - Printed reference / target boards and loose markers (`output\print\print_all_letter.pdf`):
   not confirmed yet; only the hex30 template is known to be printed.
 - **Phone (S23, SPT Camera 0.10 installed; 0.11 built, not installed):** see
@@ -35,12 +36,11 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 
 ### Next session
 
-1. Re-run the ball-tip pivot with 25-30° of tilt in every direction (the goal now
-   counts tilt only), same hole:
-   `python -m spt pivot --probe output\probes\hex30.map.json --calib output\calibrations\nexigo_n930e_fhd_webcam.calib.json --tip ball --ball-radius-mm 5`
-   (`--tip` can be left out now; docs/PROBE.md, "Pivot and digitize with a map probe").
-2. Re-run the touch test with the hex30 (Kamvas `show --layout touch`, then
-   `digitize --probe output\probes\hex30.map.json --scene ...`), then on printed boards.
+1. Optional hand check: calipers from the prism's TOP end face to the far side of the
+   ball, expected ~55.8 mm.
+2. Touch test with the hex30 on the Kamvas: `python -m spt show --monitor 3 --pitch-mm 0.153 --layout touch`,
+   then `python -m spt digitize --probe output\probes\hex30.map.json --calib output\calibrations\nexigo_n930e_fhd_webcam.calib.json --scene output\scenes\scene_touch.json --monitor 1`.
+   Then on printed boards.
 3. Fusion with printed boards (no cover glass).
 
 ## Phase 0: feasibility (done)
@@ -82,7 +82,7 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   - [x] `map-probe`: collect views of a prism probe (still, two+ faces, new angle,
         face / neighbour coverage), refine, save the map
   - [x] Run `map-probe` on the printed hex30 (0.44 px, markers 0.55-1.18 mm off design)
-  - [x] Pivot the printed hex30's ball tip (0.87 mm; re-run with more tilt)
+  - [x] Pivot the printed hex30's ball tip (0.97 mm RMS, 28° tilt, length stable to 0.03 mm)
   - [x] Loose marker sheets (`marker-sheets`): 165-25 mm, DICT_5X5_250 IDs 100-177
   - [ ] Multi-board reference maps for a car corner; grow by adding boards seen
         together with mapped ones; re-solve without losing stored points

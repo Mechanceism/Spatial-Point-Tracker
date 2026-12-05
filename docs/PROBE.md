@@ -253,6 +253,18 @@ seen. The run was mostly twist (180°) with only **20° of tilt**; the first and
 halves give tip lengths 0.7 mm apart, so a re-run with 25-30° of tilt in every
 direction should firm up the length.
 
+Second run, same hole, leaning 25-30° each way: 505 of 513 samples, **28° of tilt**,
+residual 0.97 mm RMS (worst 2.2), tip **(0.06, -0.59, 80.81) mm** (saved). This one
+holds together: its halves give 80.62 / 80.65 mm, bootstrap sd 0.08 mm along the
+axis. Run 1 was 0.76 mm longer, far more than its own scatter (0.14 mm), so with
+little tilt the length picks up a bias (the depth error leaks into it); trust the
+tilted run. The hole came out within 0.8 mm in both runs (ball seating). The
+per-frame residual (~0.9 mm) is almost all camera depth and does not depend on the
+probe's orientation.
+
+Check by hand: the map frame's origin is the prism centre (30 mm from each end), so
+the ball's far side should be about 80.8 - 30 + 5 = **55.8 mm** from the TOP end face.
+
 ## Loose markers (reference maps)
 
 `python -m spt marker-sheets` writes `output/print/markers/loose_markers.pdf`: one size per

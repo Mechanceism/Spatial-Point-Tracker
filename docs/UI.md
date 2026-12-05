@@ -80,7 +80,16 @@ board screen.
   point whenever the tip is held still. Fit limits: the reference board 1.0 px, the wand
   2.0 px (its marker corners fit to ~0.8 px, more while moving). The overlay and the live
   tip numbers are steadied over the last 8 frames (*view smoothing*; started again when
-  the camera or the wand really moves); captures average their own frames; each point is saved as it is
+  the camera or the wand really moves); captures average their own frames. **Flickers**: the
+  board or the wand missed (or fitted worse than its limit) for up to 0.5 s stays on the
+  view where it was last seen (Preview too), and the frames collected for the point are
+  kept. When both are seen again, each frame in the gap where the wand was seen is filled
+  in: the board's pose interpolated between before and after the gap (if it moved less
+  than 5 mm / 2° across it), so that wand reading is used, not lost (the numbers show
+  "frames kept across flickers"; the frames CSV marks them `board = interpolated`).
+  Frames where the wand itself was missed add nothing (they would only repeat their
+  neighbours). Add point during a flicker waits for it to end (up to 0.5 s); missed for
+  longer, the point waits for the board as above. Each point is saved as it is
   captured (`output/measurements/points/points_<time>.csv` + `_frames.csv`, or the
   project's folder). **Undo last point** removes a bad touch. Finish or Stop ends it
   with the summary in the log.

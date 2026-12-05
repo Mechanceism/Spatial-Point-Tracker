@@ -52,7 +52,9 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
    measure layout is 24.48 mm squares, Digitize assumed 30 mm; now automatic. Add point = record
    where the tip is now; without the board the point waits in camera coordinates and joins
    when the board is back (camera check); point list: confidence, ✕, double-click to edit
-   name / x / y / z, Delete selected. Test 1 P2-P11 are test points (user: no repair). Digitize "measure from: the camera" + live tip xyz
+   name / x / y / z, Delete selected. Test 1 P2-P11 are test points (user: no repair). Flickers (user idea): a pose missed
+   up to 0.5 s is held on the view, and the gap's frames are filled in with the board's
+   pose interpolated once it is back (frames CSV `board` column). Digitize "measure from: the camera" + live tip xyz
    without the board (user chose both); resizable panes, views fit; points in Preview;
    first try showed no points: no reference board was in view; jobs grouped with descriptions; Digitize overlay
    of the tip and points with eye toggles; first project try: fixed no-car wording, no

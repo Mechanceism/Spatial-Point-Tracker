@@ -141,7 +141,7 @@ class PreviewJob(Job):
             h, w = data.shape[:2]
             centre = data[h // 4: 3 * h // 4, w // 4: 3 * w // 4]
             sharp = float(cv2.Laplacian(centre, cv2.CV_64F).var())
-        ref = self._smooth.setdefault(source.key, PoseSmoother(SMOOTH_FRAMES)).update(
+        ref = self._smooth.setdefault(source.key, PoseSmoother(SMOOTH_FRAMES, hold_s=HOLD_S)).update(
             self._reference_pose(source, boards.get("reference")))
         with self.lock:
             self._seen[source.key] = {"markers": markers, "boards": boards, "ms": ms, "sharp": sharp,
@@ -425,6 +425,7 @@ class DigitizeJob(Job):
     description = ("Measure points: touch a point with the wand's tip and hold still. Points go into "
                    "the open project (or a points file). The view shows the tip and the points.")
     actions = [{"name": "add", "label": "Add point here"}, {"name": "undo", "label": "Undo last point"}]
+    clock = staticmethod(time.perf_counter)  # frame times (tests replace it)
 
     @classmethod
     def fields(cls) -> list[dict]:
@@ -480,7 +481,9 @@ class DigitizeJob(Job):
                                                 camera_frame=self.camera_frame,
                                                 auto_capture=o.get("auto_capture") == "on")
         n = _num(o, "smooth", int) if o.get("smooth") not in (None, "") else SMOOTH_FRAMES
-        self.smooth_ref, self.smooth_probe = PoseSmoother(n), PoseSmoother(n)
+        hold = self.session.max_gap_s  # missed for a moment: shown where it was last seen
+        self.smooth_ref, self.smooth_probe = PoseSmoother(n, hold_s=hold), PoseSmoother(n, hold_s=hold)
+        self.in_gap = False  # the board or the wand missed for a moment (the gap is filled in when back)
         self.ref_s = self.probe_s = None  # the steadied poses (overlay, live numbers)
         self.board_seen = None  # the steadied board pose last seen (to check the camera stayed put)
         self.small = None  # the latest picture, small (to check the camera stayed put)
@@ -519,10 +522,13 @@ class DigitizeJob(Job):
         if source.key != self.src.key:
             return
         with self.lock:
-            step = self.session.update(f"f{number}", data)
-            self.step = step
-            self.ref_s = self.smooth_ref.update(self.session.last_ref)
-            self.probe_s = self.smooth_probe.update(self.session.last_probe)
+            now = self.clock()
+            step = self.session.update(f"f{number}", data, now)
+            self.in_gap = step.state == "gap"
+            if not self.in_gap:  # a flicker keeps the last step (hint, numbers) until it is resolved
+                self.step = step
+            self.ref_s = self.smooth_ref.update(self.session.last_ref, now)
+            self.probe_s = self.smooth_probe.update(self.session.last_probe, now)
             if self.ref_s is not None:
                 self.board_seen = self.ref_s
             if isinstance(data, np.ndarray) and data.ndim == 2:
@@ -591,6 +597,8 @@ class DigitizeJob(Job):
                 numbers["tip"] = f"x {t[0]:7.1f}  y {t[1]:7.1f}  z {t[2]:6.1f} mm"
             if self.camera_frame:
                 numbers["measured from"] = "the camera (keep it still)"
+            if self.session.filled_frames:
+                numbers["frames kept across flickers"] = str(self.session.filled_frames)
             probe = self.session.last_probe
             if step.sample is None and probe is not None:
                 # The wand is seen but there is no board: its tip in the camera's frame.
@@ -627,7 +635,12 @@ class DigitizeJob(Job):
                 "actions": actions}
 
     def add_here(self) -> list[str]:
-        """Add a new point where the wand's tip is now (no holding still needed)."""
+        """Add a new point where the wand's tip is now (no holding still needed). In a
+        flicker it waits for the board / wand to be seen again (the gap's frames are then
+        filled in), up to the gap limit."""
+        until = time.perf_counter() + self.session.max_gap_s + 0.3
+        while self.in_gap and time.perf_counter() < until:
+            time.sleep(0.02)
         with self.lock:
             step = self.step
             if (step.sample is None and step.reason == "reference board not found" and not self.camera_frame
@@ -743,6 +756,7 @@ class DigitizeJob(Job):
             return digitize.summary_lines(self.session, self.points_csv, self.frames_csv)
 
 
+HOLD_S = 0.5  # a pose missed for up to this long (a flicker) stays on the view where it was
 CHECK_WIDTH = 320  # the small picture compared to tell whether the camera moved
 STILL_MM, STILL_DEG, STILL_PX = 3.0, 0.5, 4.0  # moved less than this: the camera looks still
 PHONE_CALIB_FPS = 15.0  # detections/s asked of the phone while calibrating (one lens)

@@ -16,6 +16,7 @@ from that expected centre.
 from __future__ import annotations
 
 import csv
+import time
 from collections import deque
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -26,7 +27,7 @@ import numpy as np
 from .boards import BoardSpec
 from .calibration import CameraCalibration
 from .detect import BoardDetector
-from .pose import MIN_POSE_CORNERS, Pose, estimate_pose, pose_row, relative_pose
+from .pose import MIN_POSE_CORNERS, Pose, estimate_pose, interpolate_pose, pose_row, relative_pose, turn_deg
 from .probe import REFERENCE_COLOR, WAND_COLOR, AnyProbe, ProbeTracker, draw_detection
 
 
@@ -39,6 +40,7 @@ class TipSample:
     tip: np.ndarray  # reference frame, mm
     ref: Pose
     probe: Pose
+    filled: bool = False  # the board wasn't seen in this frame: its pose interpolated across the gap
 
 
 @dataclass
@@ -69,7 +71,7 @@ class CapturedPoint:
 
 @dataclass
 class DigitizeStep:
-    state: str  # "none", "moving", "holding", "captured", "move"
+    state: str  # "none", "moving", "holding", "captured", "move", "tracking", "gap" (missed a moment)
     sample: TipSample | None = None
     reason: str = ""
     progress: float = 0.0
@@ -93,6 +95,13 @@ class DigitizeSession:
     auto_capture: bool = True  # holding still captures a point (else only capture_now)
     min_probe_points: int = MIN_POSE_CORNERS  # board corners, or marker corners for a map probe
     camera_frame: bool = False  # measure in the camera's own frame (no reference board; the camera must not move)
+    # A flicker: the board or the wand missed (or fitted badly) for up to max_gap_s keeps
+    # the point's frames; when both are seen again, each frame in the gap where the wand
+    # was seen is filled in with the board's pose interpolated between before and after
+    # (if the board moved less than gap_mm / gap_deg across the gap).
+    max_gap_s: float = 0.5
+    gap_mm: float = 5.0
+    gap_deg: float = 2.0
     samples: list[tuple[int, TipSample]] = field(default_factory=list)  # (point number or 0, sample)
     points: list[CapturedPoint] = field(default_factory=list)
 
@@ -111,23 +120,53 @@ class DigitizeSession:
         self.last_probe: Pose | None = None  # the wand in the last frame (its tip is drawn from it)
         self._window: deque[TipSample] = deque(maxlen=self.frames_per_point)
         self._armed = True
+        self._last_full: tuple[float, Pose] | None = None  # time and board pose of the last frame with both
+        self._gap: list[tuple[str, float, Pose | None]] = []  # frames since then: (name, time, wand pose or None)
+        self.filled_frames = 0  # frames kept by filling a gap in
 
-    def locate(self, name: str, gray: np.ndarray) -> tuple[TipSample | None, str]:
+    def _observe(self, gray: np.ndarray) -> tuple[Pose | None, Pose | None, str]:
+        """The board's and the wand's poses in a frame (None when not found or fitted
+        worse than the limit) and what is wrong, if anything."""
         ref_det = None if self.camera_frame else self.ref_detector.detect(gray)
         probe_det = self.tracker.detect(gray)
         self.last_detections = (ref_det, probe_det)
         ref = CAMERA if self.camera_frame else estimate_pose(self.ref_detector, ref_det, self.calib)
         probe = self.tracker.pose(probe_det, self.calib, self.min_probe_points)
         self.last_ref, self.last_probe = ref, probe
-        if ref is None:
-            return None, "reference board not found"
-        if probe is None:
-            return None, "probe not found"
-        for label, pose, limit in (("reference board", ref, self.max_rms_px), ("wand", probe, self.max_probe_rms_px)):
-            if not pose.rms_px <= limit:  # (NaN fails too)
-                return None, f"{label} fit {pose.rms_px:.2f} px (limit {limit:g}) - glare or blur?"
-        tip = relative_pose(ref, probe).apply(self.tip_offset)
-        return TipSample(name, tip, ref, probe), ""
+        why = "reference board not found" if ref is None else "probe not found" if probe is None else ""
+        for label, limit in (("reference board", self.max_rms_px), ("wand", self.max_probe_rms_px)):
+            pose = ref if label == "reference board" else probe
+            if pose is not None and not pose.rms_px <= limit:  # (NaN fails too)
+                why = why or f"{label} fit {pose.rms_px:.2f} px (limit {limit:g}) - glare or blur?"
+                if label == "reference board":
+                    ref = None
+                else:
+                    probe = None
+        return ref, probe, why
+
+    def locate(self, name: str, gray: np.ndarray) -> tuple[TipSample | None, str]:
+        ref, probe, why = self._observe(gray)
+        if ref is None or probe is None:
+            return None, why
+        return TipSample(name, relative_pose(ref, probe).apply(self.tip_offset), ref, probe), ""
+
+    def _fill_gap(self, t: float, ref: Pose) -> list[TipSample]:
+        """The gap's frames where the wand was seen, with the board's pose interpolated
+        between before the gap and now (nothing if the board moved too much across it)."""
+        gap, self._gap = self._gap, []
+        if not gap or self._last_full is None:
+            return []
+        t0, ref0 = self._last_full
+        if np.linalg.norm(ref.t - ref0.t) > self.gap_mm or turn_deg(ref0, ref) > self.gap_deg:
+            return []
+        out = []
+        for name, tg, probe in gap:
+            if probe is None:  # the wand itself wasn't seen: nothing was measured in that frame
+                continue
+            board = interpolate_pose(ref0, ref, (tg - t0) / (t - t0) if t > t0 else 1.0)
+            out.append(TipSample(name, relative_pose(board, probe).apply(self.tip_offset), board, probe, filled=True))
+        self.filled_frames += len(out)
+        return out
 
     def nearest_target(self, xyz: np.ndarray) -> tuple[str, float] | None:
         if not self.targets:
@@ -137,11 +176,29 @@ class DigitizeSession:
         name, d = min(((n, float(np.linalg.norm((xyz - t)[:2]))) for n, t in self.targets.items()), key=lambda v: v[1])
         return name, d
 
-    def update(self, name: str, gray: np.ndarray) -> DigitizeStep:
-        sample, why = self.locate(name, gray)
-        if sample is None:
+    def update(self, name: str, gray: np.ndarray, t: float | None = None) -> DigitizeStep:
+        """One frame (``t``: its time in seconds, default now)."""
+        t = time.perf_counter() if t is None else t
+        ref, probe, why = self._observe(gray)
+        if ref is None or probe is None:
+            if self._last_full is not None and t - self._last_full[0] <= self.max_gap_s:
+                self._gap.append((name, t, probe))  # a flicker, maybe: filled in when both are back
+                return DigitizeStep("gap", reason=why)
+            self._gap.clear()
+            self._last_full = None
             self._window.clear()
             return DigitizeStep("none", reason=why)
+        filled = self._fill_gap(t, ref)
+        self._last_full = (t, ref)
+        sample = TipSample(name, relative_pose(ref, probe).apply(self.tip_offset), ref, probe)
+        steps = [self._take(s) for s in filled] + [self._take(sample)]
+        step = steps[-1]
+        caught = [s for s in steps[:-1] if s.state == "captured"]
+        if caught and step.state != "captured":  # captured within the filled frames
+            step = DigitizeStep("captured", sample, 1.0, point=caught[-1].point, nearest=step.nearest)
+        return step
+
+    def _take(self, sample: TipSample) -> DigitizeStep:
         nearest = self.nearest_target(sample.tip)
         if not self._armed and np.linalg.norm(sample.tip - self.points[-1].xyz) > self.rearm_mm:
             self._armed = True
@@ -231,6 +288,7 @@ HINTS = {
     "holding": "hold still...",
     "move": "move to the next point",
     "tracking": "the tip is found: press Add point to record a point where it is",
+    "gap": "lost sight for a moment...",
 }
 STATE_COLORS = {"captured": (0, 220, 0), "holding": (0, 220, 255), "none": (0, 0, 200), "move": (255, 160, 0),
                 "tracking": (200, 200, 0)}
@@ -372,9 +430,11 @@ def save_points(session: DigitizeSession, points_csv: Path, frames_csv: Path) ->
         wr = csv.writer(f)
         wr.writerow(["point", "frame", "tip_x", "tip_y", "tip_z",
                      "ref_rx", "ref_ry", "ref_rz", "ref_tx", "ref_ty", "ref_tz", "ref_rms_px", "ref_corners",
-                     "probe_rx", "probe_ry", "probe_rz", "probe_tx", "probe_ty", "probe_tz", "probe_rms_px", "probe_corners"])
+                     "probe_rx", "probe_ry", "probe_rz", "probe_tx", "probe_ty", "probe_tz", "probe_rms_px", "probe_corners",
+                     "board"])
         for n, smp in session.samples:
-            wr.writerow([n, smp.frame, *np.round(smp.tip, 4), *pose_row(smp.ref), *pose_row(smp.probe)])
+            wr.writerow([n, smp.frame, *np.round(smp.tip, 4), *pose_row(smp.ref), *pose_row(smp.probe),
+                         "interpolated" if smp.filled else "seen"])
 
 
 def summary_lines(session: DigitizeSession, points_csv: Path, frames_csv: Path) -> list[str]:

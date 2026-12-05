@@ -92,7 +92,9 @@ depth (z). Depth has a constant offset, because the tip touches the cover glass 
 little in front of the pixels.
 
 Output: `output/measurements/points/points_<time>.csv` (name, x, y, z, spread, frames, target, error) and
-`..._frames.csv` with every frame's tip and both raw poses.
+`..._frames.csv` with every frame's tip and both raw poses; its `board` column says `seen`, or
+`interpolated` for a frame filled in across a flicker (the board missed for a moment: its
+pose interpolated between the frames before and after; docs/UI.md).
 
 ### First touch test (S23 + pencil, NexiGo, Kamvas, 2026-11-27)
 

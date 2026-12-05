@@ -138,3 +138,52 @@ def test_pose_smoother_steadies_and_follows_real_moves():
     moved = sm.update(Pose(R, np.array([100.0, 0.0, 600.0])))  # a real move: no averaging across it
     assert moved.t[0] == pytest.approx(100.0)
     assert sm.update(None) is None and sm.poses == []
+
+
+def photo_wand_only(target_xyz, camera=(10, -10, 520)):
+    """The same view as photo_touching with the reference board covered."""
+    centre = np.array([130.0, 60.0, 0.0])
+    R, t = look_at(centre, camera[0], camera[1], camera[2])
+    probe = Pose(R, t).compose(Pose(np.eye(3), target_xyz - TIP))
+    board = calibrated_probe().board
+    return render([(board, probe.R, probe.t)], px_per_mm=10)
+
+
+def test_a_short_gap_is_filled_in_and_a_long_one_starts_again():
+    target = SCENE.target_points()["T1"]
+    seen, covered = photo_touching(target), photo_wand_only(target)
+    s = session(frames=20)
+    s.auto_capture = False
+    t = 0.0
+    for _ in range(3):
+        t += 0.04
+        s.update("f", seen, t)
+    for _ in range(4):  # 0.16 s without the board: a flicker
+        t += 0.04
+        assert s.update("f", covered, t).state == "gap"
+    t += 0.04
+    assert s.update("f", seen, t).state == "tracking"
+    assert s.filled_frames == 4 and len(s._window) == 8
+    filled = [x for x in s._window if x.filled]
+    assert len(filled) == 4 and all(np.linalg.norm(x.tip - target) < 1.0 for x in filled)
+    for _ in range(20):  # 0.8 s without it: not a flicker; the frames start again
+        t += 0.04
+        s.update("f", covered, t)
+    assert s.update("f", covered, t + 0.04).state == "none" and len(s._window) == 0
+    t += 1.0
+    s.update("f", seen, t)
+    assert len(s._window) == 1 and s.filled_frames == 4
+
+
+def test_interpolated_pose_and_a_held_pose():
+    from spt.pose import PoseSmoother, interpolate_pose, turn_deg
+
+    a = Pose(rot(0, 0, 0), np.array([0.0, 0.0, 500.0]))
+    b = Pose(rot(0, 0, 40), np.array([100.0, 0.0, 500.0]))
+    m = interpolate_pose(a, b, 0.25)
+    assert m.t[0] == pytest.approx(25.0) and turn_deg(a, m) == pytest.approx(10.0, abs=1e-6)
+    sm = PoseSmoother(4, hold_s=0.5)
+    sm.update(a, now=0.0)
+    held = sm.update(None, now=0.3)
+    assert held is not None and sm.held and held.t[2] == pytest.approx(500.0)
+    assert sm.update(None, now=0.6) is None and not sm.held  # gone longer than a flicker

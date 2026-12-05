@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 import cv2
@@ -79,22 +80,43 @@ def mean_pose(poses: list[Pose]) -> Pose:
                 poses[-1].corners)
 
 
+def interpolate_pose(a: Pose, b: Pose, f: float) -> Pose:
+    """The pose a fraction ``f`` of the way from ``a`` to ``b``: translation along the
+    line, rotation along the shortest turn between them."""
+    rv, _ = cv2.Rodrigues(a.R.T @ b.R)
+    dR, _ = cv2.Rodrigues(rv * f)
+    return Pose(a.R @ dR, a.t + f * (b.t - a.t), max(a.rms_px, b.rms_px), min(a.corners, b.corners))
+
+
+def turn_deg(a: Pose, b: Pose) -> float:
+    """The angle between two poses' rotations (degrees)."""
+    return float(np.degrees(np.arccos(np.clip((np.trace(a.R.T @ b.R) - 1) / 2, -1.0, 1.0))))
+
+
 class PoseSmoother:
     """Steadies a pose for display: the average of the last ``n`` frames, started again
-    when the pose jumps (the camera or the object really moved)."""
+    when the pose jumps (the camera or the object really moved). Missed for up to
+    ``hold_s`` seconds (a flicker), it is held where it was last seen (``held`` is True)."""
 
-    def __init__(self, n: int = 8, jump_mm: float = 15.0, jump_deg: float = 5.0):
-        self.n, self.jump_mm, self.jump_deg = max(1, int(n)), jump_mm, jump_deg
+    def __init__(self, n: int = 8, jump_mm: float = 15.0, jump_deg: float = 5.0, hold_s: float = 0.0):
+        self.n, self.jump_mm, self.jump_deg, self.hold_s = max(1, int(n)), jump_mm, jump_deg, hold_s
         self.poses: list[Pose] = []
+        self.seen_at: float | None = None
+        self.held = False
 
-    def update(self, pose: Pose | None) -> Pose | None:
+    def update(self, pose: Pose | None, now: float | None = None) -> Pose | None:
+        now = time.perf_counter() if now is None else now
         if pose is None:
+            if self.poses and self.seen_at is not None and now - self.seen_at <= self.hold_s:
+                self.held = True
+                return mean_pose(self.poses)
             self.poses.clear()
+            self.held = False
             return None
+        self.seen_at, self.held = now, False
         if self.poses:
             last = self.poses[-1]
-            turn = np.degrees(np.arccos(np.clip((np.trace(last.R.T @ pose.R) - 1) / 2, -1.0, 1.0)))
-            if np.linalg.norm(pose.t - last.t) > self.jump_mm or turn > self.jump_deg:
+            if np.linalg.norm(pose.t - last.t) > self.jump_mm or turn_deg(last, pose) > self.jump_deg:
                 self.poses.clear()
         self.poses = (self.poses + [pose])[-self.n:]
         return mean_pose(self.poses)

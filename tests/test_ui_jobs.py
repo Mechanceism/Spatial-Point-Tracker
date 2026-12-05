@@ -599,6 +599,47 @@ def _scene_with_and_without_board(target_xyz):
             render([(board, probe.R, probe.t)], px_per_mm=10))
 
 
+def _ticking(dt):
+    """A frame clock: each call is dt seconds after the last."""
+    t = [0.0]
+
+    def clock():
+        t[0] += dt
+        return t[0]
+    return clock
+
+
+def test_a_flicker_keeps_the_frames_and_fills_the_gap_in(out):
+    from spt.project import Project
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    project = Project.create("flicker", out / "projects")
+    hub.project = project
+    job = DigitizeJob({"probe": str(probe_file), "scene": "printed", "frames": 15})
+    job.clock = _ticking(0.04)  # 25 frames a second
+    job.start(hub)
+    _, target = next(iter(SCENE.target_points().items()))
+    with_board, without = _scene_with_and_without_board(target)
+    cam = hub.sources["cam"]
+    for n in range(3):
+        job.process(cam, n, with_board)
+    for n in range(3, 6):  # the board missed for 3 frames (0.12 s)
+        job.process(cam, n, without)
+        assert job.in_gap and job.step.sample is not None  # the last step stays: no flicker in the hint
+        assert job.ref_s is not None and job.smooth_ref.held  # the board stays on the view
+    job.process(cam, 6, with_board)
+    assert not job.in_gap and job.session.filled_frames == 3
+    assert job.state()["numbers"]["frames kept across flickers"] == "3"
+    assert "captured" in job.action("add")[0]
+    cap = project.point("P1").capture
+    assert cap.frames == 7  # 4 seen + 3 filled in: none lost
+    assert np.allclose(cap.xyz, project.point("P1").xyz)
+    rows = (project.folder / job.frames_csv.name).read_text().splitlines()
+    assert rows[0].endswith(",board") and sum(r.endswith(",interpolated") for r in rows) == 3
+
+
 def test_a_point_without_the_board_waits_and_joins_when_it_is_back(out):
     from spt.project import Project
 
@@ -608,6 +649,7 @@ def test_a_point_without_the_board_waits_and_joins_when_it_is_back(out):
     project = Project.create("waiting", out / "projects")
     hub.project = project
     job = DigitizeJob({"probe": str(probe_file), "scene": "printed"})
+    job.clock = _ticking(0.1)  # 10 frames a second: 0.6 s without the board is more than a flicker
     job.start(hub)
     _, target = next(iter(SCENE.target_points().items()))
     with_board, without = _scene_with_and_without_board(target)
@@ -639,7 +681,7 @@ def test_a_point_without_the_board_waits_and_joins_when_it_is_back(out):
     assert project.table()[1]["confidence"]["level"] in ("medium", "low")  # joined: never high
     assert project.waiting_points() == []
     # Discard throws a waiting capture away.
-    for n in range(16, 20):
+    for n in range(16, 23):  # 0.7 s: gone, not a flicker
         job.process(hub.sources["cam"], n, without)
     job.action("add")
     assert job.action("discard")[0].startswith("discarded")

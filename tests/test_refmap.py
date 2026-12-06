@@ -171,3 +171,41 @@ def test_pieces_info_and_removing_from_a_saved_map(tmp_path):
     assert "m116" not in MarkerMap.load(path).elements
     with pytest.raises(ValueError, match="origin"):
         refmap.remove_piece(path, ROOT)
+
+
+def test_a_removed_piece_is_kept_aside_and_can_be_put_back_also_after_a_restart(tmp_path):
+    rng = np.random.default_rng(3)
+    real = truth()
+    s = RefMapSession(CALIB, sizes=SIZES)
+    run(s, real, rng)
+    where = s.map.elements["m116"].points()
+    s.remove("m116")
+    path = tmp_path / f"m{refmap.SUFFIX}"
+    s.map.save(path)
+    again = RefMapSession(CALIB, MarkerMap.load(path), sizes=SIZES)  # a new session from the saved map
+    assert "m116" in again.removed and "m116" not in again.map.elements
+    run(again, real, rng, n=12)  # still in place: still ignored
+    assert "m116" not in again.map.elements
+    again.put_back("m116")
+    assert np.allclose(again.map.elements["m116"].points(), where) and "m116" not in again.removed
+    assert "m116" not in again.map.extras.get("removed", {})
+
+
+def test_a_removed_piece_measured_a_few_mm_off_is_still_known_at_its_old_place():
+    """Learned from one camera position, a piece's place can be a few mm off: from
+    another position it projects several px away, yet it is still where it was."""
+    rng = np.random.default_rng(3)
+    real = truth()
+    s = RefMapSession(CALIB, sizes=SIZES)
+    run(s, real, rng)
+    s.remove("m116")
+    s.removed["m116"] = s.removed["m116"] + np.array([4.0, -3.0, 5.0])  # remembered a little off
+    cam = cameras(np.random.default_rng(9), 12)[8]
+    obs = seen(real, cam, np.random.default_rng(1))
+    assert "m116" in obs
+    pose = locate_map(s.map, obs, CALIB)
+    proj, _ = cv2.projectPoints(s.removed["m116"], cv2.Rodrigues(pose.R)[0], pose.t, K, None)
+    assert np.max(np.linalg.norm(proj.reshape(-1, 2) - obs["m116"][1], axis=1)) > 4.0  # off on the picture
+    assert s._at_removed_place("m116", obs["m116"], pose)  # but measured: still where it was
+    run(s, real, rng, n=12)
+    assert "m116" not in s.map.elements and "m116" not in s.coverage()[1]

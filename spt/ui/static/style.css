@@ -135,3 +135,5 @@ svg.eye { width: 16px; height: 16px; display: block; }
 #pieces tr.seen td { color: var(--warn); font-style: italic; }
 #pieces .row-x { background: none; border: none; color: var(--muted); padding: 0 4px; }
 #pieces .row-x:hover { color: var(--bad); }
+#pieces tr.removed td { color: var(--muted); text-decoration: line-through; }
+#pieces tr.removed td:last-child { text-decoration: none; }

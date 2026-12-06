@@ -373,19 +373,21 @@ class UIServer:
         if what == "select":
             p.select(body.get("name") or None)
             return {}
-        if what == "piece_remove":
+        if what in ("piece_remove", "piece_restore"):
+            from .. import refmap
+
             key = _text_arg(body, "key")
+            back = what == "piece_restore"
             job = hub.job
             if getattr(job, "project", None) is p and hasattr(job, "remove_piece") and \
                     getattr(job.session, "ref_map", None) is not None:
-                return {"lines": job.remove_piece(key)}
+                return {"lines": job.put_back_piece(key) if back else job.remove_piece(key)}
             name = p.reference_map()
             if not name:
                 raise ApiError(400, "the project has no reference map")
-            from .. import refmap
-
-            refmap.remove_piece(Path(paths.REFERENCE_MAPS) / name, key)
-            hub.log(f"project {p.name}: removed {refmap.piece_name(key)} from {name}")
+            (refmap.restore_piece if back else refmap.remove_piece)(Path(paths.REFERENCE_MAPS) / name, key)
+            hub.log(f"project {p.name}: {'put back' if back else 'removed'} {refmap.piece_name(key)} "
+                    f"{'in' if back else 'from'} {name}")
             return {}
         if what == "frame":
             if body.get("origin"):

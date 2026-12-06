@@ -100,9 +100,13 @@ row: the piece, its size and its centre (mm, the reference board's frame).
   use, so one isn't placed a second time somewhere else (a moved piece breaks every
   measurement made from it).
 - **✕ removes a piece** from the map (saved at once, also while Digitize runs): no
-  longer used, or to use it somewhere else. A removed piece **rejoins only once it is
-  placed somewhere else**: left where it was, it is ignored. Points already measured
-  keep their coordinates.
+  longer used, or to use it somewhere else. It stays in the list, struck through, with
+  **add back** (puts it back where it was measured). Left where it was, a removed piece
+  is ignored (not learned again); **placed somewhere else**, it is learned there. The map
+  file keeps removed pieces under `extras.removed`, so this holds after a restart.
+  Points already measured keep their coordinates.
+- On the camera view, the pieces in view are outlined by status: **blue** in the
+  reference, **orange** seen but not joined (yet), **grey** removed.
 - The reference board can't be removed: it is the origin.
 
 ## Measuring with it

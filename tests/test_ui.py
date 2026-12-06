@@ -535,4 +535,7 @@ def test_project_reference_pieces_listed_and_removed(server, tmp_path, monkeypat
     assert status == 400 and b"origin" in body
     assert request(server, "POST", "/api/project/piece_remove", {"key": "m136"})[0] == 200
     ref = json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"]
-    assert [x["name"] for x in ref["pieces"]] == ["reference board"]
+    assert [(x["name"], bool(x.get("removed"))) for x in ref["pieces"]] == [("reference board", False), ("136", True)]
+    assert request(server, "POST", "/api/project/piece_restore", {"key": "m136"})[0] == 200  # add back
+    ref = json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"]
+    assert [(x["name"], bool(x.get("removed"))) for x in ref["pieces"]] == [("reference board", False), ("136", False)]

@@ -33,7 +33,9 @@ from .probe import REFERENCE_COLOR, WAND_COLOR, AnyProbe, ProbeTracker, draw_det
 from .refmap import RefObserver, locate_map
 
 
-CAMERA = Pose(np.eye(3), np.zeros(3))  # the camera's own frame (camera-frame mode)
+CAMERA = Pose(np.eye(3), np.zeros(3))
+NEW_PIECE_COLOR = (0, 160, 255)  # BGR orange: a printed piece seen, not in the reference (yet)
+REMOVED_COLOR = (150, 150, 150)  # grey: a piece removed from the reference  # the camera's own frame (camera-frame mode)
 
 
 @dataclass
@@ -446,8 +448,14 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
     dot = max(3, w // 320)
     text = max(0.45, w / 1900)
     ref_det, probe_det = session.last_detections
-    for d in ref_det if isinstance(ref_det, list) else [ref_det]:  # a reference map: its pieces in view
-        draw_detection(image, d, REFERENCE_COLOR, scale)
+    if isinstance(ref_det, dict) and session.ref_map is not None:  # a reference map: pieces by status
+        removed = session.ref_map.extras.get("removed", {})
+        for k, d in ref_det.items():
+            color = (REFERENCE_COLOR if k in session.ref_map.elements else
+                     REMOVED_COLOR if k in removed else NEW_PIECE_COLOR)
+            draw_detection(image, d, color, scale)
+    else:
+        draw_detection(image, ref_det, REFERENCE_COLOR, scale)
     draw_detection(image, probe_det, WAND_COLOR, scale)
     ref = ref_pose or (step.sample.ref if step.sample is not None else session.last_ref)
     if ref is not None and session.targets:

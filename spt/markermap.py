@@ -143,17 +143,26 @@ class MarkerMap:
 
     @classmethod
     def load(cls, path: str | Path) -> "MarkerMap":
-        d = json.loads(Path(path).read_text())
+        return cls.from_json(json.loads(Path(path).read_text()))
+
+    @classmethod
+    def from_json(cls, d: dict) -> "MarkerMap":
         m = cls(d.get("name", "map"), extras=d.get("extras", {}))
         for k, e in d["elements"].items():
-            R, t = np.array(e["R"], float), np.array(e["t"], float)
-            if e["kind"] == "marker":
-                m.add_marker(int(k[1:]), float(e["size"]), R=R, t=t)
-            else:
-                m.add_board(BoardSpec(**{key: e["board"][key] for key in
-                                         ("name", "squares_x", "squares_y", "square_mm", "marker_mm", "first_id")}),
-                            R=R, t=t)
+            m.add_element_json(k, e)
         return m
+
+    def add_element_json(self, key: str, e: dict) -> Element:
+        """An element from its JSON (as ``to_json`` writes it)."""
+        R, t = np.array(e["R"], float), np.array(e["t"], float)
+        if e["kind"] == "marker":
+            return self.add_marker(int(key[1:]), float(e["size"]), R=R, t=t)
+        return self.add_board(BoardSpec(**{k: e["board"][k] for k in
+                                           ("name", "squares_x", "squares_y", "square_mm", "marker_mm", "first_id")}),
+                              R=R, t=t)
+
+    def element_json(self, key: str) -> dict:
+        return MarkerMap(elements={key: self.elements[key]}).to_json()["elements"][key]
 
 
 # -- observations ------------------------------------------------------------

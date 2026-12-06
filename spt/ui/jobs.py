@@ -763,19 +763,34 @@ class DigitizeJob(Job):
                 "pieces": refmap.pieces_info(m), "seen": [refmap.piece_name(k) for k in unlinked]}
 
     def remove_piece(self, key: str) -> list[str]:
-        """Take a piece out of the reference while measuring (it rejoins only if moved)."""
+        """Take a piece out of the reference while measuring (ignored while it stays where
+        it was; joins again if moved, or with put_back_piece)."""
         with self.lock:
             if self.learner is not None:
                 self.learner.remove(key)
+            elif self.session.ref_map is not None:
+                refmap.take_out(self.session.ref_map, key)
             else:
-                if key == ROOT_KEY:
-                    raise ValueError("the reference board is the origin: it can't be removed")
-                if self.session.ref_map is None or self.session.ref_map.elements.pop(key, None) is None:
-                    raise ValueError(f"{refmap.piece_name(key)} is not in the reference")
+                raise ValueError("no reference map in use")
             if self.map_file is not None:
                 self.session.ref_map.save(self.map_file)
             self.learned = [k for k in self.learned if k != key]
-        text = f"removed {refmap.piece_name(key)} from the reference (it rejoins only if placed somewhere else)"
+        text = (f"removed {refmap.piece_name(key)} from the reference (grey; 'add back' puts it back, "
+                "or place it somewhere else to use it there)")
+        self.hub.log(f"digitize: {text}")
+        return [text]
+
+    def put_back_piece(self, key: str) -> list[str]:
+        with self.lock:
+            if self.learner is not None:
+                self.learner.put_back(key)
+            elif self.session.ref_map is not None:
+                refmap.put_back(self.session.ref_map, key)
+            else:
+                raise ValueError("no reference map in use")
+            if self.map_file is not None:
+                self.session.ref_map.save(self.map_file)
+        text = f"put {refmap.piece_name(key)} back in the reference, where it was measured"
         self.hub.log(f"digitize: {text}")
         return [text]
 

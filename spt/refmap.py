@@ -60,17 +60,52 @@ def pieces_info(mmap: MarkerMap) -> list[dict]:
         out.append({"key": k, "name": piece_name(k), "kind": e.kind, "origin": k == ROOT,
                     "size": f"{size:g} mm" + (" squares" if e.kind == "board" else ""),
                     "xyz": [round(float(v), 1) for v in e.points().mean(0)]})
+    for k, corners in sorted(removed_pieces(mmap).items()):
+        e = mmap.extras["removed"][k]
+        size = e["size"] if e["kind"] == "marker" else e["board"]["square_mm"]
+        out.append({"key": k, "name": piece_name(k), "kind": e["kind"], "origin": False, "removed": True,
+                    "size": f"{size:g} mm" + (" squares" if e["kind"] == "board" else ""),
+                    "xyz": [round(float(v), 1) for v in corners.mean(0)]})
+    return out
+
+
+def take_out(m: MarkerMap, key: str) -> None:
+    """Take a piece out of a map, keeping where it was (extras "removed": it can be put
+    back, and it is ignored while it stays there). Not the reference board: the origin."""
+    if key == ROOT:
+        raise ValueError("the reference board is the origin: it can't be removed")
+    if key not in m.elements:
+        raise ValueError(f"{piece_name(key)} is not in the reference")
+    m.extras.setdefault("removed", {})[key] = m.element_json(key)
+    del m.elements[key]
+
+
+def put_back(m: MarkerMap, key: str) -> None:
+    """A removed piece back where it was measured."""
+    removed = m.extras.get("removed", {})
+    if key not in removed:
+        raise ValueError(f"{piece_name(key)} was not removed from this reference")
+    m.add_element_json(key, removed.pop(key))
+
+
+def removed_pieces(m: MarkerMap) -> dict[str, np.ndarray]:
+    """Removed pieces: key -> corners (map frame) where they were."""
+    out = {}
+    for k, e in m.extras.get("removed", {}).items():
+        out[k] = MarkerMap().add_element_json(k, e).points()
     return out
 
 
 def remove_piece(path: Path, key: str) -> None:
-    """Take a piece out of a saved map (not the reference board: it is the origin)."""
-    if key == ROOT:
-        raise ValueError("the reference board is the origin: it can't be removed")
+    """Take a piece out of a saved map (kept as removed: it can be put back)."""
     m = MarkerMap.load(path)
-    if key not in m.elements:
-        raise ValueError(f"{piece_name(key)} is not in {Path(path).name}")
-    del m.elements[key]
+    take_out(m, key)
+    m.save(path)
+
+
+def restore_piece(path: Path, key: str) -> None:
+    m = MarkerMap.load(path)
+    put_back(m, key)
     m.save(path)
 
 
@@ -154,19 +189,21 @@ class RefObserver:
         self.ids = {int(k[1:]) for k, e in mmap.elements.items() if e.kind == "marker"}
         self.markers = MarkerDetector()
 
-    def observe(self, gray, markers: dict | None = None) -> tuple[Observation, list]:
-        """``markers``: the frame's markers if already detected (shared with the wand)."""
-        obs, dets = {}, []
+    def observe(self, gray, markers: dict | None = None) -> tuple[Observation, dict]:
+        """``markers``: the frame's markers if already detected (shared with the wand).
+        Returns the observation and the detections by piece (a board's Detection, or
+        {id: corners} for a marker), for drawing."""
+        obs, dets = {}, {}
         for name, det in self.boards.items():
             d = det.detect(gray)
             if d is not None and len(d) >= 4:
                 obs[f"b:{name}"] = (np.asarray(d.ids, int), np.asarray(d.corners, float).reshape(-1, 2))
-                dets.append(d)
+                dets[f"b:{name}"] = d
         found = self.markers.detect(gray) if markers is None else markers
         mk = {i: c for i, c in found.items() if i in self.ids}
         if mk:
             obs.update(observe_markers(mk))
-            dets.append(mk)
+            dets.update({f"m{i}": {i: c} for i, c in mk.items()})
         return obs, dets
 
 
@@ -231,7 +268,9 @@ class RefMapSession:
             self.map = MarkerMap("reference", {ROOT: Element(ROOT, root.local.copy(), np.eye(3), np.zeros(3),
                                                              "board", board=dict(root.board))})
         self.views: list[Observation] = []
-        self.removed: dict[str, np.ndarray] = {}  # removed pieces: corners where they were (rejoin only if moved)
+        # Removed pieces: corners where they were. Ignored while still there; joined again
+        # if moved, or put back with put_back.
+        self.removed: dict[str, np.ndarray] = removed_pieces(self.map)
         self.kept_R: list[np.ndarray] = []
         self.seen: dict[str, int] = {}  # piece -> kept views showing it
         self._prev: Observation | None = None
@@ -315,6 +354,7 @@ class RefMapSession:
             if not new:
                 return added
             for k, p in new.items():
+                self.map.extras.get("removed", {}).pop(k, None)  # moved and joined again
                 e = self.catalog.elements[k]
                 self.map.elements[k] = Element(k, e.local.copy(), p.R, p.t, e.kind, e.size,
                                                None if e.board is None else dict(e.board))
@@ -354,23 +394,30 @@ class RefMapSession:
     def remove(self, key: str) -> None:
         """Take a piece out of the map; its views are forgotten, and it rejoins only once
         it is seen somewhere else (moved to be used again)."""
-        if key == ROOT:
-            raise ValueError("the reference board is the origin: it can't be removed")
-        e = self.map.elements.pop(key, None)
-        if e is None:
-            raise ValueError(f"{piece_name(key)} is not in the reference")
-        self.removed[key] = e.points()
+        corners = self.map.elements[key].points() if key in self.map.elements else None
+        take_out(self.map, key)
+        self.removed[key] = corners
         for obs in self.views:
             obs.pop(key, None)
         self.seen.pop(key, None)
 
+    def put_back(self, key: str) -> None:
+        """A removed piece back where it was measured."""
+        put_back(self.map, key)
+        self.removed.pop(key, None)
+
     def _at_removed_place(self, key: str, seen: tuple, pose: Pose, max_px: float = 4.0) -> bool:
-        """Do a removed piece's corners in view sit where it was (the map's pose now)?"""
+        """Do a removed piece's corners in view sit where it was (the map's pose now)? On
+        the picture (a few px), or measured (the same test as linking: a piece learned from
+        one camera position can project several px off from another)."""
         idx, px = seen
         old = self.removed[key][np.asarray(idx)]
         proj, _ = cv2.projectPoints(old, cv2.Rodrigues(pose.R)[0], pose.t, self.calib.camera_matrix,
                                     self.calib.dist_coeffs)
-        return float(np.max(np.linalg.norm(proj.reshape(-1, 2) - px, axis=1))) <= max_px
+        if float(np.max(np.linalg.norm(proj.reshape(-1, 2) - px, axis=1))) <= max_px:
+            return True
+        return any(self._still_where_removed(key, relative_pose(pose, p))
+                   for p in piece_poses(self.catalog.elements[key], idx, px, self.calib))
 
     def _still_where_removed(self, key: str, p: Pose) -> bool:
         old = self.removed.get(key)

@@ -696,7 +696,8 @@ function renderPieces(r) {
   if (sig === piecesSig) return;
   piecesSig = sig;
   const n = r && r.pieces ? r.pieces.length : 0;
-  $("ref-pieces").querySelector("summary").textContent = `Reference pieces (${n || "board only"})`;
+  const inUse = r && r.pieces ? r.pieces.filter((x) => !x.removed).length : 0;
+  $("ref-pieces").querySelector("summary").textContent = `Reference pieces (${n ? inUse : "board only"})`;
   let line = "The reference board only (no map yet): pieces placed while digitizing join it.";
   if (r && r.missing) line = `Map ${r.map} not found.`;
   else if (r) {
@@ -706,10 +707,18 @@ function renderPieces(r) {
   }
   $("ref-map-line").textContent = line;
   const rows = ((r && r.pieces) || []).map((x) => {
-    const del = x.origin ? el("span", { class: "muted small", title: "the origin: points are measured in its frame" }, "origin")
-      : el("button", { class: "row-x", title: `remove ${x.name} from the reference` }, "\u2715");
-    if (!x.origin) del.addEventListener("click", () => post("/api/project/piece_remove", { key: x.key }).catch(() => {}));
-    return el("tr", {}, el("td", {}, x.name), el("td", { class: "muted small" }, x.size),
+    let del;
+    if (x.origin) del = el("span", { class: "muted small", title: "the origin: points are measured in its frame" }, "origin");
+    else if (x.removed) {
+      del = el("button", { class: "small", title: `put ${x.name} back where it was measured` }, "add back");
+      del.addEventListener("click", () => post("/api/project/piece_restore", { key: x.key }).catch(() => {}));
+    } else {
+      del = el("button", { class: "row-x", title: `remove ${x.name} from the reference` }, "\u2715");
+      del.addEventListener("click", () => post("/api/project/piece_remove", { key: x.key }).catch(() => {}));
+    }
+    return el("tr", { class: x.removed ? "removed" : "", title: x.removed ?
+      "removed: ignored while it stays here; place it somewhere else to use it there, or add it back" : "" },
+      el("td", {}, x.name + (x.removed ? " (removed)" : "")), el("td", { class: "muted small" }, x.size),
       el("td", { class: "muted small", title: "centre, mm, in the reference board's frame" },
         x.xyz.map((v) => v.toFixed(0)).join(", ")), el("td", { class: "x-cell" }, del));
   });

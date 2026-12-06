@@ -184,7 +184,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - [ ] Fusion weights that include systematic error per camera (now a fixed 0.25 mm floor)
 - [x] Project file: named points, point lists from other programs (CSV, docs/PROJECTS.md),
       3-point coordinate frame; capture by name in the UI's Digitize
-- [ ] Derived points: midpoint, circle fit (hole rim), sphere fit (ball joints)
+- [x] Derived points: midpoint, circle fit (hole rim, or a point turning about a pin), sphere fit
+      (ball joints); they follow their points (spt/fits.py, docs/UI.md)
 - [ ] Re-reference points (user idea, 2026-12-05): move the selected or all points by
       touching a chosen point's new location with the wand
 - [ ] Exports: CSV (done for points), OBJ (Blender), Fusion 360; explicit axes and units

@@ -248,3 +248,44 @@ def test_groups_of_points_are_listed_together_renamed_and_moved_as_one(tmp_path)
     assert {q.name: q.group for q in Project.load(p.folder).points if q.group} == {"b": "other"}
     p.undo()
     assert {q.name for q in p.points if q.group == "left arm"} == {"a", "c", "d"}
+
+
+def test_derived_points_follow_their_points(tmp_path):
+    from spt import fits
+
+    p = Project.create("derived", tmp_path)
+    ring = {f"r{i}": [50 + 20 * np.cos(a), 10 + 20 * np.sin(a), 5.0] for i, a in enumerate(np.radians([0, 100, 200, 290]))}
+    for name, xyz in {"a": [0, 0, 0], "b": [10, 4, 2], **ring, "far": [1, 2, 3]}.items():
+        p.add_point(name)
+        p.record(name, cap(xyz))
+    assert p.derive("midpoint", ["a", "b"]) == "mid 1"
+    assert p.derive("circle", list(ring)) == "circle 1"
+    rows = {r["name"]: r for r in p.table()}
+    assert rows["mid 1"]["xyz"] == pytest.approx([5, 2, 1]) and rows["mid 1"]["confidence"]["level"] == "derived"
+    assert rows["circle 1"]["xyz"] == pytest.approx([50, 10, 5], abs=1e-6)
+    assert rows["circle 1"]["derived"]["radius_mm"] == pytest.approx(20) and "r 20.00 mm" in rows["circle 1"]["confidence"]["detail"]
+    assert [q.name for q in p.points].index("circle 1") == [q.name for q in p.points].index("r3") + 1  # after its points
+    p.record("b", cap([20, 4, 2]))  # b moves: the midpoint follows
+    assert {r["name"]: r for r in p.table()}["mid 1"]["xyz"] == pytest.approx([10, 2, 1])
+    p.rename_point("b", "bee")
+    assert p.point("mid 1").derived["from"] == ["a", "bee"]
+    with pytest.raises(ValueError, match="derived"):
+        p.set_coordinate("mid 1", "x", 3)
+    assert p.derive("midpoint", ["mid 1", "far"]) == "mid 2"  # from a derived point too
+    again = Project.load(p.folder)
+    assert {r["name"]: r for r in again.table()}["mid 2"]["xyz"] == pytest.approx([5.5, 2, 2])
+    p.remove_point("far")
+    row = {r["name"]: r for r in p.table()}["mid 2"]
+    assert row["xyz"] is None and "far is gone" in row["confidence"]["detail"]
+    p.undo()
+    assert {r["name"]: r for r in p.table()}["mid 2"]["xyz"] == pytest.approx([5.5, 2, 2])
+    with pytest.raises(ValueError, match="3 points or more"):
+        p.derive("circle", ["a", "bee"])
+    n = len(p.points)
+    with pytest.raises(ValueError, match="in a line"):
+        p.derive("circle", ["a", "bee", "mid 1"])  # a, its midpoint with bee, bee: a line
+    assert len(Project.load(p.folder).points) == n  # nothing kept
+    with pytest.raises(ValueError, match="in a line"):
+        fits.circle(np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0.0]]))
+    c, info = fits.sphere(np.array([[30, 0, 0], [0, 30, 0], [0, 0, 30], [-30, 0, 0], [0, 0, -30.0]]) + 7)
+    assert c == pytest.approx([7, 7, 7]) and info["radius_mm"] == pytest.approx(30)

@@ -140,6 +140,13 @@
         <button id="point-group" disabled title="put the selected points in a new group (double-click its name to rename it)">Group selected</button>
         <button id="point-move" disabled title="move or turn the selected points as one piece">Move selected</button>
       </div>
+      <div class="buttons derive-row">
+        <select id="derive-kind" aria-label="what to derive">
+          <option value="midpoint">midpoint (2+ points)</option>
+          <option value="circle">circle centre (3+: a hole's rim, or a point turning about a pin)</option>
+          <option value="sphere">sphere centre (4+: a ball joint)</option></select>
+        <button id="derive-btn" disabled>Derive from selected</button>
+      </div>
       <div id="move-panel" hidden>
         <div class="mv-title"><b id="move-what"></b><button id="move-close" class="row-x" aria-label="close">&#10005;</button></div>
         <div class="mv-modes" role="radiogroup" aria-label="how to move">

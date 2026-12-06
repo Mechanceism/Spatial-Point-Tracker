@@ -132,10 +132,16 @@ dev_x, dev_y, dev_z`
 in the project's frame (`frame` says which), mm. Uncaptured points have empty
 positions.
 
+## Derived points
+
+A derived point (midpoint, circle centre, sphere centre) is kept in `project.json` with
+`"derived": {"kind": ..., "from": [names]}` and no captures; its xyz is worked out from
+its points whenever the project is loaded or changed (spt/fits.py), and the CSV export
+writes it like any point.
+
 ## Later
 
-Derived points (midpoints, hole-rim circle fits, ball-joint sphere fits), OBJ / Fusion
-360 exports, moving the reference board during a project (re-registration).
+OBJ / Fusion 360 exports, moving the reference board during a project (re-registration).
 Re-referencing (user idea, 2026-12-05): move the selected points, or all of them, by
 touching a chosen point's new location with the wand (a translation; with three points,
 a full move).

@@ -668,6 +668,14 @@ class UIServer:
             for ln in lines:
                 hub.log(f"digitize: {ln}")
             return {"lines": lines}
+        if what == "derive":  # a midpoint, circle or sphere centre of the points given
+            names = body.get("names")
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+                raise ApiError(400, "names: the points (select them first)")
+            name = p.derive(_text_arg(body, "kind"), names, body.get("name") if isinstance(body.get("name"), str) else None)
+            row = next(r for r in p.table() if r["name"] == name)
+            hub.log(f"project {p.name}: {name} = {row['confidence']['detail']}")
+            return {"name": name}
         if what == "rename_group":
             p.rename_group(_text_arg(body, "group"), _text_arg(body, "new"))
             return {}

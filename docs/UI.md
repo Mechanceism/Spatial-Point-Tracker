@@ -108,8 +108,8 @@ board screen.
   form is hidden, so its numbers (tip x y z, points) show.
 - **Points on the views** (Preview and Digitize draw the project's points): **click a
   point** on a camera view and it acts as a click on its row in the point list: the
-  point is the current one (yellow on the views), its row is lit and scrolled into
-  sight. **Ctrl+click** (a point on a view or a row) adds it to the selection or takes it
+  point is selected and the current one (yellow on the views), its row is lit and
+  scrolled into sight. **Ctrl+click** (a point on a view or a row) adds it to the selection or takes it
   out; **Shift+click** selects every point in the list between the last one clicked and
   this one. Selected points are drawn pink on the views and their rows are tinted; the
   list's **Delete** removes them all (one Undo brings them back). **Right-click a point**
@@ -118,6 +118,17 @@ board screen.
   to a hand over a point. A plain click away from the points (on a view, or an empty
   part of the panes) deselects: no point selected or current (yellow); on a view with
   nothing selected, a click shows that view alone (again: all views).
+- **Derived points:** select points, pick **midpoint** (2 or more: the middle of two, the
+  centroid of more; a pin's centre from its two ends), **circle centre** (3 or more: a
+  hole's rim, or one spot of a part turning about a pin, touched in three or more
+  positions) or **sphere centre** (4 or more: a ball joint), then **Derive from
+  selected** (or right-click a selected point). A new point ("mid 1", "circle 1",
+  "sphere 1": rename it) is added after them, in italics with a violet dot; it has no
+  captures and **follows its points**: re-capture or move one and it moves. Its
+  confidence says what it is made of, the radius (circle, sphere) and how far the points
+  are off the fit (RMS). It can't be typed in; derived points can be made from derived
+  points; a point it is made from deleted, it says so (Undo brings it back). Points in a
+  line make no circle, in a plane no sphere (refused).
 - **Groups of points** (for working in one area): select points (Ctrl / Shift click), then
   **Group selected** (the buttons under the list, or right-click one of them): they become
   "group 1" (2, ...), listed together under a heading row; its **arrow** folds the group

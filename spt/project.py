@@ -88,6 +88,11 @@ class Point:
     nominal: list[float] | None = None  # in the project frame, mm
     captures: list[Capture] = field(default_factory=list)
     hidden: bool = False  # left out of the camera views' overlay (the eye in the list)
+    # A derived point (spt.fits): {"kind": midpoint / circle / sphere, "from": [point names]};
+    # where it is follows those points (Project.refresh_derived), it has no captures.
+    derived: dict | None = None
+    _dxyz: np.ndarray | None = field(default=None, repr=False, compare=False)  # where it is now (measured frame)
+    _dinfo: dict = field(default_factory=dict, repr=False, compare=False)  # the fit, or why it can't be made
 
     @property
     def capture(self) -> Capture | None:
@@ -96,6 +101,8 @@ class Point:
 
     @property
     def xyz(self) -> np.ndarray | None:
+        if self.derived is not None:
+            return self._dxyz
         c = self.capture
         return None if c is None else np.asarray(c.xyz, float)
 
@@ -105,13 +112,18 @@ class Point:
         return next((c for c in reversed(self.captures) if c.pending), None)
 
     def to_json(self) -> dict:
-        return {"name": self.name, "group": self.group, "nominal": self.nominal, "hidden": self.hidden,
-                "captures": [c.to_json() for c in self.captures]}
+        d = {"name": self.name, "group": self.group, "nominal": self.nominal, "hidden": self.hidden,
+             "captures": [c.to_json() for c in self.captures]}
+        if self.derived is not None:
+            d["derived"] = {"kind": self.derived["kind"], "from": list(self.derived["from"])}
+        return d
 
     @classmethod
     def from_json(cls, d: dict) -> "Point":
+        der = d.get("derived")
         return cls(d["name"], d.get("group", ""), d.get("nominal"),
-                   [Capture(**c) for c in d.get("captures", [])], bool(d.get("hidden", False)))
+                   [Capture(**c) for c in d.get("captures", [])], bool(d.get("hidden", False)),
+                   {"kind": der["kind"], "from": list(der["from"])} if der else None)
 
 
 def frame_from_points(origin: np.ndarray, x_point: np.ndarray, xy_point: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -179,10 +191,12 @@ class Project:
         p.current = d.get("current")
         p.ref_map = d.get("ref_map")
         p.sets = [str(x) for x in d.get("sets") or []]
+        p.refresh_derived()
         return p
 
     def save(self) -> None:
         with self.lock:
+            self.refresh_derived()
             self.folder.mkdir(parents=True, exist_ok=True)
             data = {"format": FORMAT, "name": self.name, "units": "mm",
                     "frame": self.frame, "current": self.current, "ref_map": self.ref_map, "sets": self.sets,
@@ -200,6 +214,7 @@ class Project:
         self.frame = dict(st["frame"]) if st["frame"] else None
         self.current = st["current"]
         self.points = [Point.from_json(x) for x in st["points"]]
+        self.refresh_derived()
 
     @contextmanager
     def _edit(self, label: str):
@@ -326,6 +341,9 @@ class Project:
             raise ValueError("not a number")
         with self._edit(f"set {name} {axis}"):
             p = self.point(name)
+            if p.derived is not None:
+                raise ValueError(f"{name} is derived ({p.derived['kind']} of {', '.join(p.derived['from'])}): "
+                                 "it follows those points")
             tf = self.transform()  # typing in a 3-point frame needs its points captured
             q = np.zeros(3) if p.xyz is None else (p.xyz if tf is None else tf[0] @ (p.xyz - tf[1]))
             q["xyz".index(axis)] = value
@@ -340,11 +358,76 @@ class Project:
             if not new or any(p.name == new for p in self.points):
                 raise ValueError(f"'{new}' is empty or taken")
             self.point(name).name = new
+            for q in self.points:  # derived points made from it
+                if q.derived is not None:
+                    q.derived["from"] = [new if n == name else n for n in q.derived["from"]]
             if self.frame:
                 self.frame = {k: (new if v == name else v) for k, v in self.frame.items()}
             if self.current == name:
                 self.current = new
             self.save()
+
+    # -- derived points ------------------------------------------------------------------------
+    def derive(self, kind: str, names: list[str], name: str | None = None) -> str:
+        """A new derived point (spt.fits: midpoint, circle or sphere centre) from these
+        points, after the last of them in the list; it follows them. Returns its name."""
+        from .fits import KINDS
+
+        names = list(dict.fromkeys(names))
+        if kind not in KINDS:
+            raise ValueError(f"derive: one of {', '.join(KINDS)}")
+        if len(names) < KINDS[kind]:
+            raise ValueError(f"a {kind} needs {KINDS[kind]} points or more (select them first)")
+        with self._edit(f"{kind} of {', '.join(names[:4])}{', ...' if len(names) > 4 else ''}"):
+            for n in names:
+                self.point(n)
+            prefix = {"midpoint": "mid", "circle": "circle", "sphere": "sphere"}[kind]
+            name = (name or "").strip() or next(f"{prefix} {i}" for i in range(1, len(self.points) + 2)
+                                                 if not any(q.name == f"{prefix} {i}" for q in self.points))
+            if any(q.name == name for q in self.points):
+                raise ValueError(f"'{name}' is taken")
+            last = max(self.points.index(self.point(n)) for n in names)
+            pt = Point(name, self.points[last].group, derived={"kind": kind, "from": names})
+            self.points.insert(last + 1, pt)
+            self.refresh_derived()
+            if pt.xyz is None:  # not kept
+                self.points.remove(pt)
+                raise ValueError(f"no {kind} from {', '.join(names)}: {pt._dinfo.get('error', '')}")
+            self.save()
+        return name
+
+    def refresh_derived(self) -> None:
+        """Where each derived point is now, from its points (derived from derived too)."""
+        from .fits import derive
+
+        by = {p.name: p for p in self.points}
+        done: set[str] = set()
+
+        def solve(p: Point, seen: tuple) -> None:
+            if p.name in done:
+                return
+            done.add(p.name)
+            p._dxyz, p._dinfo = None, {}
+            try:
+                pts = []
+                for n in p.derived["from"]:
+                    q = by.get(n)
+                    if q is None:
+                        raise ValueError(f"{n} is gone")
+                    if q.derived is not None:
+                        if n in seen:
+                            raise ValueError("it is made from itself")
+                        solve(q, seen + (n,))
+                    if q.xyz is None:
+                        raise ValueError(f"{n} isn't captured yet")
+                    pts.append(q.xyz)
+                p._dxyz, p._dinfo = derive(p.derived["kind"], np.array(pts))
+            except ValueError as e:
+                p._dinfo = {"error": str(e)}
+
+        for p in self.points:
+            if p.derived is not None:
+                solve(p, (p.name,))
 
     # -- groups of points -------------------------------------------------------------------
     def new_group_name(self) -> str:
@@ -676,7 +759,25 @@ class Project:
                    "confidence": None, "waiting_xyz": None}
             if p.waiting is not None:  # camera coordinates until joined
                 row["waiting_xyz"] = [round(float(v), 3) for v in p.waiting.xyz]
-            if used is not None:
+            if p.derived is not None:
+                row["derived"] = {"kind": p.derived["kind"], "from": list(p.derived["from"]),
+                                  **{k: v for k, v in p._dinfo.items() if k != "axis"}}
+                info = p._dinfo
+                detail = (f"{p.derived['kind']} of {', '.join(p.derived['from'])}"
+                          + (f": {info['text']}" if info.get("text") else "")
+                          + (f", the points {info['rms_mm']:.2f} mm RMS off it" if "rms_mm" in info else "")
+                          + (f", {info['length_mm']:.2f} mm apart" if "length_mm" in info else "")
+                          + (f"; {info['error']}" if info.get("error") else "")
+                          + "; it follows those points")
+                row["confidence"] = {"level": "derived" if p.xyz is not None else "low",
+                                     "text": p.derived["kind"] if p.xyz is not None else "can't be made",
+                                     "detail": detail}
+                if p.xyz is not None:
+                    xyz = p.xyz if tf is None else tf[0] @ (p.xyz - tf[1])
+                    row["xyz"] = [round(float(v), 3) for v in xyz]
+                    if p.nominal is not None:
+                        row["deviation_mm"] = [round(float(a - b), 3) for a, b in zip(xyz, p.nominal)]
+            elif used is not None:
                 xyz = p.xyz if tf is None else tf[0] @ (p.xyz - tf[1])
                 row["xyz"] = [round(float(v), 3) for v in xyz]
                 row["spread_mm"] = round(used.spread_mm, 3)

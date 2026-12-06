@@ -1073,8 +1073,9 @@ function clickPoint(name, ev, scroll) {
   } else if (ev.shiftKey && anchor && names.includes(anchor)) {
     const [i, j] = [names.indexOf(anchor), names.indexOf(name)].sort((x, y) => x - y);
     for (const n of names.slice(i, j + 1)) selected.add(n);
-  } else {
+  } else {  // a plain click: this point alone, selected and current
     selected.clear();
+    selected.add(name);
     anchor = name;
     post("/api/project/select", { name }).catch(() => {});
   }
@@ -1230,6 +1231,17 @@ function groupSelected() {
     .then((r) => log(`grouped ${names.length} point${names.length === 1 ? "" : "s"} as ${r.group} (double-click its name to rename it)`))
     .catch(() => {});
 }
+// Derived points: a midpoint (2+), circle centre (3+) or sphere centre (4+) of the selected points.
+const DERIVE = { midpoint: ["Midpoint", 2], circle: ["Circle centre", 3], sphere: ["Sphere centre", 4] };
+function deriveSelected(kind) {
+  const names = selectedInOrder();
+  return post("/api/project/derive", { kind, names })
+    .then((r) => { selected.clear(); selectionChanged(); return r; }).catch(() => {});
+}
+function selectedInOrder() {
+  return ((state && state.project && state.project.points) || []).map((x) => x.name).filter((n) => selected.has(n));
+}
+
 function deleteSelected() {
   const names = [...selected];
   if (!names.length) return Promise.resolve();
@@ -1273,6 +1285,8 @@ function wireMove() {
     post("/api/project/grab", { op: "cancel" }).catch(() => {}).finally(() => grabState(false));
   });
   $("point-group").onclick = (ev) => busy(ev.target, groupSelected);
+  $("derive-btn").onclick = (ev) => busy(ev.target, () => deriveSelected($("derive-kind").value));
+  $("derive-kind").onchange = () => { tableSig = null; if (state) renderProject(state.project); };
   $("point-move").onclick = () => openMove({ selected: true });
 }
 
@@ -1298,6 +1312,12 @@ function showPointMenu(name, x, y) {
     const act = (text, fn, cls) => el("button", { class: cls || "", onclick: () => { closePointMenu(); fn(); } }, text);
     menu.append(el("hr"), el("div", { class: "pm-count" }, `${n} selected`),
       act("Group selected", groupSelected), act("Move selected…", () => openMove({ selected: true })),
+      ...Object.entries(DERIVE).map(([k, [label, need]]) => {
+        const b = act(`${label} of these`, () => deriveSelected(k));
+        b.disabled = n < need;
+        if (n < need) b.title = `needs ${need} points or more`;
+        return b;
+      }),
       act(`Delete selected (${n})`, deleteSelected, "danger"));
   }
   menu.hidden = false;
@@ -1371,6 +1391,9 @@ function renderProject(p) {
   $("point-delete").disabled = selected.size === 0;
   $("point-delete").textContent = selected.size ? `Delete selected (${selected.size})` : "Delete selected";
   $("point-group").disabled = $("point-move").disabled = selected.size === 0;
+  const need = (DERIVE[$("derive-kind").value] || ["", 2])[1];
+  $("derive-btn").disabled = selected.size < need;
+  $("derive-btn").title = selected.size < need ? `select ${need} points or more` : "a new point that follows the selected ones";
   if (moveTarget && moveTarget.of && !p.points.some((x) => x.group === moveTarget.of)) closeMove();
   else if (moveTarget && !moveTarget.of) $("move-what").textContent = moveTitle();
   renderPieces(p.reference);
@@ -1388,16 +1411,19 @@ function renderProject(p) {
     if (group && isFolded("points", group)) continue;
     const waiting = !pt.xyz && pt.waiting_xyz;
     const xyz = pt.xyz || pt.waiting_xyz || [null, null, null];
-    const nameCell = el("td", { class: "name-cell", title: "double-click to rename" }, pt.name);
+    const nameCell = el("td", { class: "name-cell" + (pt.derived ? " derived" : ""),
+      title: pt.derived ? `${pt.derived.kind} of ${pt.derived.from.join(", ")} (double-click to rename)` : "double-click to rename" },
+      pt.name);
     nameCell.addEventListener("dblclick", (ev) => {
       ev.stopPropagation();
       startEdit(nameCell, pt.name, (v) => post("/api/project/rename", { name: pt.name, new: v }));
     });
     const coordCells = xyz.map((v, i) => {
       const td = el("td", { class: "coord" + (waiting ? " waiting" : ""),
-        title: waiting ? "camera coordinates: waiting for the board (join it in Digitize)" : "double-click to type a value" },
+        title: waiting ? "camera coordinates: waiting for the board (join it in Digitize)"
+          : pt.derived ? "derived: it follows its points" : "double-click to type a value" },
         v === null ? "" : v.toFixed(1));
-      if (!waiting) {
+      if (!waiting && !pt.derived) {
         td.addEventListener("dblclick", (ev) => {
           ev.stopPropagation();
           startEdit(td, v === null ? "" : v.toFixed(3),

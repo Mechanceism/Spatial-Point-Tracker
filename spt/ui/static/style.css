@@ -263,3 +263,6 @@ button.fold:hover { color: var(--text); }
 #move-panel .mv-lbl { display: inline-block; width: 3em; }
 #move-panel .mv-xyz input { width: 5em; margin-right: 3px; }
 #move-panel .mv-xyz[hidden] { display: none; }
+#points td.name-cell.derived { font-style: italic; color: #c9b6ff; }
+#points td.conf.lvl-derived .dot, .ctx-menu .lvl-derived .dot { background: #a98bff; }
+.derive-row select { max-width: 60%; }

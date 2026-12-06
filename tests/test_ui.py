@@ -740,3 +740,40 @@ def test_several_board_screens_over_the_api(server):
     assert [x["monitor"] for x in st["screens"]] == [3]
     assert request(server, "POST", "/api/screen/hide", {})[0] == 200
     assert json.loads(request(server, "GET", "/api/state")[2])["screens"] == []
+
+
+def test_project_state_never_waits_for_the_job_while_holding_the_project(server, tmp_path):
+    # A capture holds the job's lock and then records into the project (the project's
+    # lock); the page's state must not hold the project's lock while asking the job
+    # (both ways round deadlocked the UI: Touch with the wand, 2026-12-06).
+    from spt.project import Project
+
+    p = Project.create("locks", tmp_path / "projects")
+    server.hub.project = p
+
+    class Capturing:  # a running Digitize, as far as the page's state goes
+        name, title, can_stop, save_label = "digitize", "Digitize", True, "Finish"
+
+        def __init__(self):
+            self.lock, self.project = threading.Lock(), p
+
+        def touch_state(self):
+            with self.lock:
+                return None
+
+    job = Capturing()
+    server.hub.job = job
+    job.lock.acquire()  # a capture under way...
+    t = threading.Thread(target=server.project_state, daemon=True)
+    t.start()
+    time.sleep(0.2)
+    got = p.lock.acquire(timeout=1.0)  # ...now wants the project: free
+    try:
+        assert got, "the page's state held the project's lock while waiting for the job"
+    finally:
+        if got:
+            p.lock.release()
+        job.lock.release()
+        t.join(timeout=2.0)
+        server.hub.job = None
+    assert not t.is_alive()

@@ -186,22 +186,26 @@ class UIServer:
         p = self.hub.project
         if p is None:
             return None
+        # Ask the job first, not holding the project's lock: a capture holds the job's lock
+        # while it records into the project (both ways round would deadlock).
+        job = self.hub.job
+        capturing = getattr(job, "project", None) is p
+        auto = bool(getattr(getattr(job, "session", None), "auto_capture", False)) if capturing else False
+        touch = job.touch_state() if capturing and hasattr(job, "touch_state") else None
+        reference = self.reference_state(p, capturing)
         with p.lock:
             try:
                 p.transform()
                 frame_error = ""
             except ValueError as e:
                 frame_error = f"{e}; showing reference board coordinates until then"
-            capturing = getattr(self.hub.job, "project", None) is p
-            auto = bool(getattr(getattr(self.hub.job, "session", None), "auto_capture", False)) if capturing else False
-            reference = self.reference_state(p, capturing)
             rows = p.table()
             return {"name": p.name, "folder": str(p.folder), "frame": p.frame, "frame_text": p.frame_text(),
                     "frame_error": frame_error, "current": p.current, "capturing": capturing,
                     "auto_capture": auto, "reference": reference,
                     "undo": p.undo_label(), "redo": p.redo_label(),
                     "groups": p.group_info(rows), "points": rows,
-                    "touch": self.hub.job.touch_state() if capturing and hasattr(self.hub.job, "touch_state") else None}
+                    "touch": touch}
 
     def reference_state(self, p, capturing: bool) -> dict | None:
         """The project's reference pieces: live from a running Digitize, else its map file."""

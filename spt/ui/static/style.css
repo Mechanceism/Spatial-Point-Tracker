@@ -291,3 +291,12 @@ button.fold:hover { color: var(--text); }
 .derive-keep { display: block; font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
 .touch-panel { border: 1px solid var(--accent); border-radius: 4px; padding: 6px; margin: 4px 0 8px; }
 .touch-panel #touch-text { font-size: 13px; margin-bottom: 4px; }
+
+/* History: the undo tree */
+.history-tree { max-height: 60vh; overflow-y: auto; font-size: 13px; margin-bottom: 6px; min-width: 320px; }
+.history-tree .h-node { cursor: pointer; padding: 1px 6px; white-space: nowrap; }
+.history-tree .h-node:hover { background: #2a3442; }
+.history-tree .h-node.at { background: #23384f; font-weight: 600; cursor: default; }
+.history-tree .h-node.other { color: var(--muted); }
+.history-tree .h-mark { display: inline-block; width: 16px; }
+.history-tree .h-time { color: var(--muted); font-family: Consolas, monospace; font-size: 12px; }

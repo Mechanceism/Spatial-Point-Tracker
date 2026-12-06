@@ -203,7 +203,7 @@ class UIServer:
             return {"name": p.name, "folder": str(p.folder), "frame": p.frame, "frame_text": p.frame_text(),
                     "frame_error": frame_error, "current": p.current, "capturing": capturing,
                     "auto_capture": auto, "reference": reference,
-                    "undo": p.undo_label(), "redo": p.redo_label(),
+                    "undo": p.undo_label(), "redo": p.redo_label(), "history_sig": [p.at, p._next_id, len(p.nodes)],
                     "groups": p.group_info(rows), "points": rows,
                     "touch": touch}
 
@@ -739,6 +739,18 @@ class UIServer:
             else:
                 arg = _text_arg(body, "key")
             return {"lines": self.piece_edit(p, op, arg, remember=True)}
+        if what == "history":  # the undo tree (History window); "to": jump to that edit
+            if body.get("to") is not None:
+                try:
+                    to = int(body.get("to"))
+                except (TypeError, ValueError):
+                    raise ApiError(400, "to: an edit's id") from None
+                try:
+                    steps = p.jump(to, lambda op, arg: self.piece_edit(p, op, arg))
+                except ValueError as e:
+                    raise ApiError(400, f"can't go there: {e}") from e
+                hub.log(f"project {p.name}: history: " + ("; ".join(steps) if steps else "already there"))
+            return p.history_tree()
         if what in ("undo", "redo"):
             try:
                 label = (p.undo if what == "undo" else p.redo)(lambda op, arg: self.piece_edit(p, op, arg))

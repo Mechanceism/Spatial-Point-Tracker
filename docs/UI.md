@@ -210,9 +210,13 @@ board screen.
   discarding waiting points,
   and the reference pieces (remove / add back, group / ungroup, make origin: undone by
   the opposite change, so an undone group or ungroup is formed again from where the
-  pieces are now). The buttons' tooltips say what they would undo / redo. A new edit
-  drops what could be redone. The history lasts while the program runs (up to 200
-  steps per project); showing or hiding a point and picking the next point are not
+  pieces are now). The buttons' tooltips say what they would undo / redo. The history
+  is a **tree**: an edit made after an undo starts a new branch and the old one stays;
+  Redo follows the branch last on. **History** (next to Redo) shows the tree, oldest
+  first (branches indented, ↳; undone or other-branch edits greyed; ● where the project
+  is): click any edit to go there (the edits in between are undone, then redone down
+  that branch). The history lasts while the program runs (the latest 200 edits per
+  project; the oldest branch tips go first); showing or hiding a point and picking the next point are not
   steps.
 - **Colours:** the wand's markers are green in every job (outlined, with their IDs),
   the reference board blue, other markers yellow.

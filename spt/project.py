@@ -169,11 +169,14 @@ class Project:
         # "tangents": {point: size}}}; a group not in it is a plain group.
         self.groups: dict[str, dict] = {}
         self.lock = threading.RLock()
-        # Undo / Redo (Edit menu): each entry is an edit of the point list (the state
-        # before it) or a change of the reference pieces (the change, undone by its
-        # opposite, which the UI server runs). Kept while the program runs.
-        self.history: list[dict] = []
-        self.future: list[dict] = []
+        # Undo / Redo / History: a tree of edits, kept while the program runs. Each node is
+        # an edit of the point list (the state before and after it) or a change of the
+        # reference pieces (the change and its opposite, which the UI server runs), made
+        # from its parent. An edit after an undo starts a branch; the old one stays.
+        self.nodes: dict[int, dict] = {0: {"id": 0, "parent": None, "label": "opened", "kind": "root",
+                                           "time": time.strftime("%H:%M:%S"), "last": None}}
+        self.at = 0  # the node the project is at now
+        self._next_id = 1
         self._quiet = 0
 
     # -- files ---------------------------------------------------------------------------------
@@ -234,15 +237,42 @@ class Project:
         """An undoable edit of the point list: kept only if it succeeds. Yields a dict
         whose "label" can be set once known."""
         with self.lock:
-            entry = {"label": label, "kind": "points", "state": None if self._quiet else self._state()}
+            entry = {"label": label, "kind": "points", "before": None if self._quiet else self._state()}
             yield entry
-            if entry["state"] is not None:
+            if entry["before"] is not None:
+                entry["after"] = self._state()
                 self._push(entry)
 
     def _push(self, entry: dict) -> None:
-        self.history.append(entry)
-        del self.history[:-UNDO_LIMIT]
-        self.future.clear()
+        """A new edit made where the project is now: a child of the current node."""
+        nid = self._next_id
+        self._next_id += 1
+        self.nodes[nid] = {**entry, "id": nid, "parent": self.at, "time": time.strftime("%H:%M:%S"), "last": None}
+        self.nodes[self.at]["last"] = nid
+        self.at = nid
+        self._prune()
+
+    def _children(self, nid: int) -> list[int]:
+        return sorted(k for k, n in self.nodes.items() if n["parent"] == nid)
+
+    def _prune(self) -> None:
+        """At most UNDO_LIMIT edits: the oldest branch tips go first, then the oldest
+        edits on the way here (they can't be undone any more)."""
+        while len(self.nodes) - 1 > UNDO_LIMIT:
+            parents = {n["parent"] for n in self.nodes.values()}
+            leaves = [k for k in self.nodes if k not in parents and k not in (0, self.at)]
+            if leaves:
+                gone = min(leaves)
+            else:  # one line from the start to here: drop its first edit
+                gone = self._children(0)[0]
+                for k in self._children(gone):
+                    self.nodes[k]["parent"] = 0
+                self.nodes[0]["label"] = "as far back as is kept"
+            parent = self.nodes[gone]["parent"]
+            del self.nodes[gone]
+            if self.nodes[parent]["last"] == gone:
+                kids = self._children(parent)
+                self.nodes[parent]["last"] = kids[-1] if kids else None
 
     @contextmanager
     def quietly(self):
@@ -263,41 +293,79 @@ class Project:
 
     def undo_label(self) -> str | None:
         with self.lock:
-            return self.history[-1]["label"] if self.history else None
+            return self.nodes[self.at]["label"] if self.at else None
 
     def redo_label(self) -> str | None:
         with self.lock:
-            return self.future[-1]["label"] if self.future else None
+            nxt = self.nodes[self.at]["last"]
+            return self.nodes[nxt]["label"] if nxt in self.nodes else None
 
     def undo(self, run_piece_edit=None) -> str | None:
         """Undo the last edit; returns its label (None: nothing to undo).
         ``run_piece_edit(op, arg)`` makes a reference piece change (the UI server's)."""
-        return self._step(self.history, self.future, "undo", run_piece_edit)
+        with self.lock:
+            if not self.at:
+                return None
+            node = self.nodes[self.at]
+            self._apply(node, "undo", run_piece_edit)
+            self.at = node["parent"]
+            self.nodes[self.at]["last"] = node["id"]  # Redo comes back this way
+            return node["label"]
 
     def redo(self, run_piece_edit=None) -> str | None:
-        return self._step(self.future, self.history, "do", run_piece_edit)
-
-    def _step(self, src: list, dst: list, which: str, run_piece_edit) -> str | None:
+        """Redo the edit last undone from here (the branch last on)."""
         with self.lock:
-            if not src:
+            nxt = self.nodes[self.at]["last"]
+            if nxt not in self.nodes:
                 return None
-            entry = src.pop()
-            try:
-                if entry["kind"] == "points":
-                    now = self._state()
-                    self._set_state(entry["state"])
-                    self.save()
-                    entry = {**entry, "state": now}
-                else:
-                    if run_piece_edit is None:
-                        raise ValueError("a reference piece change: undo it in the UI")
-                    with self.quietly():
-                        run_piece_edit(*entry[which])
-            except Exception:
-                src.append(entry)
-                raise
-            dst.append(entry)
-            return entry["label"]
+            node = self.nodes[nxt]
+            self._apply(node, "do", run_piece_edit)
+            self.at = nxt
+            return node["label"]
+
+    def jump(self, to: int, run_piece_edit=None) -> list[str]:
+        """Go to any edit in the tree (0: as opened): undo back to where the branches
+        meet, then redo down to it. Returns what was undone / redone; stops where a
+        step fails (that step's error raised)."""
+        with self.lock:
+            if to not in self.nodes:
+                raise ValueError("that edit is gone (only the latest edits are kept)")
+            up = []
+            k = self.at
+            while k is not None:
+                up.append(k)
+                k = self.nodes[k]["parent"]
+            down = []
+            k = to
+            while k not in up:
+                down.append(k)
+                k = self.nodes[k]["parent"]
+            meet = k
+            done = []
+            while self.at != meet:
+                done.append("undo " + self.undo(run_piece_edit))
+            for k in reversed(down):
+                self.nodes[self.at]["last"] = k
+                done.append("redo " + self.redo(run_piece_edit))
+            return done
+
+    def history_tree(self) -> dict:
+        """For the History window: every edit kept (id, parent, label, kind, time) and
+        where the project is now."""
+        with self.lock:
+            return {"at": self.at, "nodes": [{k: n[k] for k in ("id", "parent", "label", "kind", "time")}
+                                             for n in sorted(self.nodes.values(), key=lambda n: n["id"])]}
+
+    def _apply(self, node: dict, which: str, run_piece_edit) -> None:
+        """Make an edit again ("do") or take it back ("undo")."""
+        if node["kind"] == "points":
+            self._set_state(node["before" if which == "undo" else "after"])
+            self.save()
+            return
+        if run_piece_edit is None:
+            raise ValueError("a reference piece change: undo it in the UI")
+        with self.quietly():
+            run_piece_edit(*node[which])
 
     # -- the point list -------------------------------------------------------------------------
     def point(self, name: str) -> Point:

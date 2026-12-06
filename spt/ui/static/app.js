@@ -681,6 +681,46 @@ function renderUndo(p) {
     b.disabled = !label;
     b.title = label ? `${what}: ${label} (Ctrl+${key === "undo" ? "Z" : "Y"})` : `nothing to ${key}`;
   }
+  renderHistory(p);
+}
+
+// History: the undo tree, fetched while its window is open and the edits change.
+let historySig = null;
+function renderHistory(p) {
+  if (!$("history-win").open) { historySig = null; return; }
+  const sig = JSON.stringify(p ? [p.name, p.history_sig] : null);
+  if (sig === historySig) return;
+  historySig = sig;
+  if (!p) { $("history-tree").replaceChildren(el("div", { class: "muted" }, "No project open.")); return; }
+  post("/api/project/history", {}).then(drawHistory).catch(() => {});
+}
+function drawHistory(t) {
+  const byId = new Map(t.nodes.map((n) => [n.id, n]));
+  const kids = new Map();
+  for (const n of t.nodes) if (n.parent !== null) { if (!kids.has(n.parent)) kids.set(n.parent, []); kids.get(n.parent).push(n); }
+  const past = new Set();
+  for (let k = t.at; k !== null && k !== undefined; k = byId.has(k) ? byId.get(k).parent : null) past.add(k);
+  const rows = [];
+  // The newest child goes on at the same depth; older ones are branches, indented.
+  const walk = (n, depth, branch) => {
+    const cls = "h-node" + (n.id === t.at ? " at" : past.has(n.id) ? "" : " other");
+    const row = el("div", { class: cls, title: n.id === t.at ? "the project is here" : "click to go to this edit" },
+      el("span", { class: "h-mark" }, n.id === t.at ? "●" : branch ? "↳" : "○"),
+      el("span", { class: "h-time" }, n.time), " ", n.label);
+    row.style.paddingLeft = `${6 + depth * 16}px`;  // (the page's CSP refuses style attributes)
+    if (n.id !== t.at) {
+      row.addEventListener("click", () => post("/api/project/history", { to: n.id }).then(drawHistory).catch(() => {}));
+    }
+    rows.push(row);
+    const ch = (kids.get(n.id) || []).sort((a, b) => a.id - b.id);
+    for (const c of ch.slice(0, -1)) walk(c, depth + 1, true);
+    if (ch.length) walk(ch[ch.length - 1], depth, false);
+  };
+  const root = t.nodes.find((n) => n.parent === null);
+  if (root) walk(root, 0, false);
+  $("history-tree").replaceChildren(...rows);
+  const here = $("history-tree").querySelector(".h-node.at");
+  if (here) here.scrollIntoView({ block: "nearest" });
 }
 
 function undoRedo(which) {

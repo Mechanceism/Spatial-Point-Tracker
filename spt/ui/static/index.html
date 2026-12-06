@@ -39,6 +39,7 @@
     </div>
     <button id="undo-btn" class="tool-btn" title="Undo (Ctrl+Z)" disabled>&#8630; Undo</button>
     <button id="redo-btn" class="tool-btn" title="Redo (Ctrl+Y)" disabled>&#8631; Redo</button>
+    <button class="tool-btn" data-window="history-win" title="every edit of the project, as a tree: click one to go back (or forward) to it">History</button>
     <span class="bar-sep"></span>
     <button class="tool-btn" data-window="cameras-win">Cameras</button>
     <button class="tool-btn" data-window="boards-win">Boards</button>
@@ -340,6 +341,16 @@
     </div>
     <div class="buttons"><button id="mk-markers">Make marker PDF</button></div>
     <div id="mk-mk-note" class="muted small"></div>
+  </div>
+</dialog>
+<dialog id="history-win" class="win">
+  <div class="win-title"><span>History</span><button class="win-x" aria-label="close">&#10005;</button></div>
+  <div class="win-body">
+    <div id="history-tree" class="history-tree"></div>
+    <div class="muted small">The project's edits while SPT runs, oldest first. Click one to go there: the edits
+      after it are undone (or redone, to go forward). An edit made after an undo starts a branch (indented,
+      &#8627;); the old branch stays and can be gone back to. Greyed: undone or on another branch. The latest
+      200 edits are kept.</div>
   </div>
 </dialog>
 <dialog id="calib-win" class="win">

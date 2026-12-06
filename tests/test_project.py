@@ -206,6 +206,47 @@ def test_undo_and_redo_the_point_list(tmp_path):
     assert p.undo_label() == "remove 136"
 
 
+def test_undo_tree_keeps_branches_and_jumps_to_any_edit(tmp_path, monkeypatch):
+    from spt import project as project_mod
+
+    p = Project.create("tree", tmp_path)
+    names = lambda: [x.name for x in p.points]
+    p.add_point("a")
+    p.add_point("b")
+    p.add_point("c")
+    tree = p.history_tree()
+    ids = {n["label"]: n["id"] for n in tree["nodes"]}
+    assert tree["at"] == ids["add c"] and tree["nodes"][0]["label"] == "opened"
+    p.undo()
+    p.undo()  # back to a, then a new edit: a branch (b and c are kept)
+    p.add_point("x")
+    assert names() == ["a", "x"] and p.redo_label() is None
+    by = {n["label"]: n for n in p.history_tree()["nodes"]}
+    assert by["add x"]["parent"] == by["add b"]["parent"] == ids["add a"] and "add c" in by
+    # Jump to the other branch: undo x, redo b and c.
+    assert p.jump(ids["add c"]) == ["undo add x", "redo add b", "redo add c"]
+    assert names() == ["a", "b", "c"] and Project.load(p.folder).points[-1].name == "c"
+    assert p.jump(0) == ["undo add c", "undo add b", "undo add a"] and names() == []
+    assert p.redo() == "add a" and p.redo() == "add b"  # Redo follows the branch last on
+    p.jump(by["add x"]["id"])
+    assert names() == ["a", "x"]
+    p.undo()
+    assert p.redo() == "add x"
+    with pytest.raises(ValueError, match="gone"):
+        p.jump(999)
+    # Only the latest edits are kept: old branch tips go first.
+    monkeypatch.setattr(project_mod, "UNDO_LIMIT", 4)
+    p.add_point("y")
+    assert len(p.nodes) - 1 == 4 and "add c" not in {n["label"] for n in p.nodes.values()}
+    for n in "zw":
+        p.add_point(n)
+    assert len(p.nodes) - 1 == 4 and p.undo_label() == "add w"
+    while p.undo():
+        pass
+    assert names() == ["a"]  # as far back as is kept: before "add x" ("add a" is gone)
+    assert [n["label"] for n in p.history_tree()["nodes"]] == ["as far back as is kept", "add x", "add y", "add z", "add w"]
+
+
 def test_groups_of_points_are_listed_together_renamed_and_moved_as_one(tmp_path):
     p = Project.create("groups", tmp_path)
     for name in ("o", "x", "xy", "a", "b", "c", "d"):
@@ -283,9 +324,9 @@ def test_list_order_drag_and_up_down(tmp_path):
     # Added to a group there is: at its end, whichever way it was in the list.
     p.set_group(["a"], "g")
     assert order() == "bcdaefg" and groups()["a"] == "g"
-    n = len(p.history)
+    n = len(p.nodes)
     p.set_group(["c", "a"], "g")  # in it already: nothing changes
-    assert order() == "bcdaefg" and len(p.history) == n
+    assert order() == "bcdaefg" and len(p.nodes) == n
     # Up / down: a point within its group; a point in no group passes a whole group.
     assert p.nudge(["c"], step=-1) is False  # first in its group already
     assert p.nudge(["a"], step=-1) and order() == "bcadefg"

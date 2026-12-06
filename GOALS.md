@@ -192,7 +192,7 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - [ ] Planes as a group type (user: flat vs 3D curved surfaces; needs more thought)
 - [ ] Paused requests (user, 2026-12-06):
   - [ ] A flat plane: an optional bounding box set by points, so it is constrained
-  - [ ] Undo / redo tree: jump to a past point in the history
+  - [x] Undo / redo tree: jump to a past point in the history (History window; branches kept)
   - [x] The S23 phone board in the Boards window: make a board (4 x 8, IDs 40-55), help, and
         its phone-screen picture (output/probes/*.png) as a download
 - [ ] Re-reference points (user idea, 2026-12-05): move the selected or all points by

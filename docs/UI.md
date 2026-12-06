@@ -63,8 +63,16 @@ board screen.
   - **Print: download:** the files in `output/print`, in groups that say what they are:
     the **preset** prints (as supplied: `print_all_letter.pdf` holds both boards and the
     loose markers 100-177 only, the boards, the loose markers and their sizes, the wand
-    templates) and **made here** (not in the preset files: the boards and markers made
-    below, and `extra_markers.json`, their sizes).
+    templates) and **made here** (boards of another size; new boards and markers are
+    sets, listed above it).
+  - **Your boards and markers (sets):** each new board or marker sheet made here is a
+    set (its PDF and `.set.json`, both to download). Digitize and reference maps use a
+    set only while it is **included**; none is when SPT starts. **include** / **leave
+    out** on its row, or pick a recent one (the list, or **File, Include a set**).
+    Two sets with the same IDs can't be included together (an error names the IDs).
+    **renumber** makes a set again on IDs free now (print it again). **Import set...**
+    (or **File, Import board / marker set (JSON)**) brings a kept `.set.json` back and
+    includes it if its IDs are free. Details: REFERENCE_MAP.md, Sets.
   - **Print: make a board:** the reference (7 x 5, IDs 0-16) or target (5 x 4, IDs
     20-29) board with another square size, or a **new board** of your own **columns x
     rows** of squares, square size and marker size (default 72 % of the square; half to
@@ -74,12 +82,11 @@ board screen.
     is off. A reference or target board has the **same marker IDs** as the printed one:
     use one of them at a time and give its square size in the job's settings (reference
     square); reference maps assume the printed 30 mm board. A **new board** gets new IDs
-    (from the same pool as new loose markers, up to 249) and is recorded, so Digitize
-    learns it as a reference piece like the target board.
+    (free ones from the same pool as new loose markers, up to 249) and is a set,
+    included at once, so Digitize learns it as a reference piece like the target board.
   - **Print: make loose markers:** sizes (mm, one page or more each), paper. They get
-    new IDs after the last one printed (the dictionary ends at 249), and their sizes are
-    recorded (`output/print/markers/extra_markers.json`), so reference maps and Digitize
-    learn them like the printed ones.
+    IDs no included set uses (the dictionary ends at 249) and are a set, included at
+    once, so reference maps and Digitize learn them like the printed ones.
   - New files go to `output/print/custom/` and show in the download list.
 - **Calibrations:** the jobs done now and then, in groups, each with what it is for:
   **Camera calibration** (Calibrate camera, Calibrate on screen), **Wand calibration**

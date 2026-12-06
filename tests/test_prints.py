@@ -12,6 +12,7 @@ from spt.display import curve_sag_mm, flat_width_mm, make_scene, scene_bend
 @pytest.fixture
 def printdir(tmp_path, monkeypatch):
     root = tmp_path / "print"
+    monkeypatch.setattr(prints, "_included", [])  # a fresh start: no set included
     monkeypatch.setattr(paths, "PRINT", root)
     monkeypatch.setattr(paths, "MARKERS_PRINT", root / "markers")
     (root / "markers").mkdir(parents=True)
@@ -100,3 +101,38 @@ def test_a_new_board_is_found_in_a_picture_of_it(printdir):
     img = cv2.copyMakeBorder(render_raster(spec, px_per_mm=8), 60, 60, 60, 60, cv2.BORDER_CONSTANT, value=255)
     det = BoardDetector(spec).detect(img)
     assert det is not None and len(det) == spec.corner_count
+
+
+def test_sets_are_included_only_when_asked_and_never_two_with_the_same_ids(printdir, monkeypatch):
+    out, lines = prints.make_markers([90], pages=1)  # IDs 110 on, a set, included as made
+    first = prints.list_sets()[0]
+    assert first["name"] == out.stem and first["included"] and first["json"].endswith(".set.json") and first["pdf"]
+    assert "a set" in lines[1] and 110 in refmap.loose_sizes()
+    assert any(f.get("set") == out.stem and f["path"].endswith(".set.json") for f in prints.list_prints())
+    ids = prints.set_ids(prints.load_set(out.stem))
+    # The program starts again: nothing included, the IDs are free for another set.
+    monkeypatch.setattr(prints, "_included", [])
+    assert 110 not in refmap.loose_sizes() and not prints.list_sets()[0]["included"]
+    other, _ = prints.make_markers([35], pages=1)
+    assert other.name.startswith("markers_110-")  # the same IDs again: the first set isn't in use
+    with pytest.raises(ValueError, match=r"marker IDs 110-.* are in set markers_110-.*leave that set out"):
+        prints.include(out.stem)
+    prints.leave_out(other.stem)
+    assert prints.include(out.stem)[0].startswith(f"set {out.stem} included")
+    assert refmap.loose_sizes()[110] == 90.0
+    # Renumbered: made again on IDs free now (after the included one's).
+    new, lines = prints.renumber(other.stem)
+    assert int(new.name.split("_")[1].split("-")[0]) == max(ids) + 1 and new.stem in prints.included_sets()
+    # A set's file kept elsewhere comes back: imported (once), included if its IDs are free.
+    text = prints._set_path(other.stem).read_text(encoding="utf-8")
+    prints._set_path(other.stem).unlink()
+    with pytest.raises(ValueError, match="in the recent sets, not included: .*marker IDs 110-"):
+        prints.import_set(text, "mine.set.json")
+    assert any(x["name"] == other.stem and not x["included"] for x in prints.list_sets())
+    prints.leave_out(out.stem)
+    prints.leave_out(new.stem)  # 112 on: overlaps it too
+    name, lines = prints.import_set(text)
+    assert name == other.stem and "here already" in lines[0] and "included" in lines[1]
+    for bad in ("{", '{"kind": "x"}', '{"kind": "spt-print-set", "sizes_mm": {"5": 50}}'):
+        with pytest.raises(ValueError):
+            prints.import_set(bad)

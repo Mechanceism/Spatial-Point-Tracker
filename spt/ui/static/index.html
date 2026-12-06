@@ -25,6 +25,13 @@
         <input id="project-file" type="file" accept=".csv,text/csv" hidden>
         <button id="file-export" role="menuitem">Export points (CSV)</button>
         <hr>
+        <button id="file-set-import" role="menuitem" title="a board or marker set made here before (its .set.json file)">Import board / marker set (JSON)...</button>
+        <input id="set-file" type="file" accept=".json,application/json" hidden>
+        <div class="menu-sub">
+          <button role="menuitem" class="sub-btn">Include a set</button>
+          <div class="menu-list" id="file-set-list" role="menu"></div>
+        </div>
+        <hr>
         <button id="reopen-btn" role="menuitem">Reopen cameras</button>
         <hr>
         <button id="quit-btn" role="menuitem" class="danger">Quit SPT</button>
@@ -222,6 +229,20 @@
         <dd>Boards of your own grid with new IDs: more pieces for reference maps, learned like the target.</dd>
       </dl>
     </details>
+
+    <h3>Your boards and markers (sets)</h3>
+    <table id="sets"><tbody></tbody></table>
+    <div class="buttons">
+      <select id="set-recent" aria-label="a recent set to include"></select>
+      <button id="set-include">Include</button>
+      <button id="set-import" title="a set's .set.json kept elsewhere">Import set...</button>
+    </div>
+    <div class="muted small">Each new board or marker sheet made below is a <b>set</b>: its PDF and its
+      <code>.set.json</code> (the IDs and sizes; download it to keep it). Digitize and reference maps know a
+      set's pieces only while it is <b>included</b>: none is when SPT starts. Include the ones on the table
+      (here, or File, Include a set). IDs are few (to 249), so a new set takes IDs no included set uses and may
+      reuse a left-out set's IDs: two sets with the same IDs can't be included together.
+      <b>Renumber</b> makes a set again on IDs free now (print it again).</div>
 
     <h3>Print: download</h3>
     <table id="prints"><tbody></tbody></table>

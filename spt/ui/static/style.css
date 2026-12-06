@@ -214,6 +214,14 @@ svg.eye { width: 16px; height: 16px; display: block; }
 .form-grid .inline { display: flex; gap: 6px; }
 .form-grid .inline input { flex: 1; min-width: 0; }
 #prints { width: 100%; border-collapse: collapse; }
+#sets { width: 100%; border-collapse: collapse; }
+#sets td { padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+#sets td.dl { white-space: nowrap; text-align: right; }
+#sets td.dl > * { margin-left: 6px; }
+#sets a { color: var(--accent); }
+#sets tr.off td:not(.dl) { color: var(--muted); }
+#sets .inc { color: var(--ok); font-size: 12px; }
+#set-recent { min-width: 16em; }
 #prints td { padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 #prints td.dl { white-space: nowrap; text-align: right; }
 #prints a { color: var(--accent); }

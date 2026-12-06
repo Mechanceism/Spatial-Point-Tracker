@@ -631,7 +631,10 @@ def test_project_reference_pieces_listed_and_removed(server, tmp_path, monkeypat
 def test_boards_window_downloads_makes_prints_and_knows_a_curved_monitor(server, tmp_path, monkeypatch):
     from spt import paths
 
+    from spt import prints
+
     root = tmp_path / "print"
+    monkeypatch.setattr(prints, "_included", [])
     monkeypatch.setattr(paths, "PRINT", root)
     monkeypatch.setattr(paths, "MARKERS_PRINT", root / "markers")
     (root / "boards").mkdir(parents=True)
@@ -655,6 +658,21 @@ def test_boards_window_downloads_makes_prints_and_knows_a_curved_monitor(server,
     status, _, body = request(server, "POST", "/api/prints/board",
                               {"layout": "new", "square_mm": 30, "columns": 12, "rows": 5, "paper": "letter"})
     assert status == 400 and b"too big for letter" in body
+    # Sets: the markers and the new board made above, included; left out, included again, imported.
+    sets = json.loads(request(server, "GET", "/api/options")[2])["sets"]
+    assert len(sets) == 2 and all(x["included"] and x["json"] and x["pdf"] for x in sets)
+    name = next(x["name"] for x in sets if x["name"].startswith("markers_"))
+    assert request(server, "POST", "/api/sets/leave", {"name": name})[0] == 200
+    assert not next(x for x in json.loads(request(server, "GET", "/api/options")[2])["sets"] if x["name"] == name)["included"]
+    status, _, body = request(server, "POST", "/api/sets/include", {"name": name})
+    assert status == 200 and "included" in json.loads(body)["lines"][0]
+    assert request(server, "POST", "/api/sets/include", {"name": "../x"})[0] == 400
+    text = (root / "custom" / f"{name}.set.json").read_text(encoding="utf-8")
+    status, _, body = request(server, "POST", "/api/sets/import", {"text": text, "filename": "kept.set.json"})
+    assert status == 200 and "here already" in json.loads(body)["lines"][0]
+    assert request(server, "POST", "/api/sets/import", {"text": "{}"})[0] == 400
+    status, _, body = request(server, "POST", "/api/sets/renumber", {"name": name})
+    assert status == 200 and json.loads(body)["name"] != name
     # A curved monitor: kept per monitor; the boards shown on it say how far they bend.
     assert request(server, "POST", "/api/screen/curve", {"monitor": 3, "radius_mm": 100})[0] == 400
     assert request(server, "POST", "/api/screen/curve", {"monitor": 3, "radius_mm": 1800})[0] == 200

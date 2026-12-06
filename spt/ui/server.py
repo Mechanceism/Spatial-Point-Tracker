@@ -221,6 +221,63 @@ class UIServer:
             return {"map": name, "missing": True, "pieces": [], "seen": [], "live": False}
         return {"map": name, "source": cached[2], "live": False, "learning": False, "pieces": cached[1], "seen": []}
 
+    def _set_command(self, what: str, body: dict) -> dict:
+        """Boards / markers made here (sets): include one, leave it out, import its JSON,
+        or make it again on free IDs."""
+        from .. import prints
+
+        hub = self.hub
+        try:
+            if what == "import":
+                name, lines = prints.import_set(_text_arg(body, "text"), str(body.get("filename") or ""))
+            elif what == "renumber":
+                out, lines = prints.renumber(_text_arg(body, "name"))
+                name = out.stem
+            else:
+                name = _text_arg(body, "name")
+                lines = prints.include(name) if what == "include" else prints.leave_out(name)
+        except (OSError, TypeError, KeyError, ValueError) as e:
+            raise ApiError(400, str(e)) from e
+        if what != "leave":
+            lines += self._map_holds(name)
+            if hub.job is not None and hub.job.name in ("digitize", "map-reference"):
+                lines.append("the running job knows the sets it started with: Stop and Start it to use this one")
+        for ln in lines:
+            hub.log(f"sets: {ln}")
+        return {"name": name, "lines": lines}
+
+    def _map_holds(self, name: str) -> list[str]:
+        """A warning if the open project's map has pieces with a set's IDs already
+        (learned from another print with the same IDs?)."""
+        from .. import prints
+        from ..markermap import MarkerMap
+
+        p = self.hub.project
+        ref = p.reference_map() if p is not None else None
+        if not ref:
+            return []
+        try:
+            m = MarkerMap.load(Path(paths.REFERENCE_MAPS) / ref)
+        except (OSError, ValueError, KeyError):
+            return []
+        d = prints.load_set(name)
+        sizes = {int(k): float(v) for k, v in d.get("sizes_mm", {}).items()}
+        held = []
+        for k, e in m.elements.items():
+            if e.kind == "marker" and int(k[1:]) in sizes and abs(e.size - sizes[int(k[1:])]) > 0.01:
+                held.append(int(k[1:]))
+            elif e.kind == "group":
+                held += [i for i in e.group["ids"] if i in sizes and abs(e.size - sizes[i]) > 0.01]
+        boards = {b["name"] for b in d.get("boards", [])}
+        held_boards = [k[2:] for k in m.elements if k.startswith("b:") and k[2:] in boards]
+        out = []
+        if held:
+            out.append(f"warning: the project's map {ref} has markers {prints._id_text(held)} of another size: "
+                       "learned from another print with these IDs? Remove them from the reference first")
+        if held_boards:
+            out.append(f"note: the project's map {ref} has {', '.join(held_boards)} already: check it is this print")
+        return out
+
     def options(self) -> dict:
         try:
             webcams = self.webcams()
@@ -238,6 +295,7 @@ class UIServer:
             "paper_mm": prints.PAPERS,
             "board_layouts": list(prints.BOARD_LAYOUTS),
             "next_marker_id": prints.next_marker_id(),
+            "sets": prints.list_sets(),
             "calibrations": list_calibrations(),
             "webcams": webcams,
             "phone_lenses": list(PHONE_LENSES),
@@ -356,6 +414,8 @@ class UIServer:
             for ln in lines:
                 hub.log(f"print: {ln}")
             return {"path": out.relative_to(prints.print_root()).as_posix(), "lines": lines}
+        if path in ("/api/sets/include", "/api/sets/leave", "/api/sets/import", "/api/sets/renumber"):
+            return self._set_command(path.rsplit("/", 1)[1], body)
         if path == "/api/overlay":
             for key in ("points", "tip"):
                 if key in body:

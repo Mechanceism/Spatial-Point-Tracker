@@ -243,10 +243,10 @@ function kb(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Ma
 
 function renderPrints() {
   const groups = { all: "Preset: all in one file", boards: "Preset boards", markers: "Preset loose markers (IDs 100-177)",
-    templates: "Preset wand templates", custom: "Made here (not in the preset files)" };
+    templates: "Preset wand templates", custom: "Made here: boards of another size (new boards and markers: sets, above)" };
   const rows = [];
   for (const [g, title] of Object.entries(groups)) {
-    const files = (options.prints || []).filter((f) => f.group === g);
+    const files = (options.prints || []).filter((f) => f.group === g && !f.set);
     if (!files.length) continue;
     rows.push(el("tr", { class: "grp" }, el("td", { colspan: "3" }, title)));
     for (const f of files) {
@@ -262,9 +262,59 @@ function renderPrints() {
     $(id).replaceChildren(...(options.papers || []).map((x) => el("option", { value: x }, x)));
     $(id).value = keep;
   }
+  renderSets();
   boardForm();
-  $("mk-mk-note").textContent = `New IDs from ${options.next_marker_id} (the last is 249). Their sizes are recorded, `
-    + "so Digitize learns them like the printed ones.";
+  $("mk-mk-note").textContent = `IDs from ${options.next_marker_id} (the first free one; the last is 249). A set, `
+    + "included at once: Digitize learns them like the printed ones.";
+}
+
+// Sets (boards and markers made here): included or not, recent first; PDF and JSON to download.
+function setAction(url, body, button) {
+  const run = async () => { await post(url, body); await loadOptions(); };
+  return button ? busy(button, run) : run().catch(() => {});
+}
+function renderSets() {
+  const sets = (options && options.sets) || [];
+  const dl = (path, text) => path ? el("a", { href: "/api/download?path=" + encodeURIComponent(path),
+    download: path.split("/").pop() }, text) : "";
+  const rows = sets.map((x) => {
+    if (x.error) return el("tr", { class: "off" }, el("td", {}, x.name), el("td", { class: "small bad" }, x.error), el("td"));
+    const toggle = el("button", { class: "small", title: x.included ? "leave it out: its IDs are free for other sets"
+      : "use its pieces (Digitize, reference maps)" }, x.included ? "leave out" : "include");
+    toggle.addEventListener("click", () => setAction(x.included ? "/api/sets/leave" : "/api/sets/include", { name: x.name }, toggle));
+    const again = x.renumber ? el("button", { class: "small", title: "make it again on IDs free now (a new PDF to print; "
+      + "this one keeps its IDs)" }, "renumber") : "";
+    if (again) again.addEventListener("click", () => setAction("/api/sets/renumber", { name: x.name }, again));
+    return el("tr", { class: x.included ? "" : "off" },
+      el("td", {}, x.name, x.included ? el("div", { class: "inc" }, "● included") : ""),
+      el("td", { class: "muted small" }, x.about || `IDs ${x.ids}`),
+      el("td", { class: "dl" }, toggle, again, dl(x.pdf, "PDF"), dl(x.json, "JSON")));
+  });
+  if (!rows.length) rows.push(el("tr", {}, el("td", { class: "muted" }, "None yet: make a new board or loose markers below.")));
+  $("sets").querySelector("tbody").replaceChildren(...rows);
+  const out = sets.filter((x) => !x.included && !x.error);
+  const keep = $("set-recent").value;
+  $("set-recent").replaceChildren(...(out.length ? out.map((x) => el("option", { value: x.name }, `${x.name} (IDs ${x.ids})`))
+    : [el("option", { value: "" }, "(no set left out)")]));
+  if (out.some((x) => x.name === keep)) $("set-recent").value = keep;
+  $("set-include").disabled = !out.length;
+  $("file-set-list").replaceChildren(...(out.length ? out.slice(0, 12).map((x) => el("button", { role: "menuitem",
+    title: x.about || "", onclick: () => { closeMenus(); setAction("/api/sets/include", { name: x.name }); } },
+    `${x.name} (IDs ${x.ids})`)) : [el("button", { disabled: true }, "(no set left out)")]));
+}
+
+function wireSets() {
+  $("set-include").onclick = (ev) => { if ($("set-recent").value) setAction("/api/sets/include", { name: $("set-recent").value }, ev.target); };
+  const pick = () => $("set-file").click();
+  $("set-import").onclick = pick;
+  $("file-set-import").onclick = () => { closeMenus(); pick(); };
+  $("set-file").onchange = async (ev) => {
+    const file = ev.target.files[0];
+    ev.target.value = "";
+    if (!file) return;
+    try { await post("/api/sets/import", { text: await file.text(), filename: file.name }); } catch (e) { /* logged */ }
+    await loadOptions();
+  };
 }
 
 // The make-a-board form: the grid is the board's own unless it is a new board; the size
@@ -1435,6 +1485,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   wireUndo();
   wirePointMenu();
   wireMove();
+  wireSets();
   wireBoards();
   wireLayout();
   wireProject();

@@ -33,7 +33,8 @@ Importing skips names that are already in the project.
 ## Capturing (browser UI)
 
 1. **File**: New project (or Open project; the Project pane's list too). Optionally
-   **Import points (CSV)**, a point list.
+   **Import points (CSV)**, a point list. Boards or markers made in the Boards window
+   (sets) are used only once included: **File, Include a set** (REFERENCE_MAP.md, Sets).
 2. Run **Digitize** (one calibrated camera, the reference board fixed to the object;
    with the board screen, leave *reference board* on automatic so its real size is
    used). **Add point** records a new point (P1, P2, ...) where the wand's tip is now.

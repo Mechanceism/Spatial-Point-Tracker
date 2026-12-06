@@ -19,8 +19,20 @@ board alone, so a project can mix both, as long as the board hasn't moved.
 | reference board | 7 x 5 squares, 30 mm | 0-16 |
 | target board | 5 x 4 squares, 25 mm | 20-29 |
 | loose markers | 165, 90, 75, 50, 35, 25 mm | 100-177 (sizes from `output/print/markers/loose_markers.json`) |
-| more loose markers (Boards window, *make loose markers*) | chosen | from 178 on (sizes in `extra_markers.json`) |
-| new boards (Boards window, *make a board: new board*) | chosen grid and size | the next free IDs from 178 on (in `extra_markers.json`) |
+| more loose markers (Boards window, *make loose markers*) | chosen | free IDs from 178 on, a **set** (below) |
+| new boards (Boards window, *make a board: new board*) | chosen grid and size | free IDs from 178 on, a **set** (below) |
+
+**Sets.** Each new board or marker sheet made in the Boards window is a set:
+`output/print/custom/<name>.pdf` and `<name>.set.json` (its IDs and sizes, and how it was
+made). Maps and Digitize know a set's pieces only while it is **included**, and none is
+when SPT starts: include the ones in use (Boards window, or File, Include a set: the
+recent ones). There are only 72 IDs for sets (178-249), so a new set takes IDs no
+included set uses, and may reuse the IDs of one left out; two sets with the same IDs
+are never included together (refused, naming the IDs), since a camera can't tell their
+prints apart. **Renumber** makes a set again on IDs free now (a new PDF to print). A set's
+JSON kept elsewhere comes back with File, Import board / marker set. Including a set
+warns if the project's map has markers with its IDs at another size (learned from
+another print). A job running when a set is included uses it from its next start.
 
 The wand's markers (60-83) are never part of a map. The board screen's reference board
 uses the **same IDs as the printed one**: hide the board screen while mapping or

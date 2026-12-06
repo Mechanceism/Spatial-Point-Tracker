@@ -405,19 +405,23 @@ def screen_maps(layout: str, square_mm: float) -> list[Path]:
             and abs(float(_extras(p).get("root_square_mm", 0.0)) - square_mm) < 0.01]
 
 
-def loose_sizes() -> dict[int, float]:
-    """The printed loose markers: ID -> side (mm), from the sheet's JSON (else the
-    default sheets), and the ones made since (``prints.make_markers``)."""
-    from .prints import extra_sizes
-
+def preset_loose_sizes() -> dict[int, float]:
+    """The preset loose markers: ID -> side (mm), from the sheet's JSON (else the
+    default sheets)."""
     meta = Path(paths.MARKERS_PRINT) / "loose_markers.json"
     if meta.exists():
-        sizes = {int(k): float(v) for k, v in json.loads(meta.read_text())["sizes_mm"].items()}
-    else:
-        from .markersheet import sheet_pages
+        return {int(k): float(v) for k, v in json.loads(meta.read_text())["sizes_mm"].items()}
+    from .markersheet import sheet_pages
 
-        sizes = {int(k): float(v) for k, v in sheet_pages()[1].items()}
-    return {**sizes, **extra_sizes()}  # and the ones made in the UI (Boards window)
+    return {int(k): float(v) for k, v in sheet_pages()[1].items()}
+
+
+def loose_sizes() -> dict[int, float]:
+    """The loose markers in use: the preset ones and those of the included sets
+    (made or imported in the Boards window, prints.include)."""
+    from .prints import extra_sizes
+
+    return {**preset_loose_sizes(), **extra_sizes()}
 
 
 def catalog(sizes: dict[int, float] | None = None) -> MarkerMap:
@@ -425,7 +429,7 @@ def catalog(sizes: dict[int, float] | None = None) -> MarkerMap:
     from .prints import extra_boards
 
     m = MarkerMap("printed")
-    for spec in (*PRINTED_BOARDS, *extra_boards()):  # and new boards made in the UI (their own IDs)
+    for spec in (*PRINTED_BOARDS, *extra_boards()):  # and the boards of the included sets
         m.add_board(spec)
     for mid, size in sorted((loose_sizes() if sizes is None else sizes).items()):
         if mid >= FIRST_LOOSE_ID:

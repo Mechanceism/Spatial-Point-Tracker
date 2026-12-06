@@ -96,8 +96,13 @@ showing; *automatic* never uses it for the printed board.
 
 The Project panel lists the pieces of the project's reference (**Reference pieces**):
 the map it measures from (remembered in project.json as `ref_map`; while Digitize runs,
-the live one with pieces just learned) and new pieces seen but not joined yet. Each
-row: the piece, its size and its centre (mm, the reference board's frame).
+the live one with pieces just learned) and new pieces seen but not joined yet. It is
+laid out like the point list: each row is a piece (its size under its name) and its
+centre, x, y, z mm in the origin's frame; the origin is first, marked *origin*. A group
+of markers is a heading (its size, **make origin**, **ungroup**, ✕ for the whole group)
+with its markers under it, each with its own centre and ✕ to take it out of the group.
+Then the markers in no group (tick them to **Group selected**), the **removed** pieces
+(with **add back**) and the pieces **seen, not joined yet**.
 
 - Each printed piece can be in the reference **once**: the list shows which are in
   use, so one isn't placed a second time somewhere else (a moved piece breaks every

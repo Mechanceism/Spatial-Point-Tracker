@@ -64,8 +64,9 @@ def pieces_info(mmap: MarkerMap) -> list[dict]:
         row = {"key": k, "name": piece_name(k), "kind": e.kind, "origin": k == org, "size": _size_text(e),
                "xyz": [round(float(v), 1) for v in _centre(e)]}
         if e.kind == "group":
-            row["members"] = [{"key": f"m{i}", "name": str(i), "out": i in e.group.get("out", [])}
-                              for i in e.group["ids"]]
+            centres = e.points().reshape(-1, 4, 3).mean(axis=1)
+            row["members"] = [{"key": f"m{i}", "name": str(i), "out": i in e.group.get("out", []),
+                               "xyz": [round(float(v), 1) for v in c]} for i, c in zip(e.group["ids"], centres)]
             row["layout"] = e.group.get("layout", "measured")
         out.append(row)
     removed = removed_pieces(mmap)

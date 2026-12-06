@@ -204,8 +204,10 @@ board screen.
   board screen goes back to its layout at the end. Details: docs/CAMERAS.md. Not
   tested end to end yet.
 - **Reference pieces** (Project panel, docs/REFERENCE_MAP.md): the pieces of the
-  project's reference; ✕ / add back, Group selected, **make origin** (the points move
-  into the new origin's frame). Digitize writes an **ERROR** when a reference piece has
+  project's reference, laid out like the point list (centre x, y, z mm; a group of
+  markers as a heading with its markers under it; removed and seen pieces last);
+  ✕ / add back, Group selected, **make origin** (the points move into the new
+  origin's frame). Digitize writes an **ERROR** when a reference piece has
   moved (off from the others, with how many mm).
 - **Measure (test)** uses every open calibrated camera against the exact truth of the
   board screen's `measure` scene: one camera is `measure-live`, several are

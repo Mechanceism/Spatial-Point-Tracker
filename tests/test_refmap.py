@@ -278,6 +278,8 @@ def test_grouping_a_sheet_places_a_member_measured_wrong_by_the_print(tmp_path):
     assert np.allclose(again.points(), g.points(), atol=1e-3) and again.group["layout"] == "printed"
     info = {r["key"]: r for r in refmap.pieces_info(m)}
     assert info[key]["name"] == "group 107-115" and len(info[key]["members"]) == 9
+    mb = info[key]["members"][j]  # each marker's own centre, for the list
+    assert mb["name"] == "109" and np.allclose(mb["xyz"], g.points()[4 * j:4 * j + 4].mean(0), atol=0.06)
 
 
 def test_markers_cut_apart_are_grouped_where_they_were_measured():

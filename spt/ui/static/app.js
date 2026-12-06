@@ -1285,17 +1285,49 @@ function renderPieces(r) {
   $("ref-map-line").textContent = line;
   const groupable = new Set(pieces.filter((x) => x.kind === "marker" && !x.removed).map((x) => x.key));
   for (const k of [...pieceSel]) if (!groupable.has(k)) pieceSel.delete(k);
+  // Laid out like the point list: a row per piece (centre x, y, z mm in the origin's frame),
+  // a group of markers as a heading with its markers under it, then the removed and the seen.
+  const C = 7;
+  const nameCell = (x) => el("td", { class: "name-cell", title: x.size }, x.name, el("span", { class: "size" }, x.size));
+  const mm = (xyz) => (xyz || [null, null, null]).map((v) =>
+    el("td", { class: "coord", title: "centre, mm, in the origin's frame" }, v === null || v === undefined ? "" : v.toFixed(1)));
+  const heading = (text, cls) => el("tr", { class: "group " + (cls || "") }, el("td", { colspan: String(C) }, text));
+  const button = (text, title, url, body, cls) => {
+    const b = el("button", { class: cls || "small", title }, text);
+    b.addEventListener("click", (ev) => { ev.stopPropagation(); post(url, body).catch(() => {}); });
+    return b;
+  };
+  const originBtn = (x) => x.origin ? el("span", { class: "tag", title: "the origin: points are measured in its frame" }, "origin")
+    : (x.kind === "board" || x.kind === "group")
+    ? button("make origin", `measure from ${x.name}: its frame becomes the points' frame (the points move with it, ` +
+      "staying where they are); the current origin becomes an ordinary piece", "/api/project/piece_origin", { key: x.key })
+    : "";
+  const removeBtn = (x, what) => x.origin ? ""
+    : button("✕", what || `remove ${x.name} from the reference`, "/api/project/piece_remove", { key: x.key }, "row-x");
   const rows = [];
-  for (const x of pieces) {
-    let del;
-    if (x.origin) del = el("span", { class: "muted small", title: "the origin: points are measured in its frame" }, "origin");
-    else if (x.removed) {
-      del = el("button", { class: "small", title: `put ${x.name} back where it was measured` }, "add back");
-      del.addEventListener("click", () => post("/api/project/piece_restore", { key: x.key }).catch(() => {}));
-    } else {
-      del = el("button", { class: "row-x", title: `remove ${x.name} from the reference` }, "✕");
-      del.addEventListener("click", () => post("/api/project/piece_remove", { key: x.key }).catch(() => {}));
+  const inUseList = pieces.filter((x) => !x.removed);
+  let lastLoose = true;
+  for (const x of inUseList) {
+    if (x.members) {
+      lastLoose = false;
+      rows.push(el("tr", { class: "group" + (x.origin ? " origin" : "") },
+        el("td", { colspan: String(C) },
+          el("span", { class: "g-name" }, x.name), el("span", { class: "g-count" }, x.size),
+          el("span", { class: "g-acts" }, originBtn(x),
+            button("ungroup", "back to single markers, where the group puts them", "/api/project/piece_ungroup", { key: x.key }),
+            removeBtn(x, `remove the whole group ${x.name} from the reference`)))));
+      for (const mb of x.members) {
+        rows.push(el("tr", { class: "in-group" + (mb.out ? " removed" : ""),
+          title: mb.out ? `${mb.name} is out of the group (listed under removed)` : "" },
+          el("td", { class: "sel-cell" }), el("td", { class: "name-cell" }, mb.name),
+          ...mm(mb.xyz), el("td", {}),
+          el("td", { class: "x-cell" }, mb.out ? "" : button("✕", `take ${mb.name} out of the group`,
+            "/api/project/piece_remove", { key: mb.key }, "row-x"))));
+      }
+      continue;
     }
+    if (!lastLoose) rows.push(heading("not in a group", "loose"));
+    lastLoose = true;
     let pick = "";
     if (groupable.has(x.key)) {
       pick = el("input", { type: "checkbox", "aria-label": "select " + x.name + " to group" });
@@ -1305,39 +1337,25 @@ function renderPieces(r) {
         renderPieces(r);
       });
     }
-    let org = "";
-    if (!x.origin && !x.removed && (x.kind === "board" || x.kind === "group")) {
-      org = el("button", { class: "small", title: `measure from ${x.name}: its frame becomes the points' frame ` +
-        "(the points move with it, staying where they are); the current origin becomes an ordinary piece" }, "make origin");
-      org.addEventListener("click", () => post("/api/project/piece_origin", { key: x.key }).catch(() => {}));
-    }
-    rows.push(el("tr", { class: x.removed ? "removed" : "", title: x.removed ?
-      "removed: ignored while it stays here; place it somewhere else to use it there, or add it back" : "" },
-      el("td", { class: "sel-cell" }, pick),
-      el("td", {}, x.name + (x.removed ? " (removed)" : "")), el("td", { class: "muted small" }, x.size),
-      el("td", { class: "muted small", title: "centre, mm, in the origin's frame" },
-        x.xyz.map((v) => v.toFixed(0)).join(", ")), el("td", {}, org), el("td", { class: "x-cell" }, del)));
-    if (x.members && !x.removed) {
-      // A group's markers: each can be taken out (and added back); ungroup splits it.
-      const chips = x.members.map((mb) => {
-        const chip = el("span", { class: "member" + (mb.out ? " out" : ""),
-          title: mb.out ? `${mb.name} is out of the group (listed below as removed)` : "" }, mb.name);
-        if (!mb.out) {
-          const bx = el("button", { class: "row-x", title: `take ${mb.name} out of the group` }, "✕");
-          bx.addEventListener("click", () => post("/api/project/piece_remove", { key: mb.key }).catch(() => {}));
-          chip.append(bx);
-        }
-        return chip;
-      });
-      const ug = el("button", { class: "small", title: "back to single markers, where the group puts them" }, "ungroup");
-      ug.addEventListener("click", () => post("/api/project/piece_ungroup", { key: x.key }).catch(() => {}));
-      rows.push(el("tr", { class: "group-members" }, el("td", {}),
-        el("td", { colspan: "4" }, el("div", { class: "members" }, ...chips)), el("td", { class: "x-cell" }, ug)));
-    }
+    rows.push(el("tr", { class: (x.origin ? "origin" : "") + (pieceSel.has(x.key) ? " sel" : "") },
+      el("td", { class: "sel-cell" }, pick), nameCell(x), ...mm(x.xyz), el("td", { class: "acts" }, originBtn(x)),
+      el("td", { class: "x-cell" }, removeBtn(x))));
   }
-  for (const s of (r && r.seen) || []) {
-    rows.push(el("tr", { class: "seen" }, el("td", {}), el("td", {}, s), el("td", { class: "muted small", colspan: "4" },
-      "seen, not joined yet: keep it in view with the reference, the camera still")));
+  const removed = pieces.filter((x) => x.removed);
+  if (removed.length) {
+    rows.push(heading("removed: ignored while they stay here; place one somewhere else to use it there, or add it back",
+      "loose"));
+  }
+  for (const x of removed) {
+    rows.push(el("tr", { class: "removed" }, el("td", { class: "sel-cell" }),
+      nameCell(x), ...mm(x.xyz), el("td", { class: "acts", colspan: "2" },
+        button("add back", `put ${x.name} back where it was measured`, "/api/project/piece_restore", { key: x.key }))));
+  }
+  const seen = (r && r.seen) || [];
+  if (seen.length) rows.push(heading("seen, not joined yet: keep it in view with the reference, the camera still", "loose seen"));
+  for (const s of seen) {
+    rows.push(el("tr", { class: "seen" }, el("td", { class: "sel-cell" }), el("td", { class: "name-cell" }, s),
+      el("td", { colspan: String(C - 2) })));
   }
   $("pieces").querySelector("tbody").replaceChildren(...rows);
   const gb = $("pieces-group");

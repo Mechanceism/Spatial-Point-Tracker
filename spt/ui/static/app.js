@@ -1025,6 +1025,81 @@ function selectionChanged() {
 
 function closePointMenu() { $("pt-menu").hidden = true; }
 
+// A group's header row in the point list: click selects its points (Ctrl: adds them),
+// double-click its name renames it; move / ungroup. "" heads the points in no group.
+function groupRow(name, points) {
+  if (!name) return el("tr", { class: "group loose" }, el("td", { colspan: "8" }, "not in a group"));
+  const members = points.filter((x) => x.group === name).map((x) => x.name);
+  const all = members.length > 0 && members.every((n) => selected.has(n));
+  const nameEl = el("span", { class: "g-name", title: "double-click to rename the group" }, name);
+  nameEl.addEventListener("dblclick", (ev) => {
+    ev.stopPropagation();
+    startEdit(nameEl, name, (v) => post("/api/project/rename_group", { group: name, new: v }));
+  });
+  const move = el("button", { class: "small", title: `move or turn ${name}'s points as one piece` }, "move");
+  move.addEventListener("click", (ev) => { ev.stopPropagation(); openMove({ of: name }); });
+  const ungroup = el("button", { class: "small", title: "take the points out of this group (they stay where they are)" },
+    "ungroup");
+  ungroup.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    post("/api/project/group", { of: name, group: "" }).catch(() => {});
+  });
+  const tr = el("tr", { class: "group" + (all ? " sel" : ""), title: "click to select this group's points" },
+    el("td", { colspan: "8" }, nameEl,
+      el("span", { class: "g-count" }, `${members.length} point${members.length === 1 ? "" : "s"}`),
+      el("span", { class: "g-acts" }, move, ungroup)));
+  tr.addEventListener("click", (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey)) selected.clear();
+    for (const n of members) if (all && (ev.ctrlKey || ev.metaKey)) selected.delete(n); else selected.add(n);
+    anchor = members[0] || null;
+    selectionChanged();
+  });
+  return tr;
+}
+
+let moveTarget = null; // { of: group } or { selected: true }
+function moveTitle() {
+  if (!moveTarget) return "";
+  if (moveTarget.of) return `Move group ${moveTarget.of}`;
+  return `Move the selected points (${selected.size})`;
+}
+function openMove(target) {
+  moveTarget = target;
+  $("move-what").textContent = moveTitle();
+  $("move-panel").hidden = false;
+}
+function closeMove() { moveTarget = null; $("move-panel").hidden = true; }
+
+function groupSelected() {
+  const names = [...selected];
+  if (!names.length) return Promise.resolve();
+  return post("/api/project/group", { names })
+    .then((r) => log(`grouped ${names.length} point${names.length === 1 ? "" : "s"} as ${r.group} (double-click its name to rename it)`))
+    .catch(() => {});
+}
+function deleteSelected() {
+  const names = [...selected];
+  if (!names.length) return Promise.resolve();
+  return post("/api/project/remove", { names }).then(() => { selected.clear(); selectionChanged(); }).catch(() => {});
+}
+
+function wireMove() {
+  $("move-close").addEventListener("click", closeMove);
+  $("mv-apply").addEventListener("click", (ev) => {
+    if (!moveTarget) return;
+    const num = (id) => Number($(id).value || 0);
+    const body = { offset: [num("mv-x"), num("mv-y"), num("mv-z")], axis: $("mv-axis").value, degrees: num("mv-deg") };
+    if (moveTarget.of) body.of = moveTarget.of; else body.names = [...selected];
+    if (body.offset.some((v) => !Number.isFinite(v)) || !Number.isFinite(body.degrees)) { log("error: type numbers for the move"); return; }
+    busy(ev.target, async () => {
+      const r = await post("/api/project/move", body);
+      log(`moved ${r.moved.length} point${r.moved.length === 1 ? "" : "s"}: ${r.moved.slice(0, 6).join(", ")}${r.moved.length > 6 ? ", ..." : ""}`);
+    });
+  });
+  $("point-group").onclick = (ev) => busy(ev.target, groupSelected);
+  $("point-move").onclick = () => openMove({ selected: true });
+}
+
 function showPointMenu(name, x, y) {
   const pt = state && state.project && state.project.points.find((p) => p.name === name);
   if (!pt) return;
@@ -1042,6 +1117,13 @@ function showPointMenu(name, x, y) {
     el("div", { class: "pm-line " + (c ? "lvl-" + c.level : ""), title: c ? c.detail : "" },
       c ? el("span", { class: "dot" }) : "", c ? ` ${c.text}` + (c.detail ? `  (${c.detail})` : "") : "no confidence yet"),
     el("hr"), hide, del);
+  if (selected.size > 1 && selected.has(name)) {
+    const n = selected.size;
+    const act = (text, fn, cls) => el("button", { class: cls || "", onclick: () => { closePointMenu(); fn(); } }, text);
+    menu.append(el("hr"), el("div", { class: "pm-count" }, `${n} selected`),
+      act("Group selected", groupSelected), act("Move selected…", () => openMove({ selected: true })),
+      act(`Delete selected (${n})`, deleteSelected, "danger"));
+  }
   menu.hidden = false;
   const w = menu.offsetWidth, h = menu.offsetHeight;
   menu.style.left = Math.min(x, window.innerWidth - w - 4) + "px";
@@ -1112,17 +1194,20 @@ function renderProject(p) {
   $("sel-all").checked = selected.size > 0 && selected.size === have.size;
   $("point-delete").disabled = selected.size === 0;
   $("point-delete").textContent = selected.size ? `Delete selected (${selected.size})` : "Delete selected";
+  $("point-group").disabled = $("point-move").disabled = selected.size === 0;
+  if (moveTarget && moveTarget.of && !p.points.some((x) => x.group === moveTarget.of)) closeMove();
+  else if (moveTarget && !moveTarget.of) $("move-what").textContent = moveTitle();
   renderPieces(p.reference);
   const tsig = JSON.stringify([p.points, p.current, allOn, [...selected]]);
   if (tsig === tableSig) return;
   tableSig = tsig;
   const body = $("points").querySelector("tbody");
   const rows = [];
-  let group = null;
+  let group = "";
   for (const pt of p.points) {
-    if (pt.group && pt.group !== group) {
-      group = pt.group;
-      rows.push(el("tr", { class: "group" }, el("td", { colspan: "8" }, group)));
+    if ((pt.group || "") !== group) {
+      group = pt.group || "";
+      rows.push(groupRow(group, p.points));
     }
     const waiting = !pt.xyz && pt.waiting_xyz;
     const xyz = pt.xyz || pt.waiting_xyz || [null, null, null];
@@ -1169,10 +1254,12 @@ function renderProject(p) {
       post("/api/project/visible", { name: pt.name, visible: !!pt.hidden }).catch(() => {});
     });
     const tr = el("tr", { "data-name": pt.name, class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "")
-                          + (pt.hidden || !allOn ? " hidden-pt" : "") + (selected.has(pt.name) ? " sel" : "") },
+                          + (pt.hidden || !allOn ? " hidden-pt" : "") + (selected.has(pt.name) ? " sel" : "")
+                          + (pt.group ? " in-group" : "") },
       el("td", { class: "sel-cell" }, box), el("td", { class: "eye-cell" }, eye), nameCell, ...coordCells, confCell,
       el("td", { class: "x-cell" }, del));
     tr.addEventListener("click", (ev) => clickPoint(pt.name, ev, false));
+    tr.addEventListener("contextmenu", (ev) => { ev.preventDefault(); showPointMenu(pt.name, ev.clientX, ev.clientY); });
     rows.push(tr);
   }
   body.replaceChildren(...rows);
@@ -1312,7 +1399,7 @@ function wireProject() {
   $("point-delete").onclick = (ev) => {
     const names = [...selected];
     if (!names.length) return;
-    busy(ev.target, async () => { await post("/api/project/remove", { names }); selected.clear(); selectionChanged(); });
+    busy(ev.target, deleteSelected);
   };
   $("sel-all").addEventListener("change", (ev) => {
     const pts = (state && state.project && state.project.points) || [];
@@ -1329,6 +1416,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   wireFile();
   wireUndo();
   wirePointMenu();
+  wireMove();
   wireBoards();
   wireLayout();
   wireProject();

@@ -123,7 +123,19 @@ button.ready { border-color: var(--ok); background: #1f3a2c; }
 #points tr { cursor: pointer; }
 #points tr.current td { background: #23384f; }
 #points tr.done td:last-child { color: var(--ok); }
-#points .group td { color: var(--muted); font-family: inherit; padding-top: 6px; cursor: default; }
+#points .group td { color: var(--muted); font-family: inherit; padding-top: 8px; border-bottom: 1px solid var(--line); }
+#points .group .g-name { color: var(--text, #ddd); font-weight: 600; }
+#points .group .g-count { margin-left: 6px; font-size: 12px; }
+#points .group .g-acts { float: right; }
+#points .group .g-acts button { margin-left: 4px; }
+#points .group.sel td { background: #3a2a3e; }
+#points .group.loose td { padding-top: 6px; font-size: 12px; }
+#points tr.in-group td.name-cell { padding-left: 14px; }
+#move-panel { margin-top: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; }
+#move-panel .mv-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+#move-panel .mv-row { margin: 4px 0; }
+#move-panel input[type=number] { width: 5.5em; }
+.ctx-menu .pm-count { color: var(--muted); font-size: 12px; }
 #frame-form { display: grid; gap: 5px; margin: 6px 0; }
 #frame-form label { display: flex; justify-content: space-between; gap: 8px; }
 #frame-form span { color: var(--muted); }

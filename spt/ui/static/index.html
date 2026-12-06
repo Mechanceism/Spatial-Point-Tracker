@@ -130,10 +130,27 @@
       <div class="buttons">
         <button id="point-add">Add point</button>
         <button id="point-delete" disabled>Delete selected</button>
+        <button id="point-group" disabled title="put the selected points in a new group (double-click its name to rename it)">Group selected</button>
+        <button id="point-move" disabled title="move or turn the selected points as one piece">Move selected</button>
+      </div>
+      <div id="move-panel" hidden>
+        <div class="mv-title"><b id="move-what"></b><button id="move-close" class="row-x" aria-label="close">&#10005;</button></div>
+        <div class="mv-row">shift
+          <label>x <input id="mv-x" type="number" step="any" value="0"></label>
+          <label>y <input id="mv-y" type="number" step="any" value="0"></label>
+          <label>z <input id="mv-z" type="number" step="any" value="0"></label> mm</div>
+        <div class="mv-row">turn <input id="mv-deg" type="number" step="any" value="0"> &deg; about
+          <select id="mv-axis"><option>x</option><option>y</option><option selected>z</option></select>
+          <span class="muted small">(through their centre; turned first, then shifted)</span></div>
+        <div class="buttons"><button id="mv-apply">Move</button></div>
+        <div class="muted small">In the project's frame. Each moved point gets a new capture; Undo brings them back.
+          Points not captured yet stay where they are.</div>
       </div>
       <div class="muted small">Add point records a new point where the wand's tip is now (Digitize running;
         without the board in view it waits in camera coordinates until you join it). Double-click a name or a
-        coordinate to change it. Click a point to capture it next (auto-capture). Tick points to delete several.</div>
+        coordinate to change it. Click a point to capture it next (auto-capture); Ctrl+click or Shift+click
+        (here or on a view) selects several, to delete, group or move them. A group's row: click it to select its
+        points, double-click its name to rename it.</div>
     </div>
   </section>
 </main>

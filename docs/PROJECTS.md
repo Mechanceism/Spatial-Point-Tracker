@@ -23,7 +23,8 @@ fl_lower_ball_joint,front left,,,
 ```
 
 - `name` (required, unique): the point's name in exports.
-- `group` (optional): shown as a heading in the list (front left, rear right, ...).
+- `group` (optional): shown as a heading in the list (left side, top face, ...). Groups can
+  also be made, renamed, moved and turned in the page (see UI.md, Groups of points).
 - `x`, `y`, `z` (optional, mm, in the project's frame): a nominal position; exports then
   give each capture's deviation from it.
 

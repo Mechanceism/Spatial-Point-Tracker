@@ -104,9 +104,21 @@ board screen.
   for its menu: its coordinates (mm, the project's frame), its confidence, **Hide** (the
   eye in the list shows it again) and **Delete** (Undo brings it back). The pointer turns
   to a hand over a point; a click anywhere else still shows that view alone.
+- **Groups of points** (for working in one area): select points (Ctrl / Shift click), then
+  **Group selected** (the buttons under the list, or right-click one of them): they become
+  "group 1" (2, ...), listed together under a heading row. **Double-click the group's
+  name** to rename it; **click its row** to select its points (Ctrl+click adds them to
+  the selection); **ungroup** takes them out (they stay where they are). Each point in a
+  group is still edited on its own (rename, type a coordinate, re-capture, delete).
+  **move** (on the group's row; or **Move selected** for any selection) moves the points
+  as one piece in the project's frame: turned by an angle about x, y or z through their
+  centre, then shifted by x, y, z mm. Each moved point gets a new capture (its confidence
+  says it was moved by hand); Undo puts them back. Points not captured yet don't move,
+  and the 3-point frame's own points can't be moved (that would move the frame).
 - **Undo / Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z; not while typing in a field): the open
   project's edits, newest first: points added, captured (also by Digitize), removed,
-  renamed or typed, imports, the 3-point frame, joining or discarding waiting points,
+  renamed or typed, imports, groups made / renamed / moved, the 3-point frame, joining or
+  discarding waiting points,
   and the reference pieces (remove / add back, group / ungroup, make origin: undone by
   the opposite change, so an undone group or ungroup is formed again from where the
   pieces are now). The buttons' tooltips say what they would undo / redo. A new edit

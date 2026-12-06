@@ -204,3 +204,37 @@ def test_undo_and_redo_the_point_list(tmp_path):
         p.remember_piece_edit("remove 136", ("remove", "m136"), ("restore", "m136"))
         p.undo()
     assert p.undo_label() == "remove 136"
+
+
+def test_groups_of_points_are_listed_together_renamed_and_moved_as_one(tmp_path):
+    p = Project.create("groups", tmp_path)
+    for name in ("o", "x", "xy", "a", "b", "c", "d"):
+        p.add_point(name)
+    R_true, o_true = rot(0, 0, 90), np.array([10.0, 20.0, 0.0])
+    to_ref = lambda q: R_true.T @ np.asarray(q, float) + o_true
+    for name, q in (("o", [0, 0, 0]), ("x", [400, 0, 0]), ("xy", [0, 300, 0]),
+                    ("a", [100, 0, 0]), ("c", [120, 0, 0])):
+        p.record(name, cap(to_ref(q)))
+    p.set_frame("o", "x", "xy")
+    assert p.new_group_name() == "group 1"
+    assert p.set_group(["c", "a", "d"], p.new_group_name()) == "group 1"
+    assert [q.name for q in p.points] == ["o", "x", "xy", "a", "c", "d", "b"]  # together, where the first was
+    p.set_group(["b"], "other")
+    with pytest.raises(ValueError, match="another group"):
+        p.rename_group("other", "group 1")
+    p.rename_group("group 1", "left arm")
+    assert {q.name for q in p.points if q.group == "left arm"} == {"a", "c", "d"}
+    # Turned 90 degrees about z through their centre (110, 0, 0), then shifted up 5 mm: in the 3-point frame.
+    assert p.move_points(["a", "c", "d"], (0, 0, 5), "z", 90) == ["a", "c"]  # d not captured: left out
+    rows = {r["name"]: r for r in p.table()}
+    assert rows["a"]["xyz"] == pytest.approx([110, -10, 5], abs=1e-3)
+    assert rows["c"]["xyz"] == pytest.approx([110, 10, 5], abs=1e-3)
+    assert "moved by hand" in rows["a"]["confidence"]["detail"] and rows["a"]["captures"] == 2
+    with pytest.raises(ValueError, match="3-point frame"):
+        p.move_points(["o", "a"], (1, 0, 0))
+    p.undo()  # the move
+    assert {r["name"]: r for r in p.table()}["a"]["xyz"] == pytest.approx([100, 0, 0], abs=1e-3)
+    p.set_group(["a", "c", "d"], "")  # ungroup
+    assert {q.name: q.group for q in Project.load(p.folder).points if q.group} == {"b": "other"}
+    p.undo()
+    assert {q.name for q in p.points if q.group == "left arm"} == {"a", "c", "d"}

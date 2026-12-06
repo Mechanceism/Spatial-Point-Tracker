@@ -76,6 +76,8 @@ def confidence(c: Capture) -> dict:
         detail += "; taken without the board, joined when it came back (the camera assumed still)"
     elif c.frame.startswith("camera:"):
         detail += "; measured from the camera"
+    if c.session == "moved":
+        detail += "; moved by hand with its group (Undo or an older capture brings it back)"
     return {"level": level, "text": f"\u00b1{c.spread_mm:.2f} mm", "detail": detail}
 
 
@@ -341,6 +343,80 @@ class Project:
             if self.current == name:
                 self.current = new
             self.save()
+
+    # -- groups of points -------------------------------------------------------------------
+    def new_group_name(self) -> str:
+        taken = {p.group for p in self.points}
+        return next(f"group {i}" for i in range(1, len(taken) + 2) if f"group {i}" not in taken)
+
+    def set_group(self, names: list[str], group: str) -> str:
+        """Put points in a group ("" takes them out of theirs). The members are listed
+        together, where the first of them was. Returns the group's name."""
+        group = group.strip()
+        with self._edit(f"group {', '.join(names[:4])}{', ...' if len(names) > 4 else ''} as {group}" if group
+                        else f"ungroup {', '.join(names[:4])}{', ...' if len(names) > 4 else ''}"):
+            moved = [self.point(n) for n in dict.fromkeys(names)]
+            if not moved:
+                raise ValueError("select the points first")
+            for p in moved:
+                p.group = group
+            if group:  # keep the group's points together in the list
+                members = [p for p in self.points if p.group == group]
+                at = min(self.points.index(p) for p in members)
+                rest = [p for p in self.points if p.group != group]
+                before = len([p for p in self.points[:at] if p.group != group])
+                self.points = rest[:before] + members + rest[before:]
+            self.save()
+        return group
+
+    def rename_group(self, group: str, new: str) -> None:
+        new = new.strip()
+        with self._edit(f"rename group {group} to {new}"):
+            members = [p for p in self.points if p.group == group]
+            if not group or not members:
+                raise ValueError(f"no group '{group}'")
+            if not new or (new != group and any(p.group == new for p in self.points)):
+                raise ValueError(f"'{new}' is empty or another group's name")
+            for p in members:
+                p.group = new
+            self.save()
+
+    def move_points(self, names: list[str], offset=(0.0, 0.0, 0.0), axis: str = "z", degrees: float = 0.0) -> list[str]:
+        """Move points as one piece, in the project's frame (mm): turned `degrees` about
+        the `axis` through their centre (right-hand rule), then shifted by `offset`. Each
+        moved point gets a new capture (Undo or its older captures bring it back);
+        points not captured yet are left out. Returns the names moved."""
+        offset = np.asarray(offset, float)
+        if offset.shape != (3,) or not np.all(np.isfinite(offset)) or not np.isfinite(float(degrees)):
+            raise ValueError("the move needs numbers")
+        if axis not in ("x", "y", "z"):
+            raise ValueError("turn about x, y or z")
+        with self._edit(f"move {', '.join(names[:4])}{', ...' if len(names) > 4 else ''}"):
+            pts = [p for p in (self.point(n) for n in dict.fromkeys(names)) if p.capture is not None]
+            if not pts:
+                raise ValueError("none of these points is captured yet")
+            if self.frame:
+                held = [p.name for p in pts if p.name in self.frame.values()]
+                if held:
+                    raise ValueError(f"{', '.join(held)} define the 3-point frame: moving them moves the frame; "
+                                     "change the frame first")
+            tf = self.transform()
+            q = np.array([p.xyz if tf is None else tf[0] @ (p.xyz - tf[1]) for p in pts])
+            a = np.radians(float(degrees))
+            c, s = np.cos(a), np.sin(a)
+            i, j = {"x": (1, 2), "y": (2, 0), "z": (0, 1)}[axis]
+            turn = np.eye(3)
+            turn[i, i], turn[i, j], turn[j, i], turn[j, j] = c, -s, s, c
+            centre = q.mean(axis=0)
+            q = (q - centre) @ turn.T + centre + offset
+            now = time.strftime("%Y-%m-%d %H:%M:%S")
+            for p, new in zip(pts, q):
+                ref = new if tf is None else tf[0].T @ new + tf[1]
+                old = p.capture
+                p.captures.append(Capture(**{**old.to_json(), "xyz": [round(float(v), 4) for v in ref], "time": now,
+                                             "session": "moved", "pending": False}))
+            self.save()
+        return [p.name for p in pts]
 
     def set_hidden(self, name: str, hidden: bool) -> None:
         """Show or hide a point in the camera views' overlay."""

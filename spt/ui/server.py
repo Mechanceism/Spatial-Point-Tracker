@@ -534,6 +534,25 @@ class UIServer:
                 raise ApiError(400, "names: a list of point names")
             hub.selected_points = frozenset(names)
             return {}
+        if what in ("group", "move"):  # points: put in a group (or out: group ""), or moved as one piece
+            names = body.get("names")
+            if body.get("of"):  # every point of a group
+                names = [x.name for x in p.points if x.group == _text_arg(body, "of")]
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names) or not names:
+                raise ApiError(400, "names: the points (select them first)")
+            if what == "group":
+                group = body.get("group")
+                group = p.new_group_name() if group is None else str(group)
+                return {"group": p.set_group(names, group)}
+            try:
+                offset = [float(v or 0) for v in body.get("offset") or (0, 0, 0)]
+                degrees = float(body.get("degrees") or 0)
+            except (TypeError, ValueError):
+                raise ApiError(400, "type numbers for the move") from None
+            return {"moved": p.move_points(names, offset, str(body.get("axis") or "z"), degrees)}
+        if what == "rename_group":
+            p.rename_group(_text_arg(body, "group"), _text_arg(body, "new"))
+            return {}
         if what in ("piece_remove", "piece_restore", "piece_group", "piece_ungroup", "piece_origin"):
             op = {"piece_remove": "remove", "piece_restore": "restore", "piece_group": "group",
                   "piece_ungroup": "ungroup", "piece_origin": "origin"}[what]

@@ -425,6 +425,17 @@ def test_project_commands(server, tmp_path, monkeypatch):
     assert request(server, "POST", "/api/project/selection", {"names": ["origin", "front"]})[0] == 200
     assert server.hub.selected_points == {"origin", "front"}
     assert request(server, "POST", "/api/project/selection", {"names": "origin"})[0] == 400
+    # Groups: put the selected points in one (a new name), rename it, move its points as one, ungroup.
+    status, _, body = request(server, "POST", "/api/project/group", {"names": ["front", "left"]})
+    assert status == 200 and json.loads(body)["group"] == "group 1"
+    assert request(server, "POST", "/api/project/rename_group", {"group": "group 1", "new": "datum"})[0] == 400  # taken
+    assert request(server, "POST", "/api/project/rename_group", {"group": "group 1", "new": "pair"})[0] == 200
+    status, _, body = request(server, "POST", "/api/project/move", {"of": "pair", "offset": [1, 0, 0]})
+    assert status == 400 and b"captured" in body  # nothing captured yet
+    assert request(server, "POST", "/api/project/move", {"names": ["front"], "offset": ["a", 0, 0]})[0] == 400
+    assert request(server, "POST", "/api/project/group", {"names": []})[0] == 400
+    assert request(server, "POST", "/api/project/group", {"of": "pair", "group": ""})[0] == 200
+    request(server, "POST", "/api/project/group", {"names": ["origin", "front", "left"], "group": "datum"})
     assert request(server, "POST", "/api/project/visible", {"name": "front", "visible": False})[0] == 200
     assert request(server, "POST", "/api/project/frame", {"origin": "origin", "x": "front", "xy": "left"})[0] == 200
     state = json.loads(request(server, "GET", "/api/state")[2])["project"]

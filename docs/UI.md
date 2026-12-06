@@ -52,14 +52,28 @@ board screen.
     window is made on its own monitor: one moved between monitors kept the first
     monitor's size, 1920 x 1080 on a 2560 x 1080 screen; fixed.)
   - **Curve radius** (per monitor, kept; 0 = flat): see *Curved monitors* below.
-  - **Print: download:** the files in `output/print` (everything on letter paper, the
-    boards, the loose markers and their sizes, the wand templates, and what was made
-    here), each with what it is.
-  - **Print: make a board:** the reference or target layout with another square size,
-    on letter, A4, tabloid or A3 (refused if it doesn't fit with its scale bars; the
-    largest that fits is named). It has the **same marker IDs** as the printed board of
-    that layout: use one of them at a time and give its square size in the job's
-    settings (reference square). Reference maps assume the printed 30 mm board.
+  - **Board or marker? Reference or target?** (fold-out): a **board** is a chessboard
+    with a marker in each white square (ChArUco): many corners at known spacing, an exact
+    pose from one view, can't flip; a **marker** is one ArUco square (4 corners), cheap
+    and placed anywhere, but one alone can flip. The **reference board** is the origin
+    (the points' frame); the **target board** is the second board (the known point in
+    the accuracy test, one more piece in a map).
+  - **Print: download:** the files in `output/print`, in groups that say what they are:
+    the **preset** prints (as supplied: `print_all_letter.pdf` holds both boards and the
+    loose markers 100-177 only, the boards, the loose markers and their sizes, the wand
+    templates) and **made here** (not in the preset files: the boards and markers made
+    below, and `extra_markers.json`, their sizes).
+  - **Print: make a board:** the reference (7 x 5, IDs 0-16) or target (5 x 4, IDs
+    20-29) board with another square size, or a **new board** of your own **columns x
+    rows** of squares, square size and marker size (default 72 % of the square; half to
+    85 %), on letter, A4, tabloid or A3. A line says its size, its markers and IDs, and
+    whether it fits the paper with its scale bars; too big, it says what fits (the
+    largest square for that grid; with that square, the most columns or rows) and Make
+    is off. A reference or target board has the **same marker IDs** as the printed one:
+    use one of them at a time and give its square size in the job's settings (reference
+    square); reference maps assume the printed 30 mm board. A **new board** gets new IDs
+    (from the same pool as new loose markers, up to 249) and is recorded, so Digitize
+    learns it as a reference piece like the target board.
   - **Print: make loose markers:** sizes (mm, one page or more each), paper. They get
     new IDs after the last one printed (the dictionary ends at 249), and their sizes are
     recorded (`output/print/markers/extra_markers.json`), so reference maps and Digitize

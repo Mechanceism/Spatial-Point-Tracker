@@ -37,7 +37,7 @@ def test_a_board_of_another_size_and_one_too_big_for_the_paper(printdir):
     assert out.name == "reference_20mm_a4.pdf" and out.read_bytes().startswith(b"%PDF")
     assert "same marker IDs" in lines[1] and "IDs 0-16" in lines[0]
     assert any(f["path"] == "custom/reference_20mm_a4.pdf" and "20 mm" in f["about"] for f in prints.list_prints())
-    with pytest.raises(ValueError, match="doesn't fit on letter"):
+    with pytest.raises(ValueError, match="too big for letter paper.*squares up to 32 mm"):
         prints.make_board("reference", 40, "letter")
     assert prints.make_board("reference", 40, "tabloid")[0].exists()  # larger paper
     with pytest.raises(ValueError):
@@ -67,3 +67,36 @@ def test_boards_bend_on_a_curved_monitor():
     bend = scene_bend(make_scene(2560, 1440, 0.233, "measure"), 1800)
     assert [b["board"] for b in bend] == ["reference", "target"] and all(b["level"] == "bad" for b in bend)
     assert all(b["level"] == "ok" for b in scene_bend(make_scene(2560, 1440, 0.233, "measure"), 1e7))
+
+
+def test_a_new_board_of_its_own_grid_gets_new_ids_and_is_a_reference_piece(printdir):
+    out, lines = prints.make_board("new", 25, "letter", columns=6, rows=4)
+    assert out.exists() and "board110" in out.name and "IDs 110-121" in lines[0]  # 12 markers, after 100-109
+    assert prints.next_marker_id() == 122  # the next markers or boards come after it
+    spec = prints.extra_boards()[0]
+    assert (spec.squares_x, spec.squares_y, spec.square_mm, spec.marker_mm) == (6, 4, 25.0, 18.0)
+    cat = refmap.catalog()
+    assert "b:board110" in cat.elements and cat.elements["b:board110"].board["first_id"] == 110
+    assert prints.make_markers([50])[0].name.startswith("markers_122-")  # markers after the board
+    with pytest.raises(ValueError, match="too big for letter paper.*up to 7 columns"):
+        prints.make_board("new", 30, "letter", columns=12, rows=5)
+    with pytest.raises(ValueError, match="marker size"):
+        prints.make_board("new", 30, "letter", columns=4, rows=4, marker_mm=29)
+    with pytest.raises(ValueError, match="IDs left"):
+        prints.make_board("new", 5, "tabloid", columns=40, rows=40)
+    with pytest.raises(ValueError, match="columns and rows"):
+        prints.make_board("new", 30, columns=2, rows=5)
+
+
+def test_a_new_board_is_found_in_a_picture_of_it(printdir):
+    import cv2
+    import numpy as np
+
+    from spt.boards import render_raster
+    from spt.detect import BoardDetector
+
+    prints.make_board("new", 20, "letter", columns=5, rows=4)
+    spec = prints.extra_boards()[0]
+    img = cv2.copyMakeBorder(render_raster(spec, px_per_mm=8), 60, 60, 60, 60, cv2.BORDER_CONSTANT, value=255)
+    det = BoardDetector(spec).detect(img)
+    assert det is not None and len(det) == spec.corner_count

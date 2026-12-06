@@ -237,7 +237,8 @@ function renderScreens(screens, main) {
 function kb(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " kB"; }
 
 function renderPrints() {
-  const groups = { all: "Everything", boards: "Boards", markers: "Loose markers", templates: "Wand templates", custom: "Made here" };
+  const groups = { all: "Preset: all in one file", boards: "Preset boards", markers: "Preset loose markers (IDs 100-177)",
+    templates: "Preset wand templates", custom: "Made here (not in the preset files)" };
   const rows = [];
   for (const [g, title] of Object.entries(groups)) {
     const files = (options.prints || []).filter((f) => f.group === g);
@@ -256,12 +257,61 @@ function renderPrints() {
     $(id).replaceChildren(...(options.papers || []).map((x) => el("option", { value: x }, x)));
     $(id).value = keep;
   }
-  const lay = $("mk-board-layout");
-  const keepLay = lay.value || "reference";
-  lay.replaceChildren(...(options.board_layouts || []).map((x) => el("option", { value: x }, x)));
-  lay.value = keepLay;
+  boardForm();
   $("mk-mk-note").textContent = `New IDs from ${options.next_marker_id} (the last is 249). Their sizes are recorded, `
     + "so Digitize learns them like the printed ones.";
+}
+
+// The make-a-board form: the grid is the board's own unless it is a new board; the size
+// line says how big it is, its markers, and whether it fits the paper (as the server checks).
+const GRIDS = { reference: [7, 5], target: [5, 4] };
+function boardFits(w, h, paper) {
+  const p = ((options && options.paper_mm) || {})[paper];
+  if (!p) return true;
+  const [pw, ph] = [Math.max(...p), Math.min(...p)];  // landscape
+  return 18 + w + 12 + 22 <= pw && 38 + h + 8 + 8 <= ph;
+}
+
+// What does fit (as the server says it): the largest square for this grid; with this
+// square, the most columns at these rows and the most rows at these columns.
+function fitHint(cols, rows, sq, paper, isNew) {
+  let best = 0;
+  for (let x = 5; x <= 200; x += 0.5) if (boardFits(cols * x, rows * x, paper)) best = x;
+  let out = best ? `${cols} x ${rows} fits with squares up to ${best} mm` : `${cols} x ${rows} doesn't fit at any size`;
+  if (isNew) {
+    let c = 0, r = 0;
+    for (let k = 3; k <= 40; k++) { if (boardFits(k * sq, rows * sq, paper)) c = k; if (boardFits(cols * sq, k * sq, paper)) r = k; }
+    const more = [c ? `${c} columns (at ${rows} rows)` : "", r ? `${r} rows (at ${cols} columns)` : ""].filter(Boolean);
+    if (more.length) out += `; with ${sq} mm squares: up to ${more.join(" or ")}`;
+  }
+  return out + "; or larger paper.";
+}
+
+function boardForm() {
+  const lay = $("mk-board-layout").value;
+  const isNew = lay === "new";
+  if (!isNew) [$("mk-board-cols").value, $("mk-board-rows").value] = GRIDS[lay];
+  $("mk-board-cols").disabled = $("mk-board-rows").disabled = $("mk-board-marker").disabled = !isNew;
+  const cols = Number($("mk-board-cols").value), rows = Number($("mk-board-rows").value);
+  const sq = Number($("mk-board-square").value);
+  const marker = isNew ? Number($("mk-board-marker").value) || 0.72 * sq : sq * (lay === "target" ? 0.72 : 22 / 30);
+  if (!isNew) $("mk-board-marker").value = "";
+  $("mk-board-marker").placeholder = isNew ? "72 % of the square" : `${marker.toFixed(1)} (as printed)`;
+  const w = cols * sq, h = rows * sq, n = Math.floor(cols * rows / 2);
+  const fits = cols >= 3 && rows >= 3 && sq > 0 && boardFits(w, h, $("mk-board-paper").value);
+  const first = options ? options.next_marker_id : "?";
+  const ids = isNew ? `IDs ${first}-${first + n - 1}` : lay === "target" ? "IDs 20-29" : "IDs 0-16";
+  const line = $("mk-board-size");
+  line.textContent = `${w.toFixed(0)} x ${h.toFixed(0)} mm, ${n} markers of ${marker.toFixed(1)} mm, ${ids}: `
+    + (fits ? `fits on ${$("mk-board-paper").value}` : `too big for ${$("mk-board-paper").value} paper (with its scale bars). `
+      + fitHint(cols, rows, sq, $("mk-board-paper").value, isNew));
+  line.className = "small " + (fits ? "good" : "bad");
+  $("mk-board").disabled = !fits;
+  $("mk-board-note").textContent = isNew
+    ? "A board of its own: new marker IDs (taken from the same pool as new loose markers, up to 249), recorded so "
+      + "Digitize learns it as a reference piece. The marker sits in its square with a white border (half to 85 % of the square)."
+    : "The same marker IDs as the printed board of that layout: use one of them at a time, and give its square size "
+      + "in the job's settings.";
 }
 
 function wireBoards() {
@@ -269,10 +319,20 @@ function wireBoards() {
     await post("/api/screen/curve", { monitor: Number($("monitor").value), radius_mm: Number($("curve").value) || 0 });
     await loadOptions();
   });
-  $("mk-board-layout").onchange = () => { $("mk-board-square").value = $("mk-board-layout").value === "target" ? 25 : 30; };
+  $("mk-board-layout").onchange = () => {
+    const lay = $("mk-board-layout").value;
+    if (lay !== "new") $("mk-board-square").value = lay === "target" ? 25 : 30;
+    boardForm();
+  };
+  for (const id of ["mk-board-cols", "mk-board-rows", "mk-board-square", "mk-board-marker", "mk-board-paper"]) {
+    $(id).addEventListener("input", boardForm);
+  }
   $("mk-board").onclick = (ev) => busy(ev.target, async () => {
+    const isNew = $("mk-board-layout").value === "new";
     await post("/api/prints/board", { layout: $("mk-board-layout").value, square_mm: Number($("mk-board-square").value),
-      paper: $("mk-board-paper").value });
+      paper: $("mk-board-paper").value,
+      ...(isNew ? { columns: Number($("mk-board-cols").value), rows: Number($("mk-board-rows").value),
+        marker_mm: Number($("mk-board-marker").value) || null } : {}) });
     await loadOptions();
   });
   $("mk-markers").onclick = (ev) => busy(ev.target, async () => {

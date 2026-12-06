@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import cv2
+
 from .boards import DICTIONARY_NAME, BoardSpec, layout_rects
 from .pdf import PdfPage
 
@@ -41,7 +43,8 @@ def board_page(spec: BoardSpec, paper: str = "letter") -> PdfPage:
     page.text(
         LEFT_MM, 18.5,
         f"{spec.squares_x} x {spec.squares_y} squares, square {s:g} mm, marker {spec.marker_mm:g} mm, "
-        f"{DICTIONARY_NAME}, marker IDs {ids[0]}-{ids[-1]}",
+        f"{'DICT_5X5_250' if spec.dictionary == cv2.aruco.DICT_5X5_250 else DICTIONARY_NAME}, "
+        f"marker IDs {ids[0]}-{ids[-1]}",
     )
     page.text(
         LEFT_MM, 24,

@@ -633,6 +633,12 @@ def test_boards_window_downloads_makes_prints_and_knows_a_curved_monitor(server,
     status, _, body = request(server, "POST", "/api/prints/markers", {"sizes": [50], "pages": 1})
     assert status == 200 and json.loads(body)["path"].startswith("custom/markers_")
     assert json.loads(request(server, "GET", "/api/options")[2])["next_marker_id"] > 100
+    status, _, body = request(server, "POST", "/api/prints/board",
+                              {"layout": "new", "square_mm": 25, "columns": 6, "rows": 4, "paper": "letter"})
+    assert status == 200 and json.loads(body)["path"].startswith("custom/board")
+    status, _, body = request(server, "POST", "/api/prints/board",
+                              {"layout": "new", "square_mm": 30, "columns": 12, "rows": 5, "paper": "letter"})
+    assert status == 400 and b"too big for letter" in body
     # A curved monitor: kept per monitor; the boards shown on it say how far they bend.
     assert request(server, "POST", "/api/screen/curve", {"monitor": 3, "radius_mm": 100})[0] == 400
     assert request(server, "POST", "/api/screen/curve", {"monitor": 3, "radius_mm": 1800})[0] == 200

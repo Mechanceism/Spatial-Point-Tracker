@@ -235,6 +235,7 @@ class UIServer:
         return {
             "prints": prints.list_prints(),
             "papers": list(prints.PAPERS),
+            "paper_mm": prints.PAPERS,
             "board_layouts": list(prints.BOARD_LAYOUTS),
             "next_marker_id": prints.next_marker_id(),
             "calibrations": list_calibrations(),
@@ -337,7 +338,8 @@ class UIServer:
             try:
                 if path.endswith("board"):
                     out, lines = prints.make_board(str(body.get("layout")), body.get("square_mm"),
-                                                   str(body.get("paper") or "letter"))
+                                                   str(body.get("paper") or "letter"), body.get("columns"),
+                                                   body.get("rows"), body.get("marker_mm"))
                 else:
                     sizes = body.get("sizes")
                     if not isinstance(sizes, list):

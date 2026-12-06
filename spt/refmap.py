@@ -421,8 +421,10 @@ def loose_sizes() -> dict[int, float]:
 
 def catalog(sizes: dict[int, float] | None = None) -> MarkerMap:
     """Every printed piece, unplaced: the boards and the loose markers."""
+    from .prints import extra_boards
+
     m = MarkerMap("printed")
-    for spec in PRINTED_BOARDS:
+    for spec in (*PRINTED_BOARDS, *extra_boards()):  # and new boards made in the UI (their own IDs)
         m.add_board(spec)
     for mid, size in sorted((loose_sizes() if sizes is None else sizes).items()):
         if mid >= FIRST_LOOSE_ID:

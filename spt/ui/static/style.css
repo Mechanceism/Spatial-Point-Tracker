@@ -213,3 +213,9 @@ svg.eye { width: 16px; height: 16px; display: block; }
 .ctx-menu button.danger:hover { background: #4a2326; }
 #screen-list { width: 100%; border-collapse: collapse; margin: 4px 0; }
 #screen-list td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+#board-help { margin: 8px 0; }
+#board-help summary { cursor: pointer; color: var(--accent); }
+dl.help { margin: 6px 0; font-size: 13px; }
+dl.help dt { font-weight: 600; margin-top: 6px; }
+dl.help dd { margin: 2px 0 0 14px; color: var(--muted); }
+.form-grid .inline input[type=number] { width: 5em; flex: 1; }

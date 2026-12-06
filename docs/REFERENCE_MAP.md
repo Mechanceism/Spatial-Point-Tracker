@@ -20,6 +20,7 @@ board alone, so a project can mix both, as long as the board hasn't moved.
 | target board | 5 x 4 squares, 25 mm | 20-29 |
 | loose markers | 165, 90, 75, 50, 35, 25 mm | 100-177 (sizes from `output/print/markers/loose_markers.json`) |
 | more loose markers (Boards window, *make loose markers*) | chosen | from 178 on (sizes in `extra_markers.json`) |
+| new boards (Boards window, *make a board: new board*) | chosen grid and size | the next free IDs from 178 on (in `extra_markers.json`) |
 
 The wand's markers (60-83) are never part of a map. The board screen's reference board
 uses the **same IDs as the printed one**: hide the board screen while mapping or

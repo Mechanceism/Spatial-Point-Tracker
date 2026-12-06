@@ -446,6 +446,7 @@ function render(s) {
       view.addEventListener("click", (ev) => {
         const hit = pointAt(src.key, img, ev);
         if (hit) { clickPoint(hit, ev, true); return; }
+        if (!(ev.ctrlKey || ev.metaKey || ev.shiftKey) && clearSelection()) return;  // first: deselect
         bigView = bigView === src.key ? null : src.key;
         fitViews();
       });
@@ -1082,6 +1083,30 @@ function clickPoint(name, ev, scroll) {
   }
 }
 
+// A plain click away from the points (a view, the panes, not a control): nothing selected,
+// no current point. Returns whether anything was selected.
+function clearSelection() {
+  const cur = state && state.project && state.project.current;
+  if (!selected.size && !cur) return false;
+  selected.clear();
+  anchor = null;
+  if (cur) post("/api/project/select", { name: null }).catch(() => {});
+  selectionChanged();
+  return true;
+}
+
+function wireClickAway() {
+  document.addEventListener("click", (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;
+    const t = ev.target;
+    if (!(t instanceof Element) || renaming) return;
+    // Controls, rows, menus and windows keep it; the views decide for themselves.
+    if (t.closest("button, input, select, textarea, a, label, summary, tr, .ctx-menu, dialog, .menubar, .view, #move-panel")) return;
+    if (!t.closest("#views, #project-pane, #job-pane, footer, main")) return;
+    clearSelection();
+  });
+}
+
 let sentSelection = "";
 function selectionChanged() {
   tableSig = null;
@@ -1506,6 +1531,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   wirePointMenu();
   wireMove();
   wireSets();
+  wireClickAway();
   wireBoards();
   wireLayout();
   wireProject();

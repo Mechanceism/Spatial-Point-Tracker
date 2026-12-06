@@ -112,7 +112,9 @@ board screen.
   list's **Delete** removes them all (one Undo brings them back). **Right-click a point**
   for its menu: its coordinates (mm, the project's frame), its confidence, **Hide** (the
   eye in the list shows it again) and **Delete** (Undo brings it back). The pointer turns
-  to a hand over a point; a click anywhere else still shows that view alone.
+  to a hand over a point. A plain click away from the points (on a view, or an empty
+  part of the panes) deselects: no point selected or current (yellow); on a view with
+  nothing selected, a click shows that view alone (again: all views).
 - **Groups of points** (for working in one area): select points (Ctrl / Shift click), then
   **Group selected** (the buttons under the list, or right-click one of them): they become
   "group 1" (2, ...), listed together under a heading row. **Double-click the group's

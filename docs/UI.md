@@ -125,10 +125,19 @@ board screen.
   the selection); **ungroup** takes them out (they stay where they are). Each point in a
   group is still edited on its own (rename, type a coordinate, re-capture, delete).
   **move** (on the group's row; or **Move selected** for any selection) moves the points
-  as one piece in the project's frame: turned by an angle about x, y or z through their
-  centre, then shifted by x, y, z mm. Each moved point gets a new capture (its confidence
-  says it was moved by hand); Undo puts them back. Points not captured yet don't move,
-  and the 3-point frame's own points can't be moved (that would move the frame).
+  as one piece, three ways:
+  - **shift / turn:** turned by an angle about x, y or z through their centre, then
+    shifted by x, y, z mm (the project's frame);
+  - **from → to:** shifted so that "from" lands on "to", each a point of the project or
+    a location typed in (e.g. from one of the group's points to where it should be);
+  - **with the wand** (Digitize running): **Grab**, move the wand, and the points follow
+    it on the views; **Drop here** leaves them there, **Cancel** puts them back. *Move
+    with the wand* carries them with the tip, *turn with the wand* turns them with it
+    (about the tip, or about their centre when not moved); either or both.
+
+  Each moved point gets a new capture (its confidence says it was moved by hand); Undo
+  puts them back. Points not captured yet don't move, and the 3-point frame's own points
+  can't be moved (that would move the frame).
 - **Undo / Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z; not while typing in a field): the open
   project's edits, newest first: points added, captured (also by Digitize), removed,
   renamed or typed, imports, groups made / renamed / moved, the 3-point frame, joining or

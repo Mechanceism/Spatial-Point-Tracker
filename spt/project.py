@@ -394,14 +394,7 @@ class Project:
         if axis not in ("x", "y", "z"):
             raise ValueError("turn about x, y or z")
         with self._edit(f"move {', '.join(names[:4])}{', ...' if len(names) > 4 else ''}"):
-            pts = [p for p in (self.point(n) for n in dict.fromkeys(names)) if p.capture is not None]
-            if not pts:
-                raise ValueError("none of these points is captured yet")
-            if self.frame:
-                held = [p.name for p in pts if p.name in self.frame.values()]
-                if held:
-                    raise ValueError(f"{', '.join(held)} define the 3-point frame: moving them moves the frame; "
-                                     "change the frame first")
+            pts = self._movable(names)
             tf = self.transform()
             q = np.array([p.xyz if tf is None else tf[0] @ (p.xyz - tf[1]) for p in pts])
             a = np.radians(float(degrees))
@@ -411,14 +404,56 @@ class Project:
             turn[i, i], turn[i, j], turn[j, i], turn[j, j] = c, -s, s, c
             centre = q.mean(axis=0)
             q = (q - centre) @ turn.T + centre + offset
-            now = time.strftime("%Y-%m-%d %H:%M:%S")
-            for p, new in zip(pts, q):
-                ref = new if tf is None else tf[0].T @ new + tf[1]
-                old = p.capture
-                p.captures.append(Capture(**{**old.to_json(), "xyz": [round(float(v), 4) for v in ref], "time": now,
-                                             "session": "moved", "pending": False}))
-            self.save()
+            self._moved(pts, [new if tf is None else tf[0].T @ new + tf[1] for new in q])
         return [p.name for p in pts]
+
+    def transform_points(self, names: list[str], R: np.ndarray, t: np.ndarray, label: str = "move") -> list[str]:
+        """Move points as one piece in the frame they are measured in (the reference,
+        or the camera): X -> R X + t (e.g. following the wand). Like move_points: new
+        captures, points not captured left out. Returns the names moved."""
+        R, t = np.asarray(R, float), np.asarray(t, float)
+        if R.shape != (3, 3) or t.shape != (3,) or not (np.all(np.isfinite(R)) and np.all(np.isfinite(t))):
+            raise ValueError("the move needs numbers")
+        with self._edit(f"{label} {', '.join(names[:4])}{', ...' if len(names) > 4 else ''}"):
+            pts = self._movable(names)
+            self._moved(pts, [R @ p.xyz + t for p in pts])
+        return [p.name for p in pts]
+
+    def _movable(self, names: list[str]) -> list[Point]:
+        pts = [p for p in (self.point(n) for n in dict.fromkeys(names)) if p.capture is not None]
+        if not pts:
+            raise ValueError("none of these points is captured yet")
+        if self.frame:
+            held = [p.name for p in pts if p.name in self.frame.values()]
+            if held:
+                raise ValueError(f"{', '.join(held)} define the 3-point frame: moving them moves the frame; "
+                                 "change the frame first")
+        return pts
+
+    def _moved(self, pts: list[Point], new_xyz) -> None:
+        """A new capture per point at its new place (measured frame), marked moved."""
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        for p, ref in zip(pts, new_xyz):
+            p.captures.append(Capture(**{**p.capture.to_json(), "xyz": [round(float(v), 4) for v in ref],
+                                         "time": now, "session": "moved", "pending": False}))
+        self.save()
+
+    def place(self, spec) -> np.ndarray:
+        """A place in the project's frame: {"point": name} (where it is) or {"xyz": [x, y, z]}."""
+        if isinstance(spec, dict) and isinstance(spec.get("point"), str):
+            row = next((r for r in self.table() if r["name"] == spec["point"]), None)
+            if row is None:
+                raise ValueError(f"no point {spec['point']}")
+            if row["xyz"] is None:
+                raise ValueError(f"{spec['point']} isn't captured yet")
+            return np.asarray(row["xyz"], float)
+        try:
+            xyz = np.asarray([float(v) for v in spec["xyz"]], float)
+        except (TypeError, ValueError, KeyError):
+            raise ValueError("a place: a point, or x, y, z (mm)") from None
+        if xyz.shape != (3,) or not np.all(np.isfinite(xyz)):
+            raise ValueError("a place: x, y, z (mm)")
+        return xyz
 
     def set_sets(self, names: list[str]) -> None:
         """The board / marker sets in use (the ones included while it is open)."""

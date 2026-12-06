@@ -1012,3 +1012,51 @@ def test_digitize_says_when_a_reference_piece_moved_and_can_change_the_origin(ou
     lines = job.edit_pieces("origin", "g:136+137")
     assert "origin now" in lines[0] and refmap.MarkerMap.load(path).extras["root"] == "g:136+137"
     assert refmap.origin(job.session.ref_map) == "g:136+137"
+
+
+def test_points_move_with_the_wand_turned_moved_or_both(out):
+    from spt.pose import Pose
+    from spt.project import Project
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    project = Project.create("grab", out / "projects")
+    for name, xyz in (("a", [10, 0, 0]), ("b", [20, 0, 0]), ("c", [0, 50, 0])):
+        project.add_point(name)
+        for axis, v in zip("xyz", xyz):
+            project.set_coordinate(name, axis, v)
+    hub.project = project
+    job = DigitizeJob({"probe": str(probe_file)})
+    job.start(hub)
+    job.session.tip_offset = np.zeros(3)
+    job.ref_s = Pose(np.eye(3), np.zeros(3))
+    job.probe_s = Pose(np.eye(3), np.array([15.0, 0, 0]))  # the tip at (15, 0, 0)
+    with pytest.raises(ValueError, match="tick at least one"):
+        job.grab("start", ["a", "b"], rotate=False, translate=False)
+    job.grab("start", ["a", "b"])
+    turn = np.array([[0.0, -1, 0], [1, 0, 0], [0, 0, 1]])  # 90 degrees about z
+    job.probe_s = Pose(turn, np.array([15.0, 0, 5]))  # turned 90 about z at the tip, lifted 5
+    R, t = job._grab_motion()
+    assert np.allclose(R @ np.array([10.0, 0, 0]) + t, [15, -5, 5])  # turned about the tip, carried with it
+    job.grab("drop")
+    rows = {r["name"]: r["xyz"] for r in project.table()}
+    assert np.allclose(rows["a"], [15, -5, 5]) and np.allclose(rows["b"], [15, 5, 5]) and rows["c"] == [0, 50, 0]
+    project.undo()
+    assert np.allclose({r["name"]: r["xyz"] for r in project.table()}["a"], [10, 0, 0])
+    # Turn only: about the points' centre (15, 0, 0), wherever the tip goes.
+    job.probe_s = Pose(np.eye(3), np.array([0.0, 0, 0]))
+    job.grab("start", ["a", "b"], rotate=True, translate=False)
+    job.probe_s = Pose(turn, np.array([100.0, 100, 0]))
+    R, t = job._grab_motion()
+    assert np.allclose(R @ np.array([10.0, 0, 0]) + t, [15, -5, 0])
+    # Move only: the tip's shift, the wand's turn ignored.
+    job.grab("cancel")
+    job.probe_s = Pose(np.eye(3), np.array([0.0, 0, 0]))
+    job.grab("start", ["c"], rotate=False, translate=True)
+    job.probe_s = Pose(turn, np.array([1.0, 2, 3]))
+    R, t = job._grab_motion()
+    assert np.allclose(R @ np.array([0.0, 50, 0]) + t, [1, 52, 3])
+    assert "c" in job.state()["numbers"]["moving with the wand"]
+    job.grab("cancel")
+    assert job.grabbed is None and project.table()[2]["xyz"] == [0, 50, 0]

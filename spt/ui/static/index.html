@@ -142,14 +142,41 @@
       </div>
       <div id="move-panel" hidden>
         <div class="mv-title"><b id="move-what"></b><button id="move-close" class="row-x" aria-label="close">&#10005;</button></div>
-        <div class="mv-row">shift
-          <label>x <input id="mv-x" type="number" step="any" value="0"></label>
-          <label>y <input id="mv-y" type="number" step="any" value="0"></label>
-          <label>z <input id="mv-z" type="number" step="any" value="0"></label> mm</div>
-        <div class="mv-row">turn <input id="mv-deg" type="number" step="any" value="0"> &deg; about
-          <select id="mv-axis"><option>x</option><option>y</option><option selected>z</option></select>
-          <span class="muted small">(through their centre; turned first, then shifted)</span></div>
-        <div class="buttons"><button id="mv-apply">Move</button></div>
+        <div class="mv-modes" role="radiogroup" aria-label="how to move">
+          <label><input type="radio" name="mv-mode" value="shift" checked> shift / turn</label>
+          <label><input type="radio" name="mv-mode" value="fromto"> from &rarr; to</label>
+          <label><input type="radio" name="mv-mode" value="wand"> with the wand</label>
+        </div>
+        <div class="mv-sec" data-mode="shift">
+          <div class="mv-row">shift
+            <label>x <input id="mv-x" type="number" step="any" value="0"></label>
+            <label>y <input id="mv-y" type="number" step="any" value="0"></label>
+            <label>z <input id="mv-z" type="number" step="any" value="0"></label> mm</div>
+          <div class="mv-row">turn <input id="mv-deg" type="number" step="any" value="0"> &deg; about
+            <select id="mv-axis"><option>x</option><option>y</option><option selected>z</option></select>
+            <span class="muted small">(through their centre; turned first, then shifted)</span></div>
+          <div class="buttons"><button id="mv-apply">Move</button></div>
+        </div>
+        <div class="mv-sec" data-mode="fromto" hidden>
+          <div class="mv-row"><span class="mv-lbl">from</span> <select id="mv-from"></select>
+            <span class="mv-xyz" id="mv-from-xyz"><input type="number" step="any" value="0" aria-label="from x"><input type="number"
+              step="any" value="0" aria-label="from y"><input type="number" step="any" value="0" aria-label="from z"> mm</span></div>
+          <div class="mv-row"><span class="mv-lbl">to</span> <select id="mv-to"></select>
+            <span class="mv-xyz" id="mv-to-xyz"><input type="number" step="any" value="0" aria-label="to x"><input type="number"
+              step="any" value="0" aria-label="to y"><input type="number" step="any" value="0" aria-label="to z"> mm</span></div>
+          <div class="buttons"><button id="mv-fromto">Move</button></div>
+          <div class="muted small">Shifted (not turned) so that "from" lands on "to": e.g. from one of them to where
+            it should be.</div>
+        </div>
+        <div class="mv-sec" data-mode="wand" hidden>
+          <div class="mv-row"><label><input type="checkbox" id="mv-w-turn" checked> turn with the wand</label>
+            <label><input type="checkbox" id="mv-w-move" checked> move with the wand</label></div>
+          <div class="buttons"><button id="mv-grab">Grab</button><button id="mv-drop" disabled>Drop here</button>
+            <button id="mv-cancel" disabled>Cancel</button></div>
+          <div class="muted small">Digitize running: Grab, then move the wand; the points follow it on the views
+            (moved: carried by the tip; turned: about the tip, or about their centre when not moved). Drop leaves
+            them there.</div>
+        </div>
         <div class="muted small">In the project's frame. Each moved point gets a new capture; Undo brings them back.
           Points not captured yet stay where they are.</div>
       </div>

@@ -259,3 +259,7 @@ dl.help dd { margin: 2px 0 0 14px; color: var(--muted); }
 .form-grid .inline.size-trio input[type=number] { width: 6.5em; min-width: 6.5em; flex: 0 0 6.5em; }
 button.fold { background: none; border: none; color: var(--text); padding: 0 6px 0 0; font-size: 16px; line-height: 1; width: 1.2em; cursor: pointer; }
 button.fold:hover { color: var(--text); }
+#move-panel .mv-modes { display: flex; gap: 12px; margin: 2px 0 6px; }
+#move-panel .mv-lbl { display: inline-block; width: 3em; }
+#move-panel .mv-xyz input { width: 5em; margin-right: 3px; }
+#move-panel .mv-xyz[hidden] { display: none; }

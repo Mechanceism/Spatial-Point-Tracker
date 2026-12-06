@@ -641,12 +641,30 @@ class UIServer:
                 group = body.get("group")
                 group = p.new_group_name() if group is None else str(group)
                 return {"group": p.set_group(names, group)}
+            if body.get("from") is not None or body.get("to") is not None:  # from a point / place to another
+                a, b = p.place(body.get("from")), p.place(body.get("to"))
+                return {"moved": p.move_points(names, (b - a).tolist())}
             try:
                 offset = [float(v or 0) for v in body.get("offset") or (0, 0, 0)]
                 degrees = float(body.get("degrees") or 0)
             except (TypeError, ValueError):
                 raise ApiError(400, "type numbers for the move") from None
             return {"moved": p.move_points(names, offset, str(body.get("axis") or "z"), degrees)}
+        if what == "grab":  # move points with the wand (Digitize): start, drop, cancel
+            job = hub.job
+            if job is None or not hasattr(job, "grab") or getattr(job, "project", None) is not p:
+                raise ApiError(400, "start Digitize: the points follow the wand while it runs")
+            op = str(body.get("op") or "")
+            names = body.get("names")
+            if body.get("of"):
+                names = [x.name for x in p.points if x.group == _text_arg(body, "of")]
+            if op == "start" and (not isinstance(names, list) or not names
+                                  or not all(isinstance(n, str) for n in names)):
+                raise ApiError(400, "names: the points (select them first)")
+            lines = job.grab(op, names, bool(body.get("rotate", True)), bool(body.get("translate", True)))
+            for ln in lines:
+                hub.log(f"digitize: {ln}")
+            return {"lines": lines}
         if what == "rename_group":
             p.rename_group(_text_arg(body, "group"), _text_arg(body, "new"))
             return {}

@@ -234,6 +234,16 @@ def test_groups_of_points_are_listed_together_renamed_and_moved_as_one(tmp_path)
         p.move_points(["o", "a"], (1, 0, 0))
     p.undo()  # the move
     assert {r["name"]: r for r in p.table()}["a"]["xyz"] == pytest.approx([100, 0, 0], abs=1e-3)
+    # From a point to a place (or another point): shifted by the difference, in the project's frame.
+    off = p.place({"xyz": [100, 50, 0]}) - p.place({"point": "a"})
+    p.move_points(["a", "c"], off.tolist())
+    rows = {r["name"]: r for r in p.table()}
+    assert rows["a"]["xyz"] == pytest.approx([100, 50, 0], abs=1e-3) and rows["c"]["xyz"] == pytest.approx([120, 50, 0], abs=1e-3)
+    with pytest.raises(ValueError, match="isn't captured"):
+        p.place({"point": "d"})
+    with pytest.raises(ValueError, match="x, y, z"):
+        p.place({"xyz": [1, 2]})
+    p.undo()
     p.set_group(["a", "c", "d"], "")  # ungroup
     assert {q.name: q.group for q in Project.load(p.folder).points if q.group} == {"b": "other"}
     p.undo()

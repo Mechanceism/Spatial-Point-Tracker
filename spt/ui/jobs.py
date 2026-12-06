@@ -660,6 +660,8 @@ class DigitizeJob(Job):
         self.moved_warned: set[str] = set()
         self.moved_mm: dict[str, float | None] = {}
         self.moved_text = ""
+        # Points moved with the wand: {"names", "rotate", "translate", "R0", "tip0", "centre"} while grabbed.
+        self.grabbed: dict | None = None
         self.small = None  # the latest picture, small (to check the camera stayed put)
         self.wait_since = None  # (small picture, board pose) when the first waiting point was taken
         self.base = f"camera: {self.src.label}" if self.camera_frame else "reference"
@@ -873,6 +875,10 @@ class DigitizeJob(Job):
         points = self.project.overlay_points() if self.project is not None else None
         waiting = self.project.waiting_points() if self.project is not None else []
         with self.lock:
+            motion = self._grab_motion() if self.grabbed is not None and points else None
+            if motion is not None:  # grabbed points drawn where they would go
+                held = set(self.grabbed["names"])
+                points = [(n, motion[0] @ xyz + motion[1] if n in held else xyz, cur) for n, xyz, cur in points]
             drawn = digitize.draw(view, self.session, self.step, scale, points=points,
                                   show_points=overlay.get("points", True), show_tip=overlay.get("tip", True),
                                   ref_pose=self.ref_s, probe_pose=self.probe_s, style=overlay,
@@ -947,6 +953,9 @@ class DigitizeJob(Job):
                 numbers[p.name] = (f"x {p.xyz[0]:.1f}  y {p.xyz[1]:.1f}  z {p.xyz[2]:.1f}  (spread {p.spread:.2f})"
                                    + (f"  err xy {np.linalg.norm(p.error[:2]):.2f} z {p.error[2]:+.2f}"
                                       if p.error is not None else ""))
+        if self.grabbed is not None:
+            numbers["moving with the wand"] = ", ".join(self.grabbed["names"][:8]) + (
+                ", ..." if len(self.grabbed["names"]) > 8 else "")
         auto = self.session.auto_capture
         actions = [self.actions[0], {"name": "auto", "label": f"Auto-capture: {'on' if auto else 'off'}",
                                      "pressed": auto}, self.actions[1]]
@@ -960,6 +969,69 @@ class DigitizeJob(Job):
                         {"name": "discard", "label": f"Discard {n_wait} waiting"}]
         return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers, "done": False,
                 "actions": actions}
+
+    # -- moving points with the wand ---------------------------------------------------------------
+    def _wand(self):
+        """The wand now (steadied) in the frame the points are measured in: (R, tip) or None."""
+        if self.probe_s is None:
+            return None
+        if self.camera_frame:
+            pose = self.probe_s
+        elif self.ref_s is None:
+            return None
+        else:
+            pose = relative_pose(self.ref_s, self.probe_s)
+        return pose.R, pose.apply(self.session.tip_offset)
+
+    def _grab_motion(self):
+        """The grabbed points' move since the grab (X -> R X + t), from the wand now; None
+        when the wand (or the board) isn't seen."""
+        g, now = self.grabbed, self._wand()
+        if g is None or now is None:
+            return None
+        R1, tip1 = now
+        Rd = R1 @ g["R0"].T if g["rotate"] else np.eye(3)
+        if g["translate"]:  # carried by the tip (and turned about it)
+            return Rd, tip1 - Rd @ g["tip0"]
+        return Rd, g["centre"] - Rd @ g["centre"]  # turned in place, about the points' centre
+
+    def grab(self, op: str, names: list[str] | None = None, rotate: bool = True, translate: bool = True) -> list[str]:
+        """start: the points follow the wand (drawn where they would go); drop: they stay
+        there (new captures, Undo brings them back); cancel: they don't move."""
+        if self.project is None:
+            raise ValueError("no project open")
+        with self.lock:
+            if op == "start":
+                if not (rotate or translate):
+                    raise ValueError("turn, move or both: tick at least one")
+                now = self._wand()
+                if now is None:
+                    raise ValueError("show the wand" + ("" if self.camera_frame else " and the reference") +
+                                     " first: the points follow it from where it is when grabbed")
+                pts = [p for p in self.project.points if p.name in set(names or []) and p.xyz is not None]
+                if not pts:
+                    raise ValueError("none of these points is captured yet")
+                self.grabbed = {"names": [p.name for p in pts], "rotate": rotate, "translate": translate,
+                                "R0": now[0], "tip0": now[1], "centre": np.mean([p.xyz for p in pts], axis=0)}
+                how = " and ".join(w for w, on in (("turn", rotate), ("move", translate)) if on)
+                text = f"{len(pts)} point(s) follow the wand ({how}): Drop to leave them there, Cancel to put them back"
+            elif op == "drop":
+                if self.grabbed is None:
+                    raise ValueError("nothing grabbed")
+                motion = self._grab_motion()
+                if motion is None:
+                    raise ValueError("the wand isn't seen: drop when it (and the reference) is in view")
+                names = self.grabbed["names"]
+                self.grabbed = None
+                moved = self.project.transform_points(names, *motion, label="move with the wand")
+                text = f"moved {', '.join(moved[:6])}{', ...' if len(moved) > 6 else ''} with the wand"
+            elif op == "cancel":
+                self.grabbed = None
+                text = "the points stay where they were"
+            else:
+                raise ValueError("grab: start, drop or cancel")
+            self._say(text, 4.0)
+        return [text]
 
     def add_here(self) -> list[str]:
         """Add a new point where the wand's tip is now (no holding still needed). In a

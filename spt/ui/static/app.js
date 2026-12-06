@@ -1189,8 +1189,37 @@ function openMove(target) {
   moveTarget = target;
   $("move-what").textContent = moveTitle();
   $("move-panel").hidden = false;
+  fillPlaces();
 }
-function closeMove() { moveTarget = null; $("move-panel").hidden = true; }
+
+// From / to: a point of the project, or a location typed in.
+function fillPlaces() {
+  const pts = ((state && state.project && state.project.points) || []).filter((x) => x.xyz);
+  for (const id of ["mv-from", "mv-to"]) {
+    const sel = $(id), keep = sel.value;
+    sel.replaceChildren(el("option", { value: "" }, "a location (x, y, z)"),
+      ...pts.map((x) => el("option", { value: x.name }, `point ${x.name}`)));
+    if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+    $(id + "-xyz").hidden = !!sel.value;
+  }
+}
+function placeOf(id) {
+  if ($(id).value) return { point: $(id).value };
+  return { xyz: [...$(id + "-xyz").querySelectorAll("input")].map((i) => Number(i.value || 0)) };
+}
+function moveBody() {
+  return moveTarget.of ? { of: moveTarget.of } : { names: [...selected] };
+}
+function grabState(on) {
+  $("mv-grab").disabled = on;
+  $("mv-drop").disabled = $("mv-cancel").disabled = !on;
+}
+function closeMove() {
+  if (!$("mv-cancel").disabled) post("/api/project/grab", { op: "cancel" }).catch(() => {});
+  grabState(false);
+  moveTarget = null;
+  $("move-panel").hidden = true;
+}
 
 function groupSelected() {
   const names = [...selected];
@@ -1217,6 +1246,29 @@ function wireMove() {
       const r = await post("/api/project/move", body);
       log(`moved ${r.moved.length} point${r.moved.length === 1 ? "" : "s"}: ${r.moved.slice(0, 6).join(", ")}${r.moved.length > 6 ? ", ..." : ""}`);
     });
+  });
+  for (const r of document.querySelectorAll('input[name="mv-mode"]')) {
+    r.addEventListener("change", () => {
+      for (const sec of document.querySelectorAll("#move-panel .mv-sec")) sec.hidden = sec.dataset.mode !== r.value;
+    });
+  }
+  for (const id of ["mv-from", "mv-to"]) $(id).addEventListener("change", () => { $(id + "-xyz").hidden = !!$(id).value; });
+  const moved = (r) => log(`moved ${r.moved.length} point${r.moved.length === 1 ? "" : "s"}: `
+    + `${r.moved.slice(0, 6).join(", ")}${r.moved.length > 6 ? ", ..." : ""}`);
+  $("mv-fromto").addEventListener("click", (ev) => {
+    if (!moveTarget) return;
+    busy(ev.target, async () => moved(await post("/api/project/move", { ...moveBody(), from: placeOf("mv-from"), to: placeOf("mv-to") })));
+  });
+  $("mv-grab").addEventListener("click", () => {
+    if (!moveTarget) return;
+    post("/api/project/grab", { op: "start", ...moveBody(), rotate: $("mv-w-turn").checked, translate: $("mv-w-move").checked })
+      .then(() => grabState(true)).catch(() => {});
+  });
+  $("mv-drop").addEventListener("click", () => {
+    post("/api/project/grab", { op: "drop" }).then(() => grabState(false)).catch(() => {});  // not seen: still grabbed
+  });
+  $("mv-cancel").addEventListener("click", () => {
+    post("/api/project/grab", { op: "cancel" }).catch(() => {}).finally(() => grabState(false));
   });
   $("point-group").onclick = (ev) => busy(ev.target, groupSelected);
   $("point-move").onclick = () => openMove({ selected: true });

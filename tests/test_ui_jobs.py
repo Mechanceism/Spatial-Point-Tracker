@@ -841,6 +841,9 @@ def test_digitize_learns_a_board_placed_while_measuring_and_measures_from_it(out
     assert project.ref_map == maps[0].name  # the project remembers its reference
     pieces = job.reference_pieces()
     assert [x["name"] for x in pieces["pieces"]] == ["reference board", "target board"] and pieces["live"]
+    before = maps[0].read_bytes()
+    lines = job.finish(False)  # Stop: the map is left as learned
+    assert any("kept as learned" in ln for ln in lines) and maps[0].read_bytes() == before
     lines = job.finish(True)
     assert any(ln.startswith("Reference map") for ln in lines)  # bundle-adjusted at Finish
     job.remove_piece("b:target")  # taken out while measuring: saved, and not learned again in place

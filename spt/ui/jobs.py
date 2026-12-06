@@ -1087,8 +1087,11 @@ class DigitizeJob(Job):
         with self.lock:
             digitize.save_points(self.session, self.points_csv, self.frames_csv)
             lines = digitize.summary_lines(self.session, self.points_csv, self.frames_csv)
-            if self.learned and self.map_file is not None:
-                # Measure the grown map properly: a bundle adjustment of the views kept.
+            if self.learned and self.map_file is not None and not save:
+                lines.append(f"reference map {self.map_file.name} kept as learned (Stop: not adjusted; "
+                             "Finish adjusts it from the views kept)")
+            elif self.learned and self.map_file is not None:
+                # Finish: measure the grown map properly, a bundle adjustment of the views kept.
                 try:
                     lines += [""] + refmap.build_map(self.learner, self.map_file, self.src.label)
                 except ValueError as e:

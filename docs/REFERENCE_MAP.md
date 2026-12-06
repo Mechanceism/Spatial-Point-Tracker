@@ -95,7 +95,8 @@ switches it while running), a printed piece seen together with the reference joi
 The grown reference is saved as a reference map at once (the map you started from, or
 a new one, `<project> <time>.refmap.json`), and the captures from then on name it. At
 Finish it is measured properly (the bundle adjustment of the views kept) and the report
-is in the summary. A piece learned from a single camera position is less accurate than
+is in the summary; **Stop** leaves it as learned (not adjusted), e.g. to quit without
+changing the map. A piece learned from a single camera position is less accurate than
 one mapped from several angles, mostly in depth; for the best accuracy, map from a few
 angles (Map reference, *add to* that map).
 

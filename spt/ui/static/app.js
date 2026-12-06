@@ -505,7 +505,10 @@ function render(s) {
   $("save-btn").classList.toggle("ready", !!(job && job.done));
   $("stop-btn").disabled = !job || !job.can_stop;
   $("save-btn").textContent = job && job.can_stop ? `${job.save_label || "Save"} ${job.title}` : "Save";
-  $("save-btn").title = job && job.save_label === "Finish" ? "end the session (its points are already saved)" : "";
+  $("save-btn").title = job && job.save_label === "Finish"
+    ? "end the session (its points are already saved); pieces learned: the reference map is adjusted from the views kept" : "";
+  $("stop-btn").title = job && job.save_label === "Finish"
+    ? "end the session (its points are already saved); the reference map is left as learned (not adjusted)" : "";
   $("stop-btn").textContent = job && job.can_stop ? `Stop ${job.title}` : "Stop";
 
   // The job's own buttons (e.g. Undo last point), only while it runs.

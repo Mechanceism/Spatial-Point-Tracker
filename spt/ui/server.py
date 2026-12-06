@@ -110,6 +110,8 @@ class UIServer:
                 self.hub.project = Project.load(self.projects_root / last)
             except Exception as e:  # noqa: BLE001 - a damaged file: start without it
                 self.hub.log(f"project {last}: {e}")
+            else:
+                self._use_project_sets()
 
     @property
     def projects_root(self) -> Path:
@@ -240,11 +242,43 @@ class UIServer:
             raise ApiError(400, str(e)) from e
         if what != "leave":
             lines += self._map_holds(name)
-            if hub.job is not None and hub.job.name in ("digitize", "map-reference"):
-                lines.append("the running job knows the sets it started with: Stop and Start it to use this one")
+        lines += self._job_note()
         for ln in lines:
             hub.log(f"sets: {ln}")
+        self._remember_sets()
         return {"name": name, "lines": lines}
+
+    def _job_note(self) -> list[str]:
+        job = self.hub.job
+        if job is not None and job.name in ("digitize", "map-reference"):
+            return ["the running job keeps the sets it started with (included or left out since): "
+                    "Stop and Start it to use the change"]
+        return []
+
+    def _remember_sets(self) -> None:
+        """The open project keeps the sets included now (they are included when it opens)."""
+        from .. import prints
+
+        p = self.hub.project
+        if p is not None:  # a set of its own whose file is missing stays listed (imported again: used again)
+            gone = [n for n in p.sets if not prints.has_set(n)]
+            p.set_sets(prints.included_sets() + gone)
+
+    def _use_project_sets(self) -> None:
+        """A project opened: its sets included, the others left out."""
+        from .. import prints
+
+        p = self.hub.project
+        before = prints.included_sets()
+        lines = prints.use_sets(p.sets)
+        for ln in lines:
+            self.hub.log(f"sets ({p.name}): {ln}")
+        if prints.included_sets() != before:
+            for ln in self._job_note():
+                self.hub.log(f"sets: {ln}")
+        missing = [n for n in p.sets if n not in prints.included_sets()]
+        if missing:
+            self.hub.log(f"sets ({p.name}): not in use: {', '.join(missing)} (File, Import set brings a set back)")
 
     def _map_holds(self, name: str) -> list[str]:
         """A warning if the open project's map has pieces with a set's IDs already
@@ -413,6 +447,7 @@ class UIServer:
                 raise ApiError(400, str(e)) from e
             for ln in lines:
                 hub.log(f"print: {ln}")
+            self._remember_sets()  # a new board / markers: a set, included
             return {"path": out.relative_to(prints.print_root()).as_posix(), "lines": lines}
         if path in ("/api/sets/include", "/api/sets/leave", "/api/sets/import", "/api/sets/renumber"):
             return self._set_command(path.rsplit("/", 1)[1], body)
@@ -534,6 +569,7 @@ class UIServer:
             hub.project = p
             self.settings.project_opened(p.name)
             hub.log(f"project {p.name}: created ({p.folder})")
+            self._remember_sets()  # the sets included now are its sets
             return {}
         if what == "open":
             name = _text_arg(body, "name")
@@ -542,6 +578,7 @@ class UIServer:
             hub.project = Project.load(self.projects_root / name)
             self.settings.project_opened(name)
             hub.log(f"project {name}: opened")
+            self._use_project_sets()
             return {}
         if what == "close":
             hub.project = None

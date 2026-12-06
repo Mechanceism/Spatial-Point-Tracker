@@ -145,6 +145,7 @@ class Project:
         self.frame: dict | None = None  # {"origin": name, "x": name, "xy": name}; None = reference board
         self.current: str | None = None  # the point to capture next
         self.ref_map: str | None = None  # the reference map the project measures from (file name)
+        self.sets: list[str] = []  # the board / marker sets it uses (prints.py): included when it opens
         self.lock = threading.RLock()
         # Undo / Redo (Edit menu): each entry is an edit of the point list (the state
         # before it) or a change of the reference pieces (the change, undone by its
@@ -177,13 +178,14 @@ class Project:
         p.frame = d.get("frame")
         p.current = d.get("current")
         p.ref_map = d.get("ref_map")
+        p.sets = [str(x) for x in d.get("sets") or []]
         return p
 
     def save(self) -> None:
         with self.lock:
             self.folder.mkdir(parents=True, exist_ok=True)
             data = {"format": FORMAT, "name": self.name, "units": "mm",
-                    "frame": self.frame, "current": self.current, "ref_map": self.ref_map,
+                    "frame": self.frame, "current": self.current, "ref_map": self.ref_map, "sets": self.sets,
                     "points": [p.to_json() for p in self.points]}
             tmp = self.file.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
@@ -417,6 +419,13 @@ class Project:
                                              "session": "moved", "pending": False}))
             self.save()
         return [p.name for p in pts]
+
+    def set_sets(self, names: list[str]) -> None:
+        """The board / marker sets in use (the ones included while it is open)."""
+        with self.lock:
+            if list(names) != self.sets:
+                self.sets = list(names)
+                self.save()
 
     def set_hidden(self, name: str, hidden: bool) -> None:
         """Show or hide a point in the camera views' overlay."""

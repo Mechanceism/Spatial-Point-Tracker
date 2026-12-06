@@ -673,6 +673,19 @@ def test_boards_window_downloads_makes_prints_and_knows_a_curved_monitor(server,
     assert request(server, "POST", "/api/sets/import", {"text": "{}"})[0] == 400
     status, _, body = request(server, "POST", "/api/sets/renumber", {"name": name})
     assert status == 200 and json.loads(body)["name"] != name
+    # A project keeps the sets included while it is open; opening it includes them (the others left out).
+    monkeypatch.setattr(paths, "PROJECTS", tmp_path / "projects")
+    request(server, "POST", "/api/project/new", {"name": "A"})
+    mine = sorted(x["name"] for x in json.loads(request(server, "GET", "/api/options")[2])["sets"] if x["included"])
+    assert sorted(server.hub.project.sets) == mine and len(mine) == 3
+    request(server, "POST", "/api/project/new", {"name": "B"})
+    for n in mine:
+        request(server, "POST", "/api/sets/leave", {"name": n})
+    assert server.hub.project.sets == []
+    request(server, "POST", "/api/project/open", {"name": "A"})
+    assert sorted(prints.included_sets()) == mine
+    request(server, "POST", "/api/project/open", {"name": "B"})
+    assert prints.included_sets() == []
     # A curved monitor: kept per monitor; the boards shown on it say how far they bend.
     assert request(server, "POST", "/api/screen/curve", {"monitor": 3, "radius_mm": 100})[0] == 400
     assert request(server, "POST", "/api/screen/curve", {"monitor": 3, "radius_mm": 1800})[0] == 200

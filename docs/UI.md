@@ -69,7 +69,9 @@ board screen.
     sets, listed above it).
   - **Your boards and markers (sets):** each new board or marker sheet made here is a
     set (its PDF and `.set.json`, both to download). Digitize and reference maps use a
-    set only while it is **included**; none is when SPT starts. **include** / **leave
+    set only while it is **included**; none is when SPT starts, except the open
+    project's: **a project keeps the sets included while it is open** and opening it
+    includes exactly those. **include** / **leave
     out** on its row, or pick a recent one (the list, or **File, Include a set**).
     Two sets with the same IDs can't be included together (an error names the IDs).
     **renumber** makes a set again on IDs free now (print it again). **Import set...**

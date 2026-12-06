@@ -32,7 +32,15 @@ are never included together (refused, naming the IDs), since a camera can't tell
 prints apart. **Renumber** makes a set again on IDs free now (a new PDF to print). A set's
 JSON kept elsewhere comes back with File, Import board / marker set. Including a set
 warns if the project's map has markers with its IDs at another size (learned from
-another print). A job running when a set is included uses it from its next start.
+another print). A job running when a set is included or left out keeps the sets it
+started with: Stop and Start it to use the change.
+
+**A project keeps its sets.** The sets included while a project is open are its sets
+(`sets` in project.json); opening the project (or SPT starting with it) includes exactly
+those and leaves the others out, so each project measures with its own prints even
+when two projects' sets share IDs. A new project starts with the sets included at the
+time. A project's set whose file is gone stays listed (the log says so) until it is
+imported again.
 
 The wand's markers (60-83) are never part of a map. The board screen's reference board
 uses the **same IDs as the printed one**: hide the board screen while mapping or

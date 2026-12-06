@@ -208,6 +208,13 @@ def _set_path(name: str) -> Path:
     return custom_dir() / (name + SET_SUFFIX)
 
 
+def has_set(name: str) -> bool:
+    try:
+        return _set_path(name).is_file()
+    except ValueError:
+        return False
+
+
 def load_set(name: str) -> dict:
     path = _set_path(name)
     if not path.is_file():
@@ -325,6 +332,22 @@ def leave_out(name: str) -> list[str]:
         return [f"set {name} isn't included"]
     _included.remove(name)
     return [f"set {name} left out: its IDs are free for other sets"]
+
+
+def use_sets(names: list[str]) -> list[str]:
+    """Exactly these sets included (a project opened: its sets), the others left out.
+    A set missing, or clashing with one before it, stays out and is said."""
+    lines = []
+    for n in [x for x in included_sets() if x not in names]:
+        lines += leave_out(n)
+    for n in names:
+        if n in _included:
+            continue
+        try:
+            lines += include(n)
+        except ValueError as e:
+            lines.append(f"error: {e}")
+    return lines
 
 
 def import_set(text: str, filename: str = "") -> tuple[str, list[str]]:

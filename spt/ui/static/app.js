@@ -1076,6 +1076,10 @@ function clickPoint(name, ev, scroll) {
     anchor = name;
     post("/api/project/select", { name }).catch(() => {});
   }
+  if (scroll) {
+    const pt = ((state && state.project && state.project.points) || []).find((x) => x.name === name);
+    if (pt && pt.group && isFolded("points", pt.group)) setFolded("points", pt.group, false);
+  }
   selectionChanged();
   if (scroll) {
     const row = document.querySelector(`#points tr[data-name="${CSS.escape(name)}"]`);
@@ -1140,7 +1144,7 @@ function groupRow(name, points) {
     post("/api/project/group", { of: name, group: "" }).catch(() => {});
   });
   const tr = el("tr", { class: "group" + (all ? " sel" : ""), title: "click to select this group's points" },
-    el("td", { colspan: "8" }, nameEl,
+    el("td", { colspan: "8" }, foldArrow("points", name), nameEl,
       el("span", { class: "g-count" }, `${members.length} point${members.length === 1 ? "" : "s"}`),
       el("span", { class: "g-acts" }, move, ungroup)));
   tr.addEventListener("click", (ev) => {
@@ -1150,6 +1154,29 @@ function groupRow(name, points) {
     selectionChanged();
   });
   return tr;
+}
+
+// Groups folded shut (the arrow on a group's row), kept in the browser per project.
+const FOLD_KEY = "spt-folded";
+function folded() {
+  try { return new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || "[]")); } catch (e) { return new Set(); }
+}
+function foldKey(kind, name) { return `${(state && state.project && state.project.name) || ""}|${kind}|${name}`; }
+function isFolded(kind, name) { return folded().has(foldKey(kind, name)); }
+function setFolded(kind, name, shut) {
+  const f = folded();
+  if (shut) f.add(foldKey(kind, name)); else f.delete(foldKey(kind, name));
+  localStorage.setItem(FOLD_KEY, JSON.stringify([...f]));
+  tableSig = null;
+  piecesSig = null;
+  if (state) renderProject(state.project);
+}
+function foldArrow(kind, name) {
+  const shut = isFolded(kind, name);
+  const b = el("button", { class: "fold bare", "aria-expanded": String(!shut),
+    title: shut ? "show the group's items" : "hide the group's items" }, shut ? "▸" : "▾");
+  b.addEventListener("click", (ev) => { ev.stopPropagation(); setFolded(kind, name, !shut); });
+  return b;
 }
 
 let moveTarget = null; // { of: group } or { selected: true }
@@ -1293,7 +1320,7 @@ function renderProject(p) {
   if (moveTarget && moveTarget.of && !p.points.some((x) => x.group === moveTarget.of)) closeMove();
   else if (moveTarget && !moveTarget.of) $("move-what").textContent = moveTitle();
   renderPieces(p.reference);
-  const tsig = JSON.stringify([p.points, p.current, allOn, [...selected]]);
+  const tsig = JSON.stringify([p.points, p.current, allOn, [...selected], [...folded()]]);
   if (tsig === tableSig) return;
   tableSig = tsig;
   const body = $("points").querySelector("tbody");
@@ -1304,6 +1331,7 @@ function renderProject(p) {
       group = pt.group || "";
       rows.push(groupRow(group, p.points));
     }
+    if (group && isFolded("points", group)) continue;
     const waiting = !pt.xyz && pt.waiting_xyz;
     const xyz = pt.xyz || pt.waiting_xyz || [null, null, null];
     const nameCell = el("td", { class: "name-cell", title: "double-click to rename" }, pt.name);
@@ -1364,7 +1392,7 @@ function renderProject(p) {
 let piecesSig = null;
 const pieceSel = new Set(); // markers ticked, to group
 function renderPieces(r) {
-  const sig = JSON.stringify([r, [...pieceSel]]);
+  const sig = JSON.stringify([r, [...pieceSel], [...folded()]]);
   if (sig === piecesSig) return;
   piecesSig = sig;
   const pieces = (r && r.pieces) || [];
@@ -1407,11 +1435,11 @@ function renderPieces(r) {
       lastLoose = false;
       rows.push(el("tr", { class: "group" + (x.origin ? " origin" : "") },
         el("td", { colspan: String(C) },
-          el("span", { class: "g-name" }, x.name), el("span", { class: "g-count" }, x.size),
+          foldArrow("pieces", x.key), el("span", { class: "g-name" }, x.name), el("span", { class: "g-count" }, x.size),
           el("span", { class: "g-acts" }, originBtn(x),
             button("ungroup", "back to single markers, where the group puts them", "/api/project/piece_ungroup", { key: x.key }),
             removeBtn(x, `remove the whole group ${x.name} from the reference`)))));
-      for (const mb of x.members) {
+      for (const mb of isFolded("pieces", x.key) ? [] : x.members) {
         rows.push(el("tr", { class: "in-group" + (mb.out ? " removed" : ""),
           title: mb.out ? `${mb.name} is out of the group (listed under removed)` : "" },
           el("td", { class: "sel-cell" }), el("td", { class: "name-cell" }, mb.name),

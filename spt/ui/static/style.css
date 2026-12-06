@@ -257,3 +257,5 @@ dl.help dd { margin: 2px 0 0 14px; color: var(--muted); }
 
 .size-trio { flex-wrap: wrap; gap: 4px 6px; align-items: center; }
 .form-grid .inline.size-trio input[type=number] { width: 6.5em; min-width: 6.5em; flex: 0 0 6.5em; }
+button.fold { background: none; border: none; color: var(--text); padding: 0 6px 0 0; font-size: 16px; line-height: 1; width: 1.2em; cursor: pointer; }
+button.fold:hover { color: var(--text); }

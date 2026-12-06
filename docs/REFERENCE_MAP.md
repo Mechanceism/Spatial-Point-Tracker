@@ -121,7 +121,8 @@ the live one with pieces just learned) and new pieces seen but not joined yet. I
 laid out like the point list: each row is a piece (its size under its name) and its
 centre, x, y, z mm in the origin's frame; the origin is first, marked *origin*. A group
 of markers is a heading (its size, **make origin**, **ungroup**, ✕ for the whole group)
-with its markers under it, each with its own centre and ✕ to take it out of the group.
+with its markers under it (its arrow folds them away), each with its own centre and ✕
+to take it out of the group.
 Then the markers in no group (tick them to **Group selected**), the **removed** pieces
 (with **add back**) and the pieces **seen, not joined yet**.
 

@@ -119,7 +119,8 @@ board screen.
   nothing selected, a click shows that view alone (again: all views).
 - **Groups of points** (for working in one area): select points (Ctrl / Shift click), then
   **Group selected** (the buttons under the list, or right-click one of them): they become
-  "group 1" (2, ...), listed together under a heading row. **Double-click the group's
+  "group 1" (2, ...), listed together under a heading row; its **arrow** folds the group
+  shut or open (kept in the browser; a point clicked on a view opens its group). **Double-click the group's
   name** to rename it; **click its row** to select its points (Ctrl+click adds them to
   the selection); **ungroup** takes them out (they stay where they are). Each point in a
   group is still edited on its own (rename, type a coordinate, re-capture, delete).

@@ -679,6 +679,25 @@ class UIServer:
         if what == "rename_group":
             p.rename_group(_text_arg(body, "group"), _text_arg(body, "new"))
             return {}
+        if what == "order":  # the list's order: dragged rows or a group, up / down
+            names, groups = body.get("names") or [], body.get("groups") or []
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names)                     or not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
+                raise ApiError(400, "names / groups: lists of names")
+            to = body.get("to") if isinstance(body.get("to"), str) else None
+            group = body.get("group") if isinstance(body.get("group"), str) else None
+            after = bool(body.get("after"))
+            if body.get("step") is not None:
+                try:
+                    step = int(body.get("step"))
+                except (TypeError, ValueError):
+                    raise ApiError(400, "step: -1 (up) or +1 (down)") from None
+                return {"changed": p.nudge(names, groups, step)}
+            if body.get("of"):
+                return {"changed": p.move_group(_text_arg(body, "of"), to, after,
+                                                body.get("to_group") if isinstance(body.get("to_group"), str) else None)}
+            if not names:
+                raise ApiError(400, "names: the points (select them first)")
+            return {"changed": p.move_rows(names, to, after, group)}
         if what in ("piece_remove", "piece_restore", "piece_group", "piece_ungroup", "piece_origin"):
             op = {"piece_remove": "remove", "piece_restore": "restore", "piece_group": "group",
                   "piece_ungroup": "ungroup", "piece_origin": "origin"}[what]

@@ -140,6 +140,11 @@
         <button id="point-group" disabled title="put the selected points in a new group (double-click its name to rename it)">Group selected</button>
         <button id="point-move" disabled title="move or turn the selected points as one piece">Move selected</button>
       </div>
+      <div class="buttons order-row">
+        <select id="point-addto" disabled aria-label="add the selected points to a group" title="add the selected points to a group there is (at its end)"><option value="">Add to group…</option></select>
+        <button id="point-up" disabled title="the selected points up one place (within their group); Alt+Up">▲ up</button>
+        <button id="point-down" disabled title="the selected points down one place (within their group); Alt+Down">▼ down</button>
+      </div>
       <div class="buttons derive-row">
         <select id="derive-kind" aria-label="what to derive">
           <option value="midpoint">midpoint (2+ points)</option>
@@ -191,7 +196,8 @@
         without the board in view it waits in camera coordinates until you join it). Double-click a name or a
         coordinate to change it. Click a point to capture it next (auto-capture); Ctrl+click or Shift+click
         (here or on a view) selects several, to delete, group or move them. A group's row: click it to select its
-        points, double-click its name to rename it.</div>
+        points, double-click its name to rename it. Drag rows (or a group's row) to reorder the list, or onto a
+        group's row to add them to it; ▲ / ▼ (Alt+Up / Down) move the selected points within their group.</div>
     </div>
   </section>
 </main>

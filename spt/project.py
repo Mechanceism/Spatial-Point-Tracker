@@ -438,21 +438,133 @@ class Project:
         """Put points in a group ("" takes them out of theirs). The members are listed
         together, where the first of them was. Returns the group's name."""
         group = group.strip()
+        if not names:
+            raise ValueError("select the points first")
+        if all(self.point(n).group == group for n in names):
+            return group  # in it already: nothing to do
+        names = [n for n in dict.fromkeys(names) if self.point(n).group != group]
         with self._edit(f"group {', '.join(names[:4])}{', ...' if len(names) > 4 else ''} as {group}" if group
                         else f"ungroup {', '.join(names[:4])}{', ...' if len(names) > 4 else ''}"):
             moved = [self.point(n) for n in dict.fromkeys(names)]
             if not moved:
                 raise ValueError("select the points first")
+            ids = {id(p) for p in moved}
+            had = [p for p in self.points if p.group == group and id(p) not in ids] if group else []
             for p in moved:
                 p.group = group
-            if group:  # keep the group's points together in the list
-                members = [p for p in self.points if p.group == group]
-                at = min(self.points.index(p) for p in members)
-                rest = [p for p in self.points if p.group != group]
-                before = len([p for p in self.points[:at] if p.group != group])
-                self.points = rest[:before] + members + rest[before:]
+            if had:  # added to a group there is already: at its end
+                rest = [p for p in self.points if id(p) not in ids]
+                at = max(i for i, p in enumerate(rest) if p.group == group) + 1
+                self.points = rest[:at] + [p for p in self.points if id(p) in ids] + rest[at:]
+            self._tidy()  # a new group: together, where its first point was
             self.save()
         return group
+
+    # -- the order of the list (it is also the order a line group joins its points) -----------
+    def _blocks(self) -> list[list[Point]]:
+        """The list as blocks: a group's points together (where its first point is), a point
+        in no group on its own."""
+        blocks: list[list[Point]] = []
+        at: dict[str, int] = {}
+        for p in self.points:
+            if p.group and p.group in at:
+                blocks[at[p.group]].append(p)
+                continue
+            if p.group:
+                at[p.group] = len(blocks)
+            blocks.append([p])
+        return blocks
+
+    def _tidy(self) -> None:
+        """Each group's points together in the list."""
+        self.points = [p for b in self._blocks() for p in b]
+
+    def _reorder(self, label: str, order: list[Point], groups: dict[int, str] | None = None) -> bool:
+        """Put the list in this order (and these points in these groups, by id): undoable,
+        nothing kept when nothing changes. Returns whether it changed."""
+        groups = groups or {}
+        if [id(p) for p in order] == [id(p) for p in self.points] and all(
+                p.group == groups.get(id(p), p.group) for p in order):
+            return False
+        with self._edit(label):
+            for p in order:
+                p.group = groups.get(id(p), p.group)
+            self.points = list(order)
+            self._tidy()
+            self.save()
+        return True
+
+    def move_rows(self, names: list[str], to: str | None = None, after: bool = False, group: str | None = None) -> bool:
+        """Dragged rows: these points (in list order) put before point `to` (after it:
+        ``after``; ``to`` None: at the end of `group`, or of the list) and in its group, or
+        in `group` when given ("" none: joining a point in a group puts them in it, a
+        point in no group takes them out of theirs)."""
+        moving = [p for p in self.points if p.name in set(names)]
+        if not moving or len(moving) < len(set(names)):
+            missing = sorted(set(names) - {p.name for p in moving})
+            raise ValueError(f"no point {missing[0]}" if missing else "select the points first")
+        if to is not None and to in names:
+            return False  # dropped on itself
+        target = self.point(to) if to is not None else None
+        g = (target.group if target is not None else "") if group is None else group.strip()
+        if target is not None and target.group != g:
+            raise ValueError(f"{to} isn't in {g or 'no group'}")
+        ids = {id(p) for p in moving}
+        rest = [p for p in self.points if id(p) not in ids]
+        if target is not None:
+            at = next(i for i, p in enumerate(rest) if p is target) + (1 if after else 0)
+        elif g and any(p.group == g for p in rest):
+            at = max(i for i, p in enumerate(rest) if p.group == g) + 1
+        else:
+            at = len(rest)
+        what = ", ".join(p.name for p in moving[:4]) + (", ..." if len(moving) > 4 else "")
+        return self._reorder(f"move {what}" + (f" into {g}" if g and any(p.group != g for p in moving) else ""),
+                             rest[:at] + moving + rest[at:], {id(p): g for p in moving})
+
+    def move_group(self, group: str, to: str | None = None, after: bool = False, to_group: str | None = None) -> bool:
+        """A dragged group: all its points put before (after) the block of point `to` or of
+        group `to_group` (neither: at the end of the list)."""
+        blocks = self._blocks()
+        mine = next((b for b in blocks if b[0].group == group and group), None)
+        if mine is None:
+            raise ValueError(f"no group '{group}'")
+        others = [b for b in blocks if b is not mine]
+        if to is not None or to_group:
+            t = self.point(to) if to is not None else None
+            key = t.group if t is not None else to_group
+            if key == group:
+                return False  # dropped on itself
+            i = next((i for i, b in enumerate(others) if (b[0].group == key if key else b[0] is t)), None)
+            if i is None:
+                raise ValueError(f"no group '{to_group}'")
+            at = i + (1 if after else 0)
+        else:
+            at = len(others)
+        order = others[:at] + [mine] + others[at:]
+        return self._reorder(f"move group {group}", [p for b in order for p in b])
+
+    def nudge(self, names: list[str] = (), groups: list[str] = (), step: int = -1) -> bool:
+        """Up / down one place (step -1 / +1): these points within their group (a point in
+        no group passes a whole group), these groups past the point or group next to them."""
+        if step not in (-1, 1):
+            raise ValueError("step: -1 (up) or +1 (down)")
+        names, groups = set(names), {g for g in groups if g}
+        for n in names:
+            self.point(n)  # raises if there's no such point
+
+        def shift(seq: list, chosen) -> list:
+            seq = list(seq)
+            order = range(len(seq)) if step < 0 else range(len(seq) - 1, -1, -1)
+            for i in order:
+                j = i + step
+                if chosen(seq[i]) and 0 <= j < len(seq) and not chosen(seq[j]):
+                    seq[i], seq[j] = seq[j], seq[i]
+            return seq
+
+        blocks = [shift(b, lambda p: p.name in names) if b[0].group else b for b in self._blocks()]
+        blocks = shift(blocks, lambda b: (b[0].group in groups) if b[0].group else (b[0].name in names))
+        what = ", ".join(sorted(groups) + sorted(names))
+        return self._reorder(f"move {what} {'up' if step < 0 else 'down'}", [p for b in blocks for p in b])
 
     def rename_group(self, group: str, new: str) -> None:
         new = new.strip()

@@ -1129,8 +1129,12 @@ function closePointMenu() { $("pt-menu").hidden = true; }
 
 // A group's header row in the point list: click selects its points (Ctrl: adds them),
 // double-click its name renames it; move / ungroup. "" heads the points in no group.
-function groupRow(name, points) {
-  if (!name) return el("tr", { class: "group loose" }, el("td", { colspan: "8" }, "not in a group"));
+function groupRow(name, points, first) {
+  if (!name) {
+    const tr = el("tr", { class: "group loose" }, el("td", { colspan: "8" }, "not in a group"));
+    wireDrop(tr, { first });
+    return tr;
+  }
   const members = points.filter((x) => x.group === name).map((x) => x.name);
   const all = members.length > 0 && members.every((n) => selected.has(n));
   const nameEl = el("span", { class: "g-name", title: "double-click to rename the group" }, name);
@@ -1146,10 +1150,18 @@ function groupRow(name, points) {
     ev.stopPropagation();
     post("/api/project/group", { of: name, group: "" }).catch(() => {});
   });
-  const tr = el("tr", { class: "group" + (all ? " sel" : ""), title: "click to select this group's points" },
+  const updown = [[-1, "▲", "up"], [1, "▼", "down"]].map(([step, sign, word]) => {
+    const btn = el("button", { class: "small updown", title: `the whole group ${word} one place` }, sign);
+    btn.addEventListener("click", (ev) => { ev.stopPropagation(); post("/api/project/order", { groups: [name], step }).catch(() => {}); });
+    return btn;
+  });
+  const tr = el("tr", { class: "group" + (all ? " sel" : ""), draggable: "true",
+    title: "click to select this group's points; drag it to move the group in the list; drop points on it to add them" },
     el("td", { colspan: "8" }, foldArrow("points", name), nameEl,
       el("span", { class: "g-count" }, `${members.length} point${members.length === 1 ? "" : "s"}`),
-      el("span", { class: "g-acts" }, move, ungroup)));
+      el("span", { class: "g-acts" }, ...updown, move, ungroup)));
+  wireDrag(tr, { group: name });
+  wireDrop(tr, { group: name });
   tr.addEventListener("click", (ev) => {
     if (!(ev.ctrlKey || ev.metaKey)) selected.clear();
     for (const n of members) if (all && (ev.ctrlKey || ev.metaKey)) selected.delete(n); else selected.add(n);
@@ -1224,6 +1236,84 @@ function closeMove() {
   $("move-panel").hidden = true;
 }
 
+// Reordering the list by dragging: point rows (the selection, when the row is in it), or a
+// group's header (the whole group). Dropped on a point row: before / after it (upper / lower
+// half), in its group; on a group's header: points join that group (at its end), a group
+// goes before / after it; on "not in a group": out of their groups; on the end row: last.
+let drag = null; // { names: [...] } or { group }
+function clearDropMarks() {
+  for (const x of document.querySelectorAll("#points .drop-before, #points .drop-after, #points .drop-into"))
+    x.classList.remove("drop-before", "drop-after", "drop-into");
+}
+function endDrag() {
+  drag = null;
+  clearDropMarks();
+  $("points").classList.remove("dragging");
+  for (const x of document.querySelectorAll("#points tr.dragged")) x.classList.remove("dragged");
+  tableSig = null;
+  if (state) renderProject(state.project);
+}
+function wireDrag(tr, what) {
+  tr.addEventListener("dragstart", (ev) => {
+    if (renaming) { ev.preventDefault(); return; }
+    drag = what.group ? { group: what.group }
+      : { names: selected.has(what.name) && selected.size > 1 ? selectedInOrder() : [what.name] };
+    ev.dataTransfer.effectAllowed = "move";
+    ev.dataTransfer.setData("text/plain", drag.group || drag.names.join(", "));
+    $("points").classList.add("dragging");
+    const names = drag.names || [];
+    for (const row of document.querySelectorAll("#points tr[data-name]"))
+      if (names.includes(row.dataset.name)) row.classList.add("dragged");
+    if (drag.group) tr.classList.add("dragged");
+  });
+  tr.addEventListener("dragend", endDrag);
+}
+function wireDrop(tr, at) { // at: { name } a point row, { group } a header, { first } "not in a group", { end: true }
+  const lower = (ev) => { const r = tr.getBoundingClientRect(); return ev.clientY > r.top + r.height / 2; };
+  tr.addEventListener("dragover", (ev) => {
+    if (!drag) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "move";
+    clearDropMarks();
+    if (at.group && drag.names) tr.classList.add("drop-into");
+    else if (at.end || at.first) tr.classList.add("drop-into");
+    else tr.classList.add(lower(ev) ? "drop-after" : "drop-before");
+  });
+  tr.addEventListener("dragleave", () => tr.classList.remove("drop-before", "drop-after", "drop-into"));
+  tr.addEventListener("drop", (ev) => {
+    if (!drag) return;
+    ev.preventDefault();
+    const d = drag, after = lower(ev);
+    endDrag();
+    let body;
+    if (d.names) {
+      if (at.name) body = { names: d.names, to: at.name, after };
+      else if (at.group) body = { names: d.names, group: at.group };
+      else if (at.first) body = { names: d.names, to: at.first, group: "" };
+      else body = { names: d.names, group: "" };
+    } else {
+      if (at.name) body = { of: d.group, to: at.name, after };
+      else if (at.group) body = { of: d.group, to_group: at.group, after };
+      else if (at.first) body = { of: d.group, to: at.first };
+      else body = { of: d.group };
+    }
+    post("/api/project/order", body).catch(() => {});
+  });
+}
+function nudgeSelected(step) {
+  const names = selectedInOrder();
+  if (!names.length) return Promise.resolve();
+  return post("/api/project/order", { names, step }).catch(() => {});
+}
+function addToGroup(names, group) {
+  if (!names.length || !group) return Promise.resolve();
+  return post("/api/project/group", { names, group })
+    .then(() => log(`added ${names.join(", ")} to ${group}`)).catch(() => {});
+}
+function groupNames() {
+  return [...new Set(((state && state.project && state.project.points) || []).map((x) => x.group).filter(Boolean))];
+}
+
 function groupSelected() {
   const names = [...selected];
   if (!names.length) return Promise.resolve();
@@ -1288,6 +1378,19 @@ function wireMove() {
   $("derive-btn").onclick = (ev) => busy(ev.target, () => deriveSelected($("derive-kind").value));
   $("derive-kind").onchange = () => { tableSig = null; if (state) renderProject(state.project); };
   $("point-move").onclick = () => openMove({ selected: true });
+  $("point-up").onclick = () => nudgeSelected(-1);
+  $("point-down").onclick = () => nudgeSelected(1);
+  $("point-addto").onchange = () => {
+    const g = $("point-addto").value;
+    $("point-addto").value = "";
+    addToGroup(selectedInOrder(), g);
+  };
+  document.addEventListener("keydown", (ev) => {  // Alt+Up / Alt+Down: the selected points up / down
+    if (!ev.altKey || (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") || !selected.size) return;
+    if (ev.target instanceof Element && ev.target.closest("input, select, textarea")) return;
+    ev.preventDefault();
+    nudgeSelected(ev.key === "ArrowUp" ? -1 : 1);
+  });
 }
 
 function showPointMenu(name, x, y) {
@@ -1307,6 +1410,16 @@ function showPointMenu(name, x, y) {
     el("div", { class: "pm-line " + (c ? "lvl-" + c.level : ""), title: c ? c.detail : "" },
       c ? el("span", { class: "dot" }) : "", c ? ` ${c.text}` + (c.detail ? `  (${c.detail})` : "") : "no confidence yet"),
     el("hr"), hide, del);
+  const these = selected.size > 1 && selected.has(name) ? selectedInOrder() : [name];
+  const into = groupNames().filter((g) => these.some((n) => (state.project.points.find((x) => x.name === n) || {}).group !== g));
+  if (into.length || pt.group) {
+    menu.append(el("hr"), el("div", { class: "pm-count" }, these.length > 1 ? `add the ${these.length} selected to` : "add to"),
+      ...into.map((g) => el("button", { onclick: () => { closePointMenu(); addToGroup(these, g); } }, g)));
+    if (these.some((n) => (state.project.points.find((x) => x.name === n) || {}).group)) {
+      menu.append(el("button", { onclick: () => { closePointMenu(); post("/api/project/group", { names: these, group: "" }).catch(() => {}); } },
+        "out of its group"));
+    }
+  }
   if (selected.size > 1 && selected.has(name)) {
     const n = selected.size;
     const act = (text, fn, cls) => el("button", { class: cls || "", onclick: () => { closePointMenu(); fn(); } }, text);
@@ -1391,6 +1504,15 @@ function renderProject(p) {
   $("point-delete").disabled = selected.size === 0;
   $("point-delete").textContent = selected.size ? `Delete selected (${selected.size})` : "Delete selected";
   $("point-group").disabled = $("point-move").disabled = selected.size === 0;
+  $("point-up").disabled = $("point-down").disabled = selected.size === 0;
+  const gnames = groupNames();
+  const addto = $("point-addto");
+  if (addto.dataset.sig !== gnames.join("|")) {
+    addto.dataset.sig = gnames.join("|");
+    addto.replaceChildren(el("option", { value: "" }, gnames.length ? "Add to group…" : "Add to group (none yet)"),
+      ...gnames.map((g) => el("option", { value: g }, g)));
+  }
+  addto.disabled = selected.size === 0 || !gnames.length;
   const need = (DERIVE[$("derive-kind").value] || ["", 2])[1];
   $("derive-btn").disabled = selected.size < need;
   $("derive-btn").title = selected.size < need ? `select ${need} points or more` : "a new point that follows the selected ones";
@@ -1398,7 +1520,7 @@ function renderProject(p) {
   else if (moveTarget && !moveTarget.of) $("move-what").textContent = moveTitle();
   renderPieces(p.reference);
   const tsig = JSON.stringify([p.points, p.current, allOn, [...selected], [...folded()]]);
-  if (tsig === tableSig) return;
+  if (tsig === tableSig || drag) return;  // not rebuilt under a drag
   tableSig = tsig;
   const body = $("points").querySelector("tbody");
   const rows = [];
@@ -1406,7 +1528,7 @@ function renderProject(p) {
   for (const pt of p.points) {
     if ((pt.group || "") !== group) {
       group = pt.group || "";
-      rows.push(groupRow(group, p.points));
+      rows.push(groupRow(group, p.points, pt.name));
     }
     if (group && isFolded("points", group)) continue;
     const waiting = !pt.xyz && pt.waiting_xyz;
@@ -1456,15 +1578,20 @@ function renderProject(p) {
       ev.stopPropagation();
       post("/api/project/visible", { name: pt.name, visible: !!pt.hidden }).catch(() => {});
     });
-    const tr = el("tr", { "data-name": pt.name, class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "")
+    const tr = el("tr", { "data-name": pt.name, draggable: "true", class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "")
                           + (pt.hidden || !allOn ? " hidden-pt" : "") + (selected.has(pt.name) ? " sel" : "")
                           + (pt.group ? " in-group" : "") },
       el("td", { class: "sel-cell" }, box), el("td", { class: "eye-cell" }, eye), nameCell, ...coordCells, confCell,
       el("td", { class: "x-cell" }, del));
     tr.addEventListener("click", (ev) => clickPoint(pt.name, ev, false));
     tr.addEventListener("contextmenu", (ev) => { ev.preventDefault(); showPointMenu(pt.name, ev.clientX, ev.clientY); });
+    wireDrag(tr, { name: pt.name });
+    wireDrop(tr, { name: pt.name });
     rows.push(tr);
   }
+  const end = el("tr", { class: "drop-end" }, el("td", { colspan: "8" }, "drop here: the end of the list, in no group"));
+  wireDrop(end, { end: true });
+  rows.push(end);
   body.replaceChildren(...rows);
 }
 

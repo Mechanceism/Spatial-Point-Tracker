@@ -150,9 +150,23 @@ board screen.
   Each moved point gets a new capture (its confidence says it was moved by hand); Undo
   puts them back. Points not captured yet don't move, and the 3-point frame's own points
   can't be moved (that would move the frame).
+- **The order of the list** (it is also the order a line joins its points):
+  - **drag a point's row** (the selected rows, if it is one of them) onto another row: it
+    goes before or after it (upper / lower half; a line shows where) and into that row's
+    group, or out of its group if that row is in none. Onto a **group's heading row**: it
+    joins that group, at its end; onto **"not in a group"**: out of its group; onto **"drop
+    here: the end of the list"** (shown while dragging): last, in no group.
+  - **drag a group's heading row**: the whole group goes before or after the row (a group
+    is passed whole).
+  - **▲ up / ▼ down** under the list (or **Alt+Up / Alt+Down**): the selected points one
+    place, within their group (a point in no group passes a whole group); the **▲ ▼ on a
+    group's row** move the whole group.
+  - **Add to group…** under the list (or right-click a point: "add to" a group, "out of
+    its group") puts the selected points in a group there is, at its end.
+  All of these are undoable.
 - **Undo / Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z; not while typing in a field): the open
   project's edits, newest first: points added, captured (also by Digitize), removed,
-  renamed or typed, imports, groups made / renamed / moved, the 3-point frame, joining or
+  renamed or typed, imports, groups made / renamed / moved, the list's order, the 3-point frame, joining or
   discarding waiting points,
   and the reference pieces (remove / add back, group / ungroup, make origin: undone by
   the opposite change, so an undone group or ungroup is formed again from where the

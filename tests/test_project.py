@@ -250,6 +250,46 @@ def test_groups_of_points_are_listed_together_renamed_and_moved_as_one(tmp_path)
     assert {q.name for q in p.points if q.group == "left arm"} == {"a", "c", "d"}
 
 
+def test_list_order_drag_and_up_down(tmp_path):
+    p = Project.create("order", root=tmp_path)
+    for name in "abcdefg":
+        p.add_point(name)
+    order = lambda: "".join(q.name for q in p.points)
+    groups = lambda: {q.name: q.group for q in p.points if q.group}
+    p.set_group(["c", "d"], "g")
+    p.set_group(["f"], "h")
+    assert order() == "abcdefg"
+    # Added to a group there is: at its end, whichever way it was in the list.
+    p.set_group(["a"], "g")
+    assert order() == "bcdaefg" and groups()["a"] == "g"
+    n = len(p.history)
+    p.set_group(["c", "a"], "g")  # in it already: nothing changes
+    assert order() == "bcdaefg" and len(p.history) == n
+    # Up / down: a point within its group; a point in no group passes a whole group.
+    assert p.nudge(["c"], step=-1) is False  # first in its group already
+    assert p.nudge(["a"], step=-1) and order() == "bcadefg"
+    assert p.nudge(["e"], step=-1) and order() == "becadfg"  # past the group
+    assert p.nudge(["b", "e"], step=-1) is False  # at the top
+    assert p.nudge(groups=["g"], step=-1) and order() == "bcadefg"  # the group past e
+    assert p.nudge(groups=["h"], step=1) and order() == "bcadegf"
+    # Dragging a row onto a point: before (after) it, in its group (out of theirs if none).
+    assert p.move_rows(["b"], to="a", after=True) and order() == "cabdegf" and groups()["b"] == "g"
+    assert p.move_rows(["d", "c"], to="g") and order() == "abecdgf"
+    assert "c" not in groups() and "d" not in groups()
+    assert p.move_rows(["e"], group="h") and order() == "abcdgfe" and groups()["e"] == "h"  # onto a group's header
+    assert p.move_rows(["a"], to="a") is False
+    with pytest.raises(ValueError, match="isn't in"):
+        p.move_rows(["c"], to="f", group="g")
+    # A dragged group: before / after a point's block (a group is passed whole).
+    assert p.move_group("h", to="a") and order() == "feabcdg"
+    assert p.move_group("g", to="f", after=True) is False  # where it is already
+    assert p.move_group("g", to="d", after=True) and order() == "fecdabg"
+    assert p.move_group("h", to_group="g", after=True) and order() == "cdabfeg"
+    assert "".join(q.name for q in Project.load(p.folder).points) == "cdabfeg"  # saved
+    p.undo()
+    assert order() == "fecdabg"
+
+
 def test_derived_points_follow_their_points(tmp_path):
     from spt import fits
 

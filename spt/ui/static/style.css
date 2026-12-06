@@ -266,3 +266,14 @@ button.fold:hover { color: var(--text); }
 #points td.name-cell.derived { font-style: italic; color: #c9b6ff; }
 #points td.conf.lvl-derived .dot, .ctx-menu .lvl-derived .dot { background: #a98bff; }
 .derive-row select { max-width: 60%; }
+
+/* Rows dragged to reorder the list (or into a group) */
+#points tr.drop-before td { box-shadow: inset 0 2px 0 var(--accent); }
+#points tr.drop-after td { box-shadow: inset 0 -2px 0 var(--accent); }
+#points tr.drop-into td { background: #2b3f2b; }
+#points tr.drop-end { display: none; }
+#points.dragging tr.drop-end { display: table-row; }
+#points tr.drop-end td { color: var(--muted); font-size: 12px; text-align: center; border: 1px dashed var(--line); padding: 4px; font-family: inherit; }
+#points tr.dragged td { opacity: 0.4; }
+#points .group .g-acts button.updown { padding: 0 5px; }
+.order-row select { max-width: 50%; }

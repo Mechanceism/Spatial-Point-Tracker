@@ -1,0 +1,129 @@
+"""Reference maps: printed boards and loose markers linked into the reference board's frame."""
+
+import json
+
+import cv2
+import numpy as np
+import pytest
+from synth import K, SIZE, look_at, rot
+
+from spt import refmap
+from spt.markermap import MarkerMap
+from spt.pose import Pose
+from spt.refmap import ROOT, RefMapSession, build_map, catalog, enough, locate_map
+
+SIZES = {103: 75.0, 107: 50.0, 116: 35.0, 136: 25.0}
+CALIB = type("C", (), {"camera_matrix": K, "dist_coeffs": np.zeros(5)})()
+FLAT = np.diag([1.0, -1.0, -1.0])  # a marker lying in the board's plane, facing the same way
+
+
+def truth() -> MarkerMap:
+    """The pieces where they really are, in the reference board's frame (x right, y down,
+    z into the board): a raised, turned target board and markers around, a little tilted."""
+    m = catalog(SIZES)
+    places = {"b:target": (rot(3, -4, 8), [260.0, 10.0, -12.0]),
+              "m103": (rot(6, 0, 20) @ FLAT, [-90.0, 60.0, 0.0]),
+              "m107": (rot(-5, 8, -30) @ FLAT, [100.0, 230.0, -6.0]),
+              "m116": (rot(0, -7, 45) @ FLAT, [330.0, 210.0, 0.0]),
+              "m136": (rot(9, 4, 0) @ FLAT, [470.0, 60.0, -4.0])}
+    for k, (R, t) in places.items():
+        m.elements[k].R, m.elements[k].t = R, np.array(t)
+    return m
+
+
+def seen(true_map, cam: Pose, rng, noise=0.1) -> dict:
+    """What a camera at `cam` (map -> camera) observes: corners inside the picture, of
+    pieces facing it."""
+    obs = {}
+    for k, e in true_map.elements.items():
+        idx = np.arange(len(e.local))
+        pts = e.points()
+        R, t = cam.R @ e.R, cam.R @ e.t + cam.t
+        facing = -(R[:, 2] if e.kind == "marker" else -R[:, 2]) @ (pts.mean(0) @ cam.R.T + cam.t)
+        if facing <= 0:
+            continue
+        px, _ = cv2.projectPoints(pts, cv2.Rodrigues(cam.R)[0], cam.t, K, None)
+        px = px.reshape(-1, 2) + rng.normal(0, noise, (len(pts), 2))
+        inside = (px[:, 0] > 5) & (px[:, 0] < SIZE[0] - 5) & (px[:, 1] > 5) & (px[:, 1] < SIZE[1] - 5)
+        if e.kind == "marker" and not inside.all():
+            continue
+        if e.kind == "board" and inside.sum() < 6:
+            continue
+        obs[k] = (idx[inside], px[inside])
+    return obs
+
+
+def cameras(rng, n=36):
+    """Views along the layout: each sees part of it, so pieces link through others."""
+    out = []
+    for i in range(n):
+        centre = np.array([-60.0 + 540.0 * (i % 12) / 11, 60.0 + 100.0 * ((i // 12) % 2), 0.0])
+        R, t = look_at(centre, rng.uniform(-25, 25), rng.uniform(-25, 25), rng.uniform(420, 560))
+        out.append(Pose(R, t))
+    return out
+
+
+def run(session, true_map, rng, n=36):
+    states = []
+    for cam in cameras(rng, n):
+        for _ in range(5):  # held still for a moment
+            states.append(session.update(seen(true_map, cam, rng)).state)
+        session.update({})  # moved on
+    return states
+
+
+def test_pieces_link_through_each_other_and_the_map_matches_the_truth(tmp_path):
+    rng = np.random.default_rng(3)
+    real = truth()
+    s = RefMapSession(CALIB, sizes=SIZES)
+    states = run(s, real, rng)
+    assert "kept" in states and "holding" in states
+    assert set(s.map.elements) == set(real.elements)  # every piece linked, the far ones through others
+    for k, e in s.map.elements.items():  # linked: within a few mm before the bundle adjustment
+        assert np.sqrt(np.mean(np.sum((e.points() - real.elements[k].points()) ** 2, 1))) < 4.0, k
+    out = tmp_path / f"test{refmap.SUFFIX}"
+    lines = build_map(s, out, "synthetic")
+    built = MarkerMap.load(out)
+    assert built.extras["kind"] == "reference" and np.allclose(built.elements[ROOT].R, np.eye(3))
+    for k, e in built.elements.items():  # measured: the reference board's frame, sub-mm
+        err = np.sqrt(np.mean(np.sum((e.points() - real.elements[k].points()) ** 2, 1)))
+        assert err < 0.5, (k, err)
+    assert any("target board" in ln for ln in lines) and (tmp_path / "test_views.json").exists()
+    # The map places the camera from pieces far from the reference board.
+    cam = cameras(np.random.default_rng(9), 12)[11]
+    obs = {k: v for k, v in seen(real, cam, np.random.default_rng(1)).items() if k in ("m116", "m136", "b:target")}
+    assert ROOT not in obs and len(obs) >= 2
+    pose = locate_map(built, obs, CALIB)
+    assert np.linalg.norm(pose.t - cam.t) < 1.0
+
+
+def test_one_small_marker_is_not_enough_a_board_or_two_markers_are():
+    m = truth()
+    four = (np.arange(4), np.zeros((4, 2)))
+    assert not enough(m, {"m136": four})
+    assert enough(m, {"m136": four, "m116": four})
+    assert enough(m, {"b:target": (np.arange(6), np.zeros((6, 2)))})
+    assert not enough(m, {"b:target": (np.arange(5), np.zeros((5, 2)))})
+
+
+def test_a_piece_seen_alone_or_never_with_mapped_ones_is_not_linked():
+    rng = np.random.default_rng(4)
+    real = truth()
+    s = RefMapSession(CALIB, sizes=SIZES)
+    cam = cameras(rng, 12)[11]  # the far end: no reference board in view
+    states = [s.update(seen(real, cam, rng)).state for _ in range(6)]
+    assert "kept" in states
+    thin, unlinked = s.coverage()
+    assert set(s.map.elements) == {ROOT} and unlinked and ROOT in thin
+    with pytest.raises(ValueError, match="only the reference board"):
+        build_map(s, refmap.map_path("x"), "synthetic")
+
+
+def test_the_printed_loose_markers_come_from_the_sheet_file(tmp_path, monkeypatch):
+    from spt import paths
+
+    monkeypatch.setattr(paths, "MARKERS_PRINT", tmp_path)
+    (tmp_path / "loose_markers.json").write_text(json.dumps({"sizes_mm": {"100": 165, "136": 25}}))
+    m = catalog()
+    assert m.elements["m100"].size == 165 and m.elements["m136"].size == 25
+    assert {"b:reference", "b:target"} <= set(m.elements)

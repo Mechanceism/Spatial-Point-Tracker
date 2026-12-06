@@ -4,6 +4,7 @@
       calibrations/        <camera>.calib.json (old/ for superseded ones)
       scenes/              scene_<layout>.json: boards shown on a screen = exact truth
       probes/              probe definitions: *.probe.json, *.prism.json, *.map.json
+      reference_maps/      <name>.refmap.json: printed boards + loose markers measured together
       print/               print_all_letter.pdf, boards/, markers/, templates/
       measurements/        measure/, measure_live/, measure_multi/, points/, pivot/
       phone/               lens reports, snapshots, phone stream recordings
@@ -20,6 +21,7 @@ OUTPUT = Path("output")
 CALIBRATIONS = OUTPUT / "calibrations"
 SCENES = OUTPUT / "scenes"
 PROBES = OUTPUT / "probes"
+REFERENCE_MAPS = OUTPUT / "reference_maps"
 PRINT = OUTPUT / "print"
 BOARDS_PRINT = PRINT / "boards"
 MARKERS_PRINT = PRINT / "markers"

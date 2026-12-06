@@ -238,7 +238,7 @@ def test_open_camera_run_preview_and_watch(server):
     assert all(j["ready"] for j in jobs.values()) and "measure" in jobs
     assert "probe" in [f["name"] for f in jobs["pivot"]["fields"]]
     # Grouped (camera calibration, wand calibration, general use), each saying what it is for.
-    assert opts["job_groups"] == ["Camera calibration", "Wand calibration", "General use"]
+    assert opts["job_groups"] == ["Camera calibration", "Wand calibration", "Reference map", "General use"]
     assert all(j["group"] in opts["job_groups"] and len(j["description"]) > 40 for j in jobs.values())
     assert jobs["calibrate"]["group"] == "Camera calibration" and jobs["pivot"]["group"] == "Wand calibration"
     assert jobs["digitize"]["group"] == "General use"

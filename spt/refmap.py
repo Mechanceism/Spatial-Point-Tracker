@@ -1,0 +1,357 @@
+"""Reference maps: the printed boards and loose markers measured into one frame.
+
+The printed pieces (the reference board, the target board, the loose markers of
+``output/print/markers/loose_markers.json``) are stuck around the object, flat and
+still. A reference map says where each one really is, in the **reference board's own
+frame** (the map's origin), so points measured from the map are in the same frame as
+points measured from the reference board alone. With a map, Digitize measures from
+whichever mapped pieces are in view: one board, or two markers, are enough.
+
+Mapping (``RefMapSession``) films the pieces with one calibrated camera. A view is
+kept when the picture holds still and shows two or more pieces. Each kept view where
+mapped pieces are seen places the camera; an unmapped piece seen in it gets a
+candidate position. A piece joins the map once two views agree on where it is (a
+single small marker's pose can flip, so both of its solutions are candidates and the
+views decide). The build is a bundle adjustment (``spt.markermap.refine``) of every
+kept view, with the reference board held still.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from . import paths
+from .boards import REFERENCE, TARGET, BoardSpec
+from .detect import BoardDetector
+from .markermap import (FIRST_LOOSE_ID, Element, MarkerDetector, MarkerMap, Observation, locate, observe_markers,
+                        refine)
+from .pose import Pose, mean_pose, relative_pose
+from .probemap import angle_deg
+
+ROOT = "b:reference"  # the map's origin: the printed reference board
+SUFFIX = ".refmap.json"
+PRINTED_BOARDS = (REFERENCE, TARGET)
+MIN_POINTS = 8  # corners for a pose from a map: two markers, or a board's 6+ corners (below)
+MIN_BOARD_CORNERS = 6
+REFERENCE_MAP_COLOR = (255, 120, 0)  # BGR blue: mapped pieces (the reference board's colour)
+UNMAPPED_COLOR = (0, 160, 255)  # BGR orange: seen, not in the map yet
+
+
+def map_path(name: str) -> Path:
+    return Path(paths.REFERENCE_MAPS) / f"{name}{SUFFIX}"
+
+
+def list_maps() -> list[Path]:
+    """The saved reference maps, oldest first."""
+    return sorted(Path(paths.REFERENCE_MAPS).glob(f"*{SUFFIX}"), key=lambda p: p.stat().st_mtime)
+
+
+def loose_sizes() -> dict[int, float]:
+    """The printed loose markers: ID -> side (mm), from the sheet's JSON (else the
+    default sheets)."""
+    meta = Path(paths.MARKERS_PRINT) / "loose_markers.json"
+    if meta.exists():
+        return {int(k): float(v) for k, v in json.loads(meta.read_text())["sizes_mm"].items()}
+    from .markersheet import sheet_pages
+
+    return {int(k): float(v) for k, v in sheet_pages()[1].items()}
+
+
+def catalog(sizes: dict[int, float] | None = None) -> MarkerMap:
+    """Every printed piece, unplaced: the boards and the loose markers."""
+    m = MarkerMap("printed")
+    for spec in PRINTED_BOARDS:
+        m.add_board(spec)
+    for mid, size in sorted((loose_sizes() if sizes is None else sizes).items()):
+        if mid >= FIRST_LOOSE_ID:
+            m.add_marker(mid, size)
+    return m
+
+
+def piece_name(key: str) -> str:
+    return f"{key[2:]} board" if key.startswith("b:") else key[1:]
+
+
+def enough(mmap: MarkerMap, obs: Observation) -> bool:
+    """Enough of the map in view for a pose: a board's 6+ corners, or 8+ corners from
+    two or more pieces (one small marker alone can flip)."""
+    seen = [(mmap.elements[k], len(idx)) for k, (idx, _) in obs.items() if k in mmap.elements]
+    if any(e.kind == "board" and n >= MIN_BOARD_CORNERS for e, n in seen):
+        return True
+    return len(seen) >= 2 and sum(n for _, n in seen) >= MIN_POINTS
+
+
+def locate_map(mmap: MarkerMap, obs: Observation, calib) -> Pose | None:
+    """The map's pose (map -> camera) from the mapped pieces in view, if enough."""
+    obs = {k: v for k, v in obs.items() if k in mmap.elements}
+    return locate(mmap, obs, calib) if enough(mmap, obs) else None
+
+
+class RefObserver:
+    """Finds a map's (or the catalogue's) pieces in a frame: its boards' corners and its
+    loose markers, as an observation, plus the raw detections for drawing."""
+
+    def __init__(self, mmap: MarkerMap):
+        self.boards = {e.board["name"]: BoardDetector(BoardSpec(**e.board))
+                       for e in mmap.elements.values() if e.kind == "board"}
+        self.ids = {int(k[1:]) for k, e in mmap.elements.items() if e.kind == "marker"}
+        self.markers = MarkerDetector()
+
+    def observe(self, gray, markers: dict | None = None) -> tuple[Observation, list]:
+        """``markers``: the frame's markers if already detected (shared with the wand)."""
+        obs, dets = {}, []
+        for name, det in self.boards.items():
+            d = det.detect(gray)
+            if d is not None and len(d) >= 4:
+                obs[f"b:{name}"] = (np.asarray(d.ids, int), np.asarray(d.corners, float).reshape(-1, 2))
+                dets.append(d)
+        found = self.markers.detect(gray) if markers is None else markers
+        mk = {i: c for i, c in found.items() if i in self.ids}
+        if mk:
+            obs.update(observe_markers(mk))
+            dets.append(mk)
+        return obs, dets
+
+
+def piece_poses(e: Element, idx: np.ndarray, px: np.ndarray, calib) -> list[Pose]:
+    """Where a piece is in the camera (piece -> camera) from one view: a marker's two
+    IPPE solutions (it can flip), or a board's pose."""
+    obj = np.ascontiguousarray(e.local[np.asarray(idx)], np.float64)
+    img = np.ascontiguousarray(px, np.float64).reshape(-1, 2)
+    K, dist = calib.camera_matrix, calib.dist_coeffs
+    if e.kind == "marker":
+        try:
+            _, rvecs, tvecs, errs = cv2.solvePnPGeneric(obj, img, K, dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+        except cv2.error:
+            return []
+        errs = np.ravel(errs) if errs is not None else [0.0] * len(rvecs)
+        return [Pose(cv2.Rodrigues(r)[0], np.asarray(t, float).reshape(3), float(err), 4)
+                for r, t, err in zip(rvecs, tvecs, errs)]
+    if len(obj) < MIN_BOARD_CORNERS:
+        return []
+    ok, rvec, tvec = cv2.solvePnP(obj, img, K, dist, flags=cv2.SOLVEPNP_IPPE)
+    if not ok:
+        return []
+    rvec, tvec = cv2.solvePnPRefineLM(obj, img, K, dist, rvec, tvec)
+    return [Pose(cv2.Rodrigues(rvec)[0], tvec.reshape(3).astype(float), 0.0, len(obj))]
+
+
+@dataclass
+class RefStep:
+    state: str  # "none", "moving", "holding", "one", "same", "kept"
+    pose: Pose | None = None  # the map's pose in the camera, when enough of it is in view
+    pieces: list[str] = field(default_factory=list)  # keys in view
+    added: list[str] = field(default_factory=list)  # pieces that joined the map with this view
+
+
+@dataclass
+class RefMapSession:
+    calib: object
+    start: MarkerMap | None = None  # extend a saved map (else: just the reference board)
+    sizes: dict[int, float] | None = None  # loose marker sizes (default: the printed sheets)
+    min_turn: float = 8.0  # a kept view turned this much from the others is new
+    still_px: float = 0.7  # corners moving less than this between frames: held still
+    still_frames: int = 3
+    per_piece: int = 3  # views wanted of each piece
+    agree_mm: float = 5.0  # two views agree on a piece's place within this (or 20 % of a marker's side)
+    min_agree: int = 2  # views that must agree before a piece joins the map
+    max_link_px: float = 2.0  # a view places the camera only if the map fits this well
+
+    def __post_init__(self):
+        self.catalog = catalog(self.sizes)
+        if self.start is not None:
+            self.map = self.start.copy()
+        else:
+            root = self.catalog.elements[ROOT]
+            self.map = MarkerMap("reference", {ROOT: Element(ROOT, root.local.copy(), np.eye(3), np.zeros(3),
+                                                             "board", board=dict(root.board))})
+        self.views: list[Observation] = []
+        self.kept_R: list[np.ndarray] = []
+        self.seen: dict[str, int] = {}  # piece -> kept views showing it
+        self._prev: Observation | None = None
+        self._still = 0
+
+    # -- collecting --------------------------------------------------------------
+    def _moved(self, obs: Observation) -> bool:
+        """Did the picture move since the last frame (the corners of common pieces)?"""
+        prev = self._prev
+        if prev is None:
+            return True
+        shifts = []
+        for k, (idx, px) in obs.items():
+            if k not in prev:
+                continue
+            pidx, ppx = prev[k]
+            common, a, b = np.intersect1d(idx, pidx, return_indices=True)
+            if len(common):
+                shifts.append(np.linalg.norm(px[a] - ppx[b], axis=1).max())
+        return not shifts or max(shifts) > self.still_px
+
+    def update(self, obs: Observation) -> RefStep:
+        obs = {k: v for k, v in obs.items() if k in self.catalog.elements}
+        if not obs:
+            self._prev, self._still = None, 0
+            return RefStep("none")
+        moving = self._moved(obs)
+        self._prev = obs
+        self._still = 0 if moving else self._still + 1
+        pose = locate_map(self.map, obs, self.calib)
+        keys = sorted(obs)
+        if moving:
+            return RefStep("moving", pose, keys)
+        if self._still < self.still_frames:
+            return RefStep("holding", pose, keys)
+        if len(obs) < 2:
+            return RefStep("one", pose, keys)
+        wanted = any(self.seen.get(k, 0) < self.per_piece for k in obs)
+        turned = pose is not None and (not self.kept_R or min(angle_deg(pose.R, R) for R in self.kept_R)
+                                       >= self.min_turn)
+        if not (wanted or turned):
+            return RefStep("same", pose, keys)
+        self.views.append(obs)
+        if pose is not None:
+            self.kept_R.append(pose.R)
+        for k in obs:
+            self.seen[k] = self.seen.get(k, 0) + 1
+        self._still = 0
+        added = self.link()
+        if added:
+            pose = locate_map(self.map, obs, self.calib)
+        return RefStep("kept", pose, keys, added)
+
+    # -- linking pieces into the map --------------------------------------------------
+    def link(self) -> list[str]:
+        """Place every piece that kept views agree on (repeated: a newly placed piece
+        can place others). Returns the pieces added."""
+        added = []
+        while True:
+            cands: dict[str, list[tuple[int, Pose]]] = {}
+            for v, obs in enumerate(self.views):
+                if all(k in self.map.elements for k in obs):
+                    continue
+                cam = locate_map(self.map, obs, self.calib)
+                if cam is None or not cam.rms_px <= self.max_link_px:
+                    continue
+                for k, (idx, px) in obs.items():
+                    if k in self.map.elements:
+                        continue
+                    for p in piece_poses(self.catalog.elements[k], idx, px, self.calib):
+                        cands.setdefault(k, []).append((v, relative_pose(cam, p)))
+            new = {}
+            for k, cs in cands.items():
+                p = self._agreed(k, cs)
+                if p is not None:
+                    new[k] = p
+            if not new:
+                return added
+            for k, p in new.items():
+                e = self.catalog.elements[k]
+                self.map.elements[k] = Element(k, e.local.copy(), p.R, p.t, e.kind, e.size,
+                                               None if e.board is None else dict(e.board))
+                added.append(k)
+
+    def _agreed(self, key: str, cands: list[tuple[int, Pose]]) -> Pose | None:
+        """The place most views agree on (corners within tolerance), averaged; None
+        until min_agree views do."""
+        e = self.catalog.elements[key]
+        tol = self.agree_mm if e.kind == "board" else max(self.agree_mm, 0.2 * e.size)
+        pts = [e.local @ p.R.T + p.t for _, p in cands]
+        best: dict[int, tuple[float, Pose]] = {}
+        for i in range(len(cands)):
+            support: dict[int, tuple[float, Pose]] = {}
+            for (v, p), q in zip(cands, pts):
+                d = float(np.sqrt(np.mean(np.sum((q - pts[i]) ** 2, axis=1))))
+                if d <= tol and (v not in support or d < support[v][0]):
+                    support[v] = (d, p)
+            if len(support) > len(best):
+                best = support
+        if len(best) < self.min_agree:
+            return None
+        return mean_pose([p for _, p in best.values()])
+
+    def coverage(self) -> tuple[list[str], list[str]]:
+        """Mapped pieces with fewer views than wanted, and pieces seen but not mapped."""
+        thin = [k for k in sorted(self.map.elements) if self.seen.get(k, 0) < self.per_piece]
+        unlinked = [k for k in sorted(self.seen) if k not in self.map.elements]
+        return thin, unlinked
+
+
+# -- drawing, hints, building ------------------------------------------------------------
+
+HINTS = {
+    "none": "show the reference board (or pieces already mapped) to the camera",
+    "moving": "hold still briefly",
+    "holding": "hold still...",
+    "one": "only one piece in view: show it together with another piece (one already mapped)",
+    "same": "already have this view: move the camera (or the object) to a new angle",
+}
+BORDERS = {"kept": (0, 220, 0), "holding": (0, 220, 255), "same": (255, 160, 0), "one": (255, 160, 0)}
+
+
+def draw_view(image: np.ndarray, session: RefMapSession, obs: Observation, state: str, scale: float = 1.0) -> None:
+    """The pieces in view (blue: mapped, orange: not yet) with their names, and a
+    border by state; in place, ``scale`` = picture pixels per camera pixel."""
+    h, w = image.shape[:2]
+    thick = max(2, w // 600)
+    text = max(0.5, w / 2400)
+    for k, (idx, px) in obs.items():
+        color = REFERENCE_MAP_COLOR if k in session.map.elements else UNMAPPED_COLOR
+        pts = np.round(np.asarray(px) * scale).astype(np.int32)
+        if k.startswith("m"):
+            cv2.polylines(image, [pts], True, color, thick, cv2.LINE_AA)
+            at = tuple(int(v) for v in pts[0])
+        else:
+            for q in pts:
+                cv2.circle(image, tuple(int(v) for v in q), max(2, thick + 1), color, -1, cv2.LINE_AA)
+            at = tuple(int(v) for v in pts.mean(0))
+        cv2.putText(image, piece_name(k), at, cv2.FONT_HERSHEY_SIMPLEX, text, (0, 0, 0), thick + 2, cv2.LINE_AA)
+        cv2.putText(image, piece_name(k), at, cv2.FONT_HERSHEY_SIMPLEX, text, color, thick, cv2.LINE_AA)
+    border = BORDERS.get(state)
+    if border:
+        cv2.rectangle(image, (0, 0), (w - 1, h - 1), border, max(4, w // 100))
+
+
+def build_map(session: RefMapSession, out: Path, cam_name: str) -> list[str]:
+    """Bundle-adjust the kept views into the reference map (the reference board held
+    still: the map stays in its frame), save it and the raw views. Returns the report."""
+    out = Path(out)
+    frames = [{k: v for k, v in f.items() if k in session.map.elements} for f in session.views]
+    frames = [f for f in frames if len(f) >= 2]
+    if len(session.map.elements) < 2:
+        raise ValueError("only the reference board is mapped: show other pieces together with it")
+    if len(frames) < 3:
+        raise ValueError(f"only {len(frames)} views link mapped pieces: need more to build a map")
+    raw = out.with_name(out.name.removesuffix(SUFFIX) + "_views.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    raw.write_text(json.dumps({"camera": cam_name, "frames": [
+        {k: {"idx": np.asarray(v[0]).tolist(), "px": np.round(v[1], 3).tolist()} for k, v in f.items()}
+        for f in session.views]}))
+    mmap, rep = refine(session.map, frames, session.calib, fixed=ROOT, align=False)
+    mmap.name = out.name.removesuffix(SUFFIX)
+    mmap.extras.update({"kind": "reference", "root": ROOT, "camera": cam_name, "views": rep.frames_used,
+                        "rms_px": round(rep.rms_after, 3)})
+    mmap.save(out)
+    thin, unlinked = session.coverage()
+    lines = [f"Reference map {mmap.name}: {len(mmap.elements)} pieces from {rep.frames_used} views "
+             f"({rep.frames_dropped} unusable), {rep.iterations} iterations",
+             f"  reprojection RMS {rep.rms_before:.2f} px as linked -> {rep.rms_after:.2f} px measured",
+             "  piece              views   centre x / y / z (mm, reference board frame)   moved   fit"]
+    for k in sorted(mmap.elements, key=lambda k: (not k.startswith("b:"), k[2:] if k.startswith("b:") else int(k[1:]))):
+        c = mmap.elements[k].points().mean(0)
+        fit = rep.element_rms.get(k, float("nan"))
+        lines.append(f"  {piece_name(k):<18} {rep.observations.get(k, 0):5d}   "
+                     f"{c[0]:8.1f} {c[1]:8.1f} {c[2]:8.1f}                     "
+                     f"{rep.moved_mm.get(k, 0.0):5.2f}  {fit:.2f} px" + ("  <- check it is flat and still" if fit > 1.5 else ""))
+    if thin:
+        lines.append(f"  few views of: {', '.join(piece_name(k) for k in thin)} (more views would firm them up)")
+    if unlinked:
+        lines.append(f"  NOT mapped (never seen with mapped pieces in agreeing views): "
+                     f"{', '.join(piece_name(k) for k in unlinked)}")
+    lines.append(f"wrote {out}")
+    lines.append(f"saved the views to {raw} (raw observations)")
+    return lines

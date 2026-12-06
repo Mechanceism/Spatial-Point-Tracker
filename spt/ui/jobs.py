@@ -23,12 +23,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .. import digitize, guided, live_measure, multi, paths, probemap
+from .. import digitize, guided, live_measure, multi, paths, probemap, refmap
 from ..boards import BOARDS, REFERENCE
 from ..detect import BoardDetector
 from ..calibration import CameraCalibration
 from ..display import Scene
-from ..markermap import MarkerDetector, MarkerMap
+from ..markermap import MarkerDetector, MarkerMap, observe_boards, observe_markers
 from ..measure import PointMeasurer
 from ..pivot_session import PivotCam, PivotConfig, PivotSession
 from ..pose import PoseSmoother, estimate_pose, relative_pose
@@ -36,7 +36,7 @@ from ..prism import DESIGNS
 from ..probe import REFERENCE_COLOR, WAND_COLOR, draw_detection, load_probe
 
 
-GROUPS = ("Camera calibration", "Wand calibration", "General use")
+GROUPS = ("Camera calibration", "Wand calibration", "Reference map", "General use")
 SMOOTH_FRAMES = 8  # frames the overlay's poses are averaged over (display only)
 
 
@@ -126,6 +126,7 @@ class PreviewJob(Job):
         self._seen: dict[str, dict] = {}  # source key -> latest numbers and detections
         self._ref_pose: dict[float | None, BoardDetector] = {}  # for the project's points, by square size
         self._smooth: dict[str, PoseSmoother] = {}  # per camera: the reference pose, steadied
+        self._maps: dict[str, MarkerMap | None] = {}  # reference maps by file name (None: unreadable)
 
     def process(self, source, number: int, data) -> None:
         t0 = time.perf_counter()
@@ -142,7 +143,7 @@ class PreviewJob(Job):
             centre = data[h // 4: 3 * h // 4, w // 4: 3 * w // 4]
             sharp = float(cv2.Laplacian(centre, cv2.CV_64F).var())
         ref = self._smooth.setdefault(source.key, PoseSmoother(SMOOTH_FRAMES, hold_s=HOLD_S)).update(
-            self._reference_pose(source, boards.get("reference")))
+            self._reference_pose(source, boards, markers))
         with self.lock:
             self._seen[source.key] = {"markers": markers, "boards": boards, "ms": ms, "sharp": sharp,
                                       "phone_ms": getattr(data, "detect_ms", None), "ref": ref}
@@ -154,20 +155,36 @@ class PreviewJob(Job):
             return []
         return hub.project.overlay_points()
 
-    def _reference_pose(self, source, det):
+    def _reference_pose(self, source, boards: dict, markers: dict):
         """The reference board's pose in a calibrated camera (to place the project's
-        points), with the square size the captures were measured with."""
+        points), with the square size the captures were measured with, or from the
+        reference map they were measured with."""
         if getattr(source, "calib", None) is None or not self._points():
             return None
         base = self.hub.project.base_frame()
         if base is not None and base.startswith("camera:"):  # measured from one camera: shown in that one
             return digitize.CAMERA if base == f"camera: {source.label}" else None
+        name = self.hub.project.reference_map()
+        mmap = self._map(name) if name else None
+        if mmap is not None:
+            obs = observe_boards({k: d for k, d in boards.items() if f"b:{k}" in mmap.elements})
+            obs.update(observe_markers({i: c for i, c in markers.items() if f"m{i}" in mmap.elements}))
+            return refmap.locate_map(mmap, obs, source.calib)
+        det = boards.get("reference")
         if det is None:
             return None
         square = self.hub.project.reference_square_mm()
         if square not in self._ref_pose:
             self._ref_pose[square] = BoardDetector(REFERENCE.scaled(square))
         return estimate_pose(self._ref_pose[square], det, source.calib)
+
+    def _map(self, name: str) -> MarkerMap | None:
+        if name not in self._maps:
+            try:
+                self._maps[name] = MarkerMap.load(Path(paths.REFERENCE_MAPS) / name)
+            except (OSError, ValueError, KeyError):
+                self._maps[name] = None
+        return self._maps[name]
 
     def draw(self, source, view: np.ndarray, scale: float) -> None:
         with self.lock:
@@ -411,6 +428,101 @@ class MapProbeJob(Job):
         return probemap.build_map(self.session, self.out, self.src.label)
 
 
+class MapReferenceJob(Job):
+    """Measure where the printed boards and loose markers really are, together
+    (spt.refmap): film them with one camera, holding still now and then; Save builds
+    the reference map."""
+
+    name = "map-reference"
+    title = "Map reference"
+    group = "Reference map"
+    description = ("Once per setup of printed pieces: stick the reference board, the target board and loose "
+                   "markers around the object (flat, not moving). Film them with one calibrated camera, holding "
+                   "still now and then with two or more pieces in view, each new piece together with mapped ones. "
+                   "Save writes the reference map; Digitize then measures from whichever pieces are in view.")
+
+    @classmethod
+    def fields(cls) -> list[dict]:
+        maps = [[str(p), f"add to {p.name.removesuffix(refmap.SUFFIX)}"] for p in refmap.list_maps()[::-1]]
+        return [
+            camera_field(),
+            {"name": "map_name", "label": "map name", "type": "text", "default": "reference"},
+            {"name": "start", "label": "start from", "type": "select", "default": "",
+             "choices": [["", "a new map (the reference board)"]] + maps},
+            {"name": "views", "label": "views to aim for", "type": "number", "default": 30, "step": 1},
+            {"name": "min_turn", "label": "new view turn (deg)", "type": "number", "default": 8.0, "step": 1},
+        ]
+
+    def start(self, hub) -> None:
+        super().start(hub)
+        o = self.options
+        name = "".join(ch for ch in str(o.get("map_name") or "reference").strip() if ch.isalnum() or ch in " _-")
+        if not name:
+            raise ValueError("map name: letters, digits, space, _ or -")
+        self.src = pick_source(hub, o.get("camera"))
+        start = MarkerMap.load(o["start"]) if o.get("start") else None
+        self.views = _num(o, "views", int)
+        self.out = refmap.map_path(name)
+        self.session = refmap.RefMapSession(self.src.calib, start, min_turn=_num(o, "min_turn"))
+        self.observer = refmap.RefObserver(self.session.catalog)
+        self.obs: dict = {}
+        self.step = refmap.RefStep("none")
+        self.message, self.message_until = "", 0.0
+        hub.log(f"map reference: {len(self.session.catalog.elements)} printed pieces known "
+                f"(reference + target boards, loose markers); {self.src.label}; Save builds {self.out}"
+                + (" (replaces the map there)" if self.out.exists() else ""))
+        if getattr(hub, "screen_state", lambda: None)():
+            hub.log("map reference: WARNING the board screen is showing: its reference board has the same "
+                    "markers as the printed one - hide it while mapping")
+
+    def process(self, source, number: int, data) -> None:
+        if source.key != self.src.key:
+            return
+        obs, _ = self.observer.observe(data)
+        with self.lock:
+            step = self.session.update(obs)
+            self.obs, self.step = obs, step
+            if step.state == "kept":
+                text = f"view {len(self.session.views)} kept"
+                if step.added:
+                    text += ": mapped " + ", ".join(refmap.piece_name(k) for k in step.added)
+                self.message, self.message_until = text, time.perf_counter() + (3.0 if step.added else 1.5)
+                self.hub.beep(1600 if step.added else 1400, 60)
+                if step.added:
+                    self.hub.log(f"map reference: {text}")
+
+    def draw(self, source, view: np.ndarray, scale: float) -> None:
+        if source.key != self.src.key:
+            return
+        with self.lock:
+            refmap.draw_view(view, self.session, self.obs, self.step.state, scale)
+
+    def state(self) -> dict:
+        with self.lock:
+            s, step = self.session, self.step
+            thin, unlinked = s.coverage()
+            enough = len(s.views) >= self.views and len(s.map.elements) >= 2 and not thin
+            hint = self.message if time.perf_counter() < self.message_until else refmap.HINTS.get(step.state, "")
+            if unlinked and step.state in ("same", "kept") and time.perf_counter() >= self.message_until:
+                hint = (f"not mapped yet: {', '.join(refmap.piece_name(k) for k in unlinked)} - show each together "
+                        "with mapped pieces, from two or more angles")
+            if enough and not unlinked:
+                hint = "enough views - Save builds the map (more views still help)"
+            names = lambda keys: ", ".join(refmap.piece_name(k) for k in keys) or "none"  # noqa: E731
+            numbers = {"views": f"{len(s.views)} (aim {self.views})",
+                       "mapped": f"{len(s.map.elements)}: {names(sorted(s.map.elements))}",
+                       "seen, not mapped yet": names(unlinked),
+                       "need more views": names(thin),
+                       "in view now": names(sorted(self.obs)) + (f"   (map fit {step.pose.rms_px:.2f} px)"
+                                                                 if step.pose is not None else "")}
+        return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers, "done": enough}
+
+    def finish(self, save: bool) -> list[str]:
+        if not save:
+            return ["cancelled, nothing saved"]
+        return refmap.build_map(self.session, self.out, self.src.label)
+
+
 def list_scenes() -> list[Path]:
     return sorted(Path(paths.SCENES).glob("scene_*.json"))
 
@@ -426,6 +538,7 @@ class DigitizeJob(Job):
                    "the open project (or a points file). The view shows the tip and the points.")
     actions = [{"name": "add", "label": "Add point here"}, {"name": "undo", "label": "Undo last point"}]
     clock = staticmethod(time.perf_counter)  # frame times (tests replace it)
+    ref_map_name: str | None = None  # the reference map measured from (file name), if one
 
     @classmethod
     def fields(cls) -> list[dict]:
@@ -436,7 +549,8 @@ class DigitizeJob(Job):
             {"name": "probe", "label": "probe", "type": "select", "choices": probes,
              "default": probes[0][0] if probes else None},
             {"name": "scene", "label": "reference board", "type": "select", "default": "",
-             "choices": board_choices(list_scenes())},
+             "choices": board_choices(list_scenes())
+             + [[str(p), f"reference map: {p.name.removesuffix(refmap.SUFFIX)}"] for p in refmap.list_maps()[::-1]]},
             {"name": "ref_square_mm", "label": "reference square (mm)", "type": "number", "default": "", "step": 0.001,
              "placeholder": "from the scene / nominal"},
             {"name": "frames", "label": "frames per point", "type": "number", "default": 15, "step": 1},
@@ -466,9 +580,25 @@ class DigitizeJob(Job):
         if scene_file == "" and not self.camera_frame and board_scene(hub, ""):
             scene_file = board_scene(hub, "")
             hub.log(f"digitize: the board screen shows '{shown['layout']}': using its reference board")
+        elif scene_file == "" and not self.camera_frame and refmap.list_maps():
+            scene_file = str(refmap.list_maps()[-1])  # automatic, no board screen: the newest reference map
+            hub.log(f"digitize: automatic: the newest reference map, {Path(scene_file).name}")
         elif scene_file == "printed" and shown and not self.camera_frame:
             hub.log(f"digitize: the board screen is showing '{shown['layout']}', but the printed board's size "
                     "is used: if the board in view is the screen's, pick 'automatic'")
+        ref_map = None
+        if scene_file.endswith(refmap.SUFFIX) and not self.camera_frame:
+            ref_map = MarkerMap.load(scene_file)
+            if ref_map.extras.get("kind") != "reference":
+                raise ValueError(f"{Path(scene_file).name} is not a reference map")
+            self.ref_map_name = Path(scene_file).name
+            hub.log(f"digitize: reference map {ref_map.name}: "
+                    + ", ".join(refmap.piece_name(k) for k in sorted(ref_map.elements))
+                    + "; points are measured from whichever of them are in view (one board, or two markers)")
+            if shown:
+                hub.log("digitize: WARNING the board screen is showing: its reference board has the same markers "
+                        "as the printed one - hide it while using the printed pieces")
+            scene_file = ""
         if scene_file not in ("", "printed"):
             scene = Scene.load(scene_file)
             ref_b = scene.board("reference")
@@ -478,7 +608,7 @@ class DigitizeJob(Job):
             targets = scene.target_points()
         self.session = digitize.DigitizeSession(self.src.calib, REFERENCE.scaled(ref_square), probe, targets,
                                                 frames_per_point=_num(o, "frames", int),
-                                                camera_frame=self.camera_frame,
+                                                camera_frame=self.camera_frame, ref_map=ref_map,
                                                 auto_capture=o.get("auto_capture") == "on")
         n = _num(o, "smooth", int) if o.get("smooth") not in (None, "") else SMOOTH_FRAMES
         hold = self.session.max_gap_s  # missed for a moment: shown where it was last seen
@@ -489,7 +619,7 @@ class DigitizeJob(Job):
         self.small = None  # the latest picture, small (to check the camera stayed put)
         self.wait_since = None  # (small picture, board pose) when the first waiting point was taken
         self.base = f"camera: {self.src.label}" if self.camera_frame else "reference"
-        if not self.camera_frame:
+        if not self.camera_frame and ref_map is None:
             hub.log(f"digitize: reference board squares {self.session.reference.square_mm:.3f} mm")
         stamp = time.strftime("%Y%m%d_%H%M%S")
         # With a project open, captures go into it (named by its current point) and the
@@ -563,7 +693,8 @@ class DigitizeJob(Job):
         p.record(p.current, Capture([round(float(v), 4) for v in point.xyz], round(point.spread, 4),
                                     len(point.samples), time.strftime("%Y-%m-%d %H:%M:%S"), self.src.label,
                                     self.probe_name, self.tip_text, self.points_csv.name,
-                                    None if self.camera_frame else self.session.reference.square_mm, self.base))
+                                    None if self.camera_frame else self.session.reference.square_mm, self.base,
+                                    ref_map=self.ref_map_name))
         self.hub.log(f"project {p.name}: {point.label} captured; next "
                      + (p.current or "a new point"))
 
@@ -1093,4 +1224,5 @@ class MeasureJob(Job):
 
 
 # In the order the page lists them (by group, in the order they are done).
-JOBS = {j.name: j for j in (CalibrateJob, MapProbeJob, PivotJob, PreviewJob, DigitizeJob, MeasureJob)}
+JOBS = {j.name: j for j in (CalibrateJob, MapProbeJob, PivotJob, MapReferenceJob, PreviewJob, DigitizeJob,
+                             MeasureJob)}

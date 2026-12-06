@@ -67,6 +67,7 @@ position is then known exactly; see [docs/PHASE0.md](docs/PHASE0.md#2a-or-show-t
 | `spt/guided.py` | Guided live calibration logic |
 | `spt/live_measure.py` | Live measurement test logic |
 | `spt/probe.py`, `spt/pivot.py`, `spt/pivot_session.py` | Probe files (board or marker map + tip), probe tracking, pivot calibration and the live pivot ([docs/PROBE.md](docs/PROBE.md)) |
+| `spt/refmap.py` | Reference maps: printed boards and loose markers measured into the reference board's frame ([docs/REFERENCE_MAP.md](docs/REFERENCE_MAP.md)) |
 | `spt/project.py` | Projects: point lists (CSV), captures, 3-point coordinate frame, export ([docs/PROJECTS.md](docs/PROJECTS.md)) |
 | `spt/ui/` | Browser UI: server, camera hub, jobs, board screen, page ([docs/UI.md](docs/UI.md)) |
 | `spt/cli.py` | `python -m spt ...` commands |
@@ -83,6 +84,7 @@ output/
   calibrations/   <camera>.calib.json   (old/ = superseded)
   scenes/         scene_<layout>.json   boards shown on a screen = exact truth
   probes/         probe definitions: *.probe.json, *.prism.json, *.map.json
+  reference_maps/ <name>.refmap.json: printed pieces measured together (+ _views.json)
   print/          print_all_letter.pdf, boards/, markers/, templates/
   measurements/   measure/, measure_live/, measure_multi/, points/, pivot/
   ui/             settings.json   what the browser UI remembers

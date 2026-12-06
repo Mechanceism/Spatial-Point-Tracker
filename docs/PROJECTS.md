@@ -95,6 +95,10 @@ A project keeps one: its first capture sets it (the reference board, or one name
 camera), and captures from anything else are refused (use another project). The
 Project panel shows it ("frame: ...").
 
+Measured with a reference map ([REFERENCE_MAP.md](REFERENCE_MAP.md)), a capture is in the
+printed reference board's frame and records the map (`ref_map`); Preview places the
+points with it.
+
 Captures are stored as measured (in the board's or the camera's frame), with their spread,
 time, camera, probe and tip (`ball r5`: the position is the ball's centre). **The
 reference board must not move relative to the object while a project is captured**: a

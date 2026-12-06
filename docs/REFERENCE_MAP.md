@@ -1,0 +1,82 @@
+# Reference maps
+
+One reference board only covers what the camera can see while that board is in view.
+A **reference map** ties several printed pieces together: the reference board, the
+target board and the loose markers (`output/print/print_all_letter.pdf`, one of each
+ID). Mapping measures where each piece really is; Digitize then measures from
+**whichever mapped pieces are in view**, so the camera (or the object) can move further
+and the reference board doesn't need to be visible.
+
+The map's origin is the **printed reference board** (its own frame: x right, y down,
+z into the board). Points measured from a map are in the same frame as points measured
+from that board alone, so a project can mix both, as long as the board hasn't moved.
+
+## The pieces
+
+| piece | size | IDs |
+|---|---|---|
+| reference board | 7 x 5 squares, 30 mm | 0-16 |
+| target board | 5 x 4 squares, 25 mm | 20-29 |
+| loose markers | 165, 90, 75, 50, 35, 25 mm | 100-177 (sizes from `output/print/markers/loose_markers.json`) |
+
+The wand's markers (60-83) are never part of a map. The board screen's reference board
+uses the **same IDs as the printed one**: hide the board screen while mapping or
+measuring with printed pieces (Map reference and Digitize warn in the log).
+
+## Placing them
+
+- Stick every piece **flat** on something rigid, fixed to the object. **Nothing may
+  move afterwards**, relative to the object or to the other pieces: a moved piece puts
+  every point measured from it in the wrong place (map again).
+- Put the reference board where it is often in view.
+- Spread pieces so that, from every place the camera will be, **one board or two
+  markers** are in view. Bigger markers far from the camera, small ones close.
+- Accuracy is best with several pieces in view, close to the points measured. One small
+  piece alone, far from the points, gives a few mm (mostly in depth).
+- Measuring the printed scale with calipers is still the best check (docs/PHASE0.md:
+  the reference board's 5 squares across = 150 mm).
+
+## Mapping (browser UI: Map reference)
+
+1. Open a calibrated camera. Hide the board screen.
+2. Pick **Map reference**; give the map a name (default `reference`); start from a new
+   map, or *add to* a saved one (new pieces join it; its pieces are measured again).
+3. Start, then move the camera (or the object) around the pieces, **holding still a
+   moment** for each view. A view is kept (beep) when the picture holds still, it shows
+   two or more pieces, and it is new: a piece with fewer than 3 views, or turned 8° from
+   the kept views.
+4. Pieces are blue once mapped, orange until then. An orange piece joins the map when
+   two kept views **agree** on where it is: show it **together with mapped pieces**, from
+   two or more angles. Pieces link through each other: a marker next to the target
+   board can be mapped from views that never show the reference board.
+5. The numbers say what is mapped, what is seen but not mapped yet, and what needs more
+   views. Save (green once there are enough views) builds the map:
+   `output/reference_maps/<name>.refmap.json` (+ `_views.json`, the raw observations).
+
+The build is a bundle adjustment over every kept view with the reference board held
+still (`spt/markermap.py: refine`). The report lists each piece: its views, its centre
+in the reference board's frame, how far the adjustment moved it from where it was
+linked, and its fit. A fit above 1.5 px is flagged: that piece is probably not flat, or
+moved while mapping.
+
+## Measuring with it
+
+Digitize's **reference board** setting lists the saved maps ("reference map: <name>").
+*Automatic* uses the board screen's board when the screen is showing, else **the newest
+reference map**, else the printed board alone. A pose needs one board (6+ corners) or
+two or more markers (8+ corners): one small marker alone can flip, so it is not used.
+The pieces in view are outlined in blue. Each capture records the map it was measured
+with (`ref_map` in project.json), and Preview places a project's points with that map.
+
+## Code
+
+`spt/refmap.py`: the printed catalogue, `RefObserver` (boards + loose markers in a
+frame), `RefMapSession` (keeping views, linking pieces by agreeing views), `build_map`,
+`locate_map`. The job: `MapReferenceJob` in `spt/ui/jobs.py`. Tests: `tests/test_refmap.py`
+(a synthetic layout whose far pieces link only through others; the built map within
+0.5 mm of the truth).
+
+## Later
+
+Re-solving a map without losing points already measured from it; a map from two
+cameras at once; mapping with the phone.

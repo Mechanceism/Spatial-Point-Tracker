@@ -111,8 +111,11 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   - [x] Pivot the printed hex30's ball tip: two cameras, 0.77 mm RMS, length 80.01 mm =
         calipers 80.0 mm
   - [x] Loose marker sheets (`marker-sheets`): 165-25 mm, DICT_5X5_250 IDs 100-177
-  - [ ] Multi-board reference maps for a large object; grow by adding boards seen
-        together with mapped ones; re-solve without losing stored points
+  - [x] Multi-board reference maps (docs/REFERENCE_MAP.md, 2026-12-05): printed boards +
+        loose markers linked by agreeing views into the reference board's frame, bundle
+        adjusted; Map reference job; Digitize / Preview measure from any mapped pieces
+  - [ ] Map reference on the real printed pieces (not tried on hardware yet)
+  - [ ] Re-solve a map without losing points already measured from it
 - [x] Poses from any visible markers of a marker map (`markermap.locate`)
 - [x] pivot / digitize using a probe marker map instead of the phone-screen board
       (`--probe <design>.map.json`; tip in the map file; raw pivot detections saved)

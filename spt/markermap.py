@@ -242,11 +242,14 @@ class RefineReport:
 
 
 def refine(start: MarkerMap, frames: list[Observation], calib, fixed: str | None = None,
-           iterations: int = 50, min_points: int = 8, min_seen: int = 2) -> tuple[MarkerMap, RefineReport]:
+           iterations: int = 50, min_points: int = 8, min_seen: int = 2,
+           align: bool = True) -> tuple[MarkerMap, RefineReport]:
     """Bundle-adjust element poses (and frame poses) from frames of one calibrated camera.
 
     Elements seen in fewer than ``min_seen`` usable frames keep their starting pose.
-    ``fixed`` is the element held still (default: the most observed one).
+    ``fixed`` is the element held still (default: the most observed one). ``align``:
+    move the result onto the starting map by a best fit (a probe's design frame); off,
+    the map stays in the fixed element's frame (a reference map: the reference board's).
     """
     K, dist = calib.camera_matrix, calib.dist_coeffs
     # initial frame poses from the starting map
@@ -369,8 +372,11 @@ def refine(start: MarkerMap, frames: list[Observation], calib, fixed: str | None
         e = work.elements[k]
         e.R, e.t = element_pose(params, k)
     keys = sorted(work.elements)
-    Rfit, tfit = rigid_fit(work.all_points(keys), start.all_points(keys))
-    out = work.transformed(Rfit, tfit)
+    if align:
+        Rfit, tfit = rigid_fit(work.all_points(keys), start.all_points(keys))
+        out = work.transformed(Rfit, tfit)
+    else:
+        out = work
 
     frame_rms, elem_sq = [], {}
     for f in range(nf):

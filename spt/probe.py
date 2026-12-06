@@ -214,10 +214,12 @@ class ProbeTracker:
         else:
             self._board = BoardDetector(probe.board)
 
-    def detect(self, gray) -> Detection | dict[int, np.ndarray] | None:
+    def detect(self, gray, markers: dict | None = None) -> Detection | dict[int, np.ndarray] | None:
+        """``markers``: the frame's markers if already detected (a map probe uses them)."""
         if self._board is not None:
             return self._board.detect(gray)
-        found = {i: c for i, c in self._markers.detect(gray).items() if i in self._ids}
+        found = self._markers.detect(gray) if markers is None else markers
+        found = {i: c for i, c in found.items() if i in self._ids}
         return found or None
 
     def pose(self, det, calib, min_points: int = MIN_POSE_CORNERS) -> Pose | None:

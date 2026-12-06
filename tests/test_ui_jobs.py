@@ -41,13 +41,14 @@ def out(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "PROBES", tmp_path / "probes")
     monkeypatch.setattr(paths, "MEASUREMENTS", tmp_path / "measurements")
     monkeypatch.setattr(paths, "SCENES", tmp_path / "scenes")
+    monkeypatch.setattr(paths, "REFERENCE_MAPS", tmp_path / "reference_maps")
     (tmp_path / "probes").mkdir()
     (tmp_path / "scenes").mkdir()
     return tmp_path
 
 
 def test_all_jobs_listed_with_their_fields(out):
-    assert set(JOBS) == {"preview", "pivot", "map-probe", "digitize", "calibrate", "measure"}
+    assert set(JOBS) == {"preview", "pivot", "map-probe", "map-reference", "digitize", "calibrate", "measure"}
     assert [f["name"] for f in MapProbeJob.fields()][0] == "camera"
     assert [a["name"] for a in DigitizeJob.actions] == ["add", "undo"]
 
@@ -704,3 +705,93 @@ def test_the_camera_check_sees_a_moved_picture(out):
     job.process(hub.sources["cam"], 3, np.roll(img, 30, axis=1))  # the camera turned a little
     text, still = job.camera_check()
     assert not still and abs(float(text.split("shifted ")[1].split(" px")[0]) - 30) < 3
+
+
+def test_map_reference_job_maps_the_pieces_and_digitize_offers_the_map(out):
+    from test_refmap import cameras, seen, truth
+
+    from spt.ui.jobs import MapReferenceJob
+
+    rng = np.random.default_rng(3)
+    real = truth()
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    job = MapReferenceJob({"map_name": "bench / 1", "views": 10, "min_turn": 8})
+    job.start(hub)
+    job.observer.observe = lambda data, markers=None: (data, [])  # synthetic observations as the frames
+    cam_src, n = hub.sources["cam"], 0
+    for cam in cameras(rng):
+        for _ in range(5):
+            job.process(cam_src, n, seen(real, cam, rng))
+            n += 1
+        job.process(cam_src, n, {})
+    st = job.state()
+    assert st["numbers"]["mapped"].startswith("6: ") and st["numbers"]["seen, not mapped yet"] == "none"
+    assert st["done"]
+    lines = job.finish(True)
+    path = out / "reference_maps" / "bench  1.refmap.json"  # unsafe characters dropped from the name
+    assert path.exists() and any("wrote" in ln for ln in lines)
+    choices = next(f for f in DigitizeJob.fields() if f["name"] == "scene")["choices"]
+    assert [str(path), "reference map: bench  1"] in choices
+
+
+def test_digitize_measures_from_a_reference_map_with_the_reference_board_out_of_view(out):
+    from synth import look_at, render
+
+    from spt.boards import REFERENCE, TARGET
+    from spt.digitize import DigitizeSession
+    from spt.pose import Pose
+    from test_digitize import TIP
+
+    mmap = MarkerMap("bench", extras={"kind": "reference"})
+    mmap.add_board(REFERENCE)
+    mmap.add_board(TARGET, R=np.eye(3), t=np.array([240.0, 0.0, 0.0]))  # beside it, measured by mapping
+    R, t = look_at(np.array([230.0, 120.0, 0.0]), 10, -10, 650)
+    ref = Pose(R, t)
+    tgt = ref.compose(Pose(np.eye(3), np.array([240.0, 0.0, 0.0])))
+    target_xyz = np.array([150.0, 110.0, 0.0])
+    probe = ref.compose(Pose(np.eye(3), target_xyz - TIP))
+    wand = calibrated_probe()
+    img = render([(TARGET, tgt.R, tgt.t), (wand.board, probe.R, probe.t)], px_per_mm=10)  # no reference board
+    s = DigitizeSession(CameraCalibration(SIZE, K.copy(), np.zeros(5)), REFERENCE, wand, {}, frames_per_point=5,
+                        ref_map=mmap, auto_capture=False)
+    for i in range(6):
+        step = s.update("f", img, i * 0.04)
+    assert step.state == "tracking", step.reason
+    p = s.capture_now()
+    assert np.linalg.norm(p.xyz - target_xyz) < 1.5  # in the reference board's frame
+    # Without the map, the same picture has no reference board.
+    plain = DigitizeSession(CameraCalibration(SIZE, K.copy(), np.zeros(5)), REFERENCE, wand, {}, frames_per_point=5)
+    assert plain.update("f", img, 0.0).reason == "reference board not found"
+
+
+def test_preview_places_points_with_the_reference_map_they_were_measured_with(out):
+    from synth import look_at, render
+
+    from spt.boards import REFERENCE, TARGET
+    from spt.detect import BoardDetector
+    from spt.pose import Pose
+    from spt.project import Capture, Project
+    from spt.ui.jobs import PreviewJob
+
+    (out / "reference_maps").mkdir()
+    mmap = MarkerMap("bench", extras={"kind": "reference"})
+    mmap.add_board(REFERENCE)
+    mmap.add_board(TARGET, R=np.eye(3), t=np.array([240.0, 0.0, 0.0]))
+    mmap.save(out / "reference_maps" / "bench.refmap.json")
+    project = Project.create("mapped", out / "projects")
+    project.add_point("a")
+    project.record("a", Capture([100.0, 50.0, 0.0], 0.1, 15, "2026-12-05 20:00:00", ref_square_mm=30.0,
+                                ref_map="bench.refmap.json"))
+    assert project.reference_map() == "bench.refmap.json"
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    hub.project, hub.overlay = project, {"points": True, "tip": True}
+    job = PreviewJob()
+    job.start(hub)
+    R, t = look_at(np.array([230.0, 120.0, 0.0]), 10, -10, 650)
+    ref = Pose(R, t)
+    tgt = ref.compose(Pose(np.eye(3), np.array([240.0, 0.0, 0.0])))
+    img = render([(TARGET, tgt.R, tgt.t)], px_per_mm=10)  # only the target board in view
+    boards = {"target": BoardDetector(TARGET).detect(img)}
+    pose = job._reference_pose(hub.sources["cam"], boards, {})
+    # A small board alone, 240 mm from the origin: a few mm, mostly in depth (more pieces in view do better).
+    assert pose is not None and np.linalg.norm(pose.t - ref.t) < 4.0

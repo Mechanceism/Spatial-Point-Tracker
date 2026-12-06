@@ -28,7 +28,9 @@ from .boards import BoardSpec
 from .calibration import CameraCalibration
 from .detect import BoardDetector
 from .pose import MIN_POSE_CORNERS, Pose, estimate_pose, interpolate_pose, pose_row, relative_pose, turn_deg
+from .markermap import MarkerMap
 from .probe import REFERENCE_COLOR, WAND_COLOR, AnyProbe, ProbeTracker, draw_detection
+from .refmap import RefObserver, locate_map
 
 
 CAMERA = Pose(np.eye(3), np.zeros(3))  # the camera's own frame (camera-frame mode)
@@ -99,6 +101,7 @@ class DigitizeSession:
     # the point's frames; when both are seen again, each frame in the gap where the wand
     # was seen is filled in with the board's pose interpolated between before and after
     # (if the board moved less than gap_mm / gap_deg across the gap).
+    ref_map: MarkerMap | None = None  # a reference map (printed boards + loose markers): measured from it
     max_gap_s: float = 0.5
     gap_mm: float = 5.0
     gap_deg: float = 2.0
@@ -110,6 +113,7 @@ class DigitizeSession:
             raise ValueError("the probe tip is not calibrated (run pivot first)")
         self.tip_offset = np.asarray(self.probe.tip.offset, dtype=np.float64)
         self.ref_detector = BoardDetector(self.reference)
+        self.ref_observer = RefObserver(self.ref_map) if self.ref_map is not None else None
         self.tracker = ProbeTracker(self.probe)
         tip = self.probe.tip
         # Where the tip (ball centre) should be when it touches each target.
@@ -127,10 +131,16 @@ class DigitizeSession:
     def _observe(self, gray: np.ndarray) -> tuple[Pose | None, Pose | None, str]:
         """The board's and the wand's poses in a frame (None when not found or fitted
         worse than the limit) and what is wrong, if anything."""
-        ref_det = None if self.camera_frame else self.ref_detector.detect(gray)
-        probe_det = self.tracker.detect(gray)
+        if self.ref_observer is not None and not self.camera_frame:
+            markers = self.ref_observer.markers.detect(gray)  # once, for the map and the wand
+            obs, ref_det = self.ref_observer.observe(gray, markers)
+            probe_det = self.tracker.detect(gray, markers)
+            ref = locate_map(self.ref_map, obs, self.calib)
+        else:
+            ref_det = None if self.camera_frame else self.ref_detector.detect(gray)
+            probe_det = self.tracker.detect(gray)
+            ref = CAMERA if self.camera_frame else estimate_pose(self.ref_detector, ref_det, self.calib)
         self.last_detections = (ref_det, probe_det)
-        ref = CAMERA if self.camera_frame else estimate_pose(self.ref_detector, ref_det, self.calib)
         probe = self.tracker.pose(probe_det, self.calib, self.min_probe_points)
         self.last_ref, self.last_probe = ref, probe
         why = "reference board not found" if ref is None else "probe not found" if probe is None else ""
@@ -399,7 +409,8 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
     dot = max(3, w // 320)
     text = max(0.45, w / 1900)
     ref_det, probe_det = session.last_detections
-    draw_detection(image, ref_det, REFERENCE_COLOR, scale)
+    for d in ref_det if isinstance(ref_det, list) else [ref_det]:  # a reference map: its pieces in view
+        draw_detection(image, d, REFERENCE_COLOR, scale)
     draw_detection(image, probe_det, WAND_COLOR, scale)
     ref = ref_pose or (step.sample.ref if step.sample is not None else session.last_ref)
     if ref is not None and session.targets:

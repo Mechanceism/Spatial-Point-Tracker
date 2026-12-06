@@ -133,6 +133,8 @@ function renderJobForm() {
       }
       input = el("select", {}, ...choices.map(([v, t]) => el("option", { value: v }, t)));
       if (!choices.length) input.append(el("option", { value: "" }, "(none)"));
+    } else if (f.type === "text") {
+      input = el("input", { type: "text", placeholder: f.placeholder || null });
     } else {
       input = el("input", { type: "number", step: f.step || "any", placeholder: f.placeholder || null });
     }
@@ -533,9 +535,14 @@ function renderBoardLine(s) {
   if (field) {
     const v = (jobValues[job.name] || {}).scene ?? field.default ?? "";
     const scenes = options.scenes || {};
-    let file = v === "printed" ? null : v || (sc && sc.scene) || null;
+    const maps = options.ref_maps || [];
+    const isMap = (f) => f && f.endsWith(".refmap.json");
+    let file = v === "printed" ? null : v || (sc && sc.scene) || (maps.length ? maps[0].path : null);
     const info = file ? scenes[file] || Object.entries(scenes).find(([k]) => k.endsWith(file.split(/[\\/]/).pop()))?.[1] : null;
-    if (file && info) parts.push(`Reference board: the board screen's ${info.layout} layout, squares ${info.ref_square_mm} mm`);
+    const m = isMap(file) ? maps.find((x) => x.path === file) : null;
+    if (m) parts.push(`Reference: map ${m.name}${v ? "" : " (automatic: the newest)"}, ${m.pieces} pieces: ${m.list}` +
+      (sc ? " - hide the board screen: its reference board has the same markers as the printed one" : ""));
+    else if (file && info) parts.push(`Reference board: the board screen's ${info.layout} layout, squares ${info.ref_square_mm} mm`);
     else if (file) parts.push("Reference board: the board screen's");
     else parts.push("Reference board: printed, 30 mm squares" + (sc ? ` (the board screen shows ${sc.layout}: pick automatic if that is the board in view)` : ""));
   }

@@ -63,11 +63,17 @@ board screen.
   and the numbers list the faces and neighbour pairs still short. Save (green when
   there are enough views) builds `output/probes/<design>.map.json` like `map-probe`;
   a tip already pivoted in that file is kept (pivot again to be sure).
+- **Map reference** (one camera): film the printed pieces (reference board, target
+  board, loose markers) holding still now and then, two or more in view; mapped pieces
+  turn blue. Save builds `output/reference_maps/<name>.refmap.json`. See
+  [REFERENCE_MAP.md](REFERENCE_MAP.md).
 - **Digitize** (one camera): probe (the list says each probe's tip), the reference
   board, frames per point, measure from. **Reference board: automatic** (default) uses
   the board screen's board when the screen is showing (its real square size: the
   `measure` layout's are 24.48 mm at pitch 0.153, not the printed 30 mm), else the
-  printed one; or pick printed, or a layout. The log says the square size used. **The
+  newest reference map if there is one ([REFERENCE_MAP.md](REFERENCE_MAP.md): measured
+  from whichever mapped pieces are in view), else the printed board; or pick printed, a
+  layout, or a map. The log says the square size (or the map's pieces) used. **The
   size must be right**: a wrong size makes every point move as the camera moves. Press
   **Add point here** (also the Project panel's **Add point**) to record a new point
   where the tip is now (the average of the frames since it last moved). Without the

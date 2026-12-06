@@ -49,6 +49,7 @@ class Capture:
     frame: str = "reference"  # measured from: "reference" (the board) or "camera: <camera name>"
     pending: bool = False  # taken without the board in view: camera coordinates, waiting to be joined
     joined: bool = False  # was pending, joined when the board came back (the camera assumed still)
+    ref_map: str | None = None  # the reference map it was measured with (file name), if any
 
     def to_json(self) -> dict:
         return dict(self.__dict__)
@@ -262,6 +263,12 @@ class Project:
         with self.lock:
             return [(p.name, p.xyz, p.name == self.current) for p in self.points
                     if p.xyz is not None and not p.hidden]
+
+    def reference_map(self) -> str | None:
+        """The reference map of the latest capture measured with one (file name)."""
+        with self.lock:
+            caps = [c for p in self.points for c in p.captures if c.ref_map]
+        return max(caps, key=lambda c: c.time).ref_map if caps else None
 
     def reference_square_mm(self) -> float | None:
         """The reference board square size of the latest capture that recorded one."""

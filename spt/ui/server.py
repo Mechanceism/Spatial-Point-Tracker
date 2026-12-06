@@ -176,11 +176,28 @@ class UIServer:
             "projects": list_projects(self.projects_root),
             "job_groups": list(GROUPS),
             "scenes": self.scene_boards(),
+            "ref_maps": self.ref_maps(),
             "jobs": [{"name": j.name, "title": j.title, "group": j.group, "description": j.description,
                       "screen_layout": j.screen_layout, "ready": True, "fields": j.fields()} for j in JOBS.values()]
                     + [{"name": n, "title": t, "group": "General use", "description": "", "ready": False}
                        for n, t in COMING_JOBS],
         }
+
+    @staticmethod
+    def ref_maps() -> list[dict]:
+        """The saved reference maps, newest first: path, name, pieces."""
+        from .. import refmap
+        from ..markermap import MarkerMap
+
+        out = []
+        for p in refmap.list_maps()[::-1]:
+            try:
+                m = MarkerMap.load(p)
+            except Exception:  # noqa: BLE001 - an unreadable file: leave it out
+                continue
+            out.append({"path": str(p), "name": m.name, "pieces": len(m.elements),
+                        "list": ", ".join(refmap.piece_name(k) for k in sorted(m.elements))})
+        return out
 
     @staticmethod
     def scene_boards() -> dict:

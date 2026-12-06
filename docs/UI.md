@@ -41,7 +41,8 @@ board screen.
   - **Board screens:** monitor, layout and pixel pitch (filled in from the last scene
     shown on that monitor), **Show on this monitor** / **Hide all**. **One board screen
     per monitor, several at once** (e.g. one per display): each monitor has its own
-    full-screen window, listed with its layout, size check and its own **Hide**; showing
+    full-screen window, always in front of other applications' windows (Hide it to use
+    that monitor), listed with its layout, size check and its own **Hide**; showing
     another layout on a monitor replaces that monitor's. Two screens may show the same
     board (the same markers): fine while each camera sees only one of them (a camera
     seeing both is confused); the log warns and the screen's row says so. The jobs

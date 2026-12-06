@@ -302,6 +302,7 @@ def show(scene: Scene, monitor: Monitor, seconds: float | None = None) -> tuple[
     cv2.moveWindow(name, monitor.x + 50, monitor.y + 50)
     cv2.setWindowProperty(name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
     cv2.imshow(name, img)
+    cv2.setWindowProperty(name, cv2.WND_PROP_TOPMOST, 1)  # in front of other applications
     for _ in range(5):
         cv2.waitKey(30)
     _, _, w, h = cv2.getWindowImageRect(name)

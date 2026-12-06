@@ -193,6 +193,8 @@ class BoardScreen:
                         cv2.setWindowProperty(name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
                         open_.add(monitor)
                     cv2.imshow(name, picture)
+                    # In front of other applications' windows (also ones opened later on that monitor).
+                    cv2.setWindowProperty(name, cv2.WND_PROP_TOPMOST, 1)
                     for _ in range(5):
                         cv2.waitKey(30)
                     _, _, w, h = cv2.getWindowImageRect(name)

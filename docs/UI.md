@@ -38,8 +38,9 @@ board screen.
   Its status (app version, temperature, thermal state, battery) shows in its row, and
   its temperature and thermal state on its view's caption (orange / red when hot).
 - **Boards:**
-  - **Board screens:** monitor, layout and pixel pitch (filled in from the last scene
-    shown on that monitor), **Show on this monitor** / **Hide all**. **One board screen
+  - **Board screens:** monitor, layout and the screen's size (filled in from the last
+    scene shown on that monitor): its **pixel pitch** (mm), its **diagonal** (inches) or
+    its **ppi**; type any one and the other two follow from the monitor's resolution, **Show on this monitor** / **Hide all**. **One board screen
     per monitor, several at once** (e.g. one per display): each monitor has its own
     full-screen window, always in front of other applications' windows (Hide it to use
     that monitor), listed with its layout, size check and its own **Hide**; showing

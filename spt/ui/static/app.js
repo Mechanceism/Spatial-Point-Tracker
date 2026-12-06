@@ -183,7 +183,22 @@ function jobOptions() {
 function fillPitch() {
   const m = options.monitors.find((x) => String(x.index) === $("monitor").value);
   if (m && m.pitch_mm) $("pitch").value = m.pitch_mm;
+  sizeFrom("pitch");
   fillCurve();
+}
+
+// The screen's size three ways: pixel pitch (mm), diagonal (inches), pixels per inch.
+// The one typed sets the other two from the monitor's resolution; the pitch is what is sent.
+function sizeFrom(which) {
+  const m = options && options.monitors.find((x) => String(x.index) === $("monitor").value);
+  const diagPx = m ? Math.hypot(m.width, m.height) : 0;
+  const v = Number($(which).value);
+  if (!(v > 0)) return;
+  const pitch = which === "pitch" ? v : which === "ppi" ? 25.4 / v : diagPx ? v * 25.4 / diagPx : 0;
+  if (!(pitch > 0)) return;
+  if (which !== "pitch") $("pitch").value = pitch.toFixed(4);
+  if (which !== "ppi") $("ppi").value = (25.4 / pitch).toFixed(1);
+  if (which !== "diag") $("diag").value = diagPx ? (pitch * diagPx / 25.4).toFixed(2) : "";
 }
 
 function fillCurve() {
@@ -774,6 +789,7 @@ function wire() {
     monitor: Number($("monitor").value), layout: $("layout").value, pitch_mm: Number($("pitch").value),
   }));
   $("hide-btn").onclick = (ev) => busy(ev.target, () => post("/api/screen/hide"));  // all of them
+  for (const id of ["pitch", "diag", "ppi"]) $(id).addEventListener("input", () => sizeFrom(id));
   $("start-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/start", { name: chosenJob, options: jobOptions() }));
   $("save-btn").onclick = (ev) => busy(ev.target, async () => { await post("/api/job/stop", { save: true }); await loadOptions(); });
   $("stop-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/stop", { save: false }));
@@ -804,6 +820,7 @@ function applySettings() {
     $("monitor").value = sc.monitor;
     $("layout").value = sc.layout;
     $("pitch").value = sc.pitch_mm;
+    sizeFrom("pitch");
   }
 }
 

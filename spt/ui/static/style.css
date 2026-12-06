@@ -254,3 +254,6 @@ dl.help { margin: 6px 0; font-size: 13px; }
 dl.help dt { font-weight: 600; margin-top: 6px; }
 dl.help dd { margin: 2px 0 0 14px; color: var(--muted); }
 .form-grid .inline input[type=number] { width: 5em; flex: 1; }
+
+.size-trio { flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.form-grid .inline.size-trio input[type=number] { width: 6.5em; min-width: 6.5em; flex: 0 0 6.5em; }

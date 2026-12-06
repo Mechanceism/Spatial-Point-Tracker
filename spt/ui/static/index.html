@@ -188,7 +188,11 @@
     <div class="form-grid">
       <label><span>monitor</span><select id="monitor" aria-label="Monitor"></select></label>
       <label><span>layout</span><select id="layout" aria-label="Layout"></select></label>
-      <label><span>pixel pitch (mm)</span><input id="pitch" type="number" step="0.0001" min="0.01" max="2"></label>
+      <label title="the screen's size: type any one of these, the others follow (from the monitor's resolution)"><span>screen size</span>
+        <span class="inline size-trio">
+          <input id="pitch" type="number" step="0.0001" min="0.01" max="2" aria-label="pixel pitch, mm"><span class="muted">mm pitch</span>
+          <input id="diag" type="number" step="0.1" min="1" max="200" aria-label="diagonal, inches"><span class="muted">in diagonal</span>
+          <input id="ppi" type="number" step="1" min="10" max="2000" aria-label="pixels per inch"><span class="muted">ppi</span></span></label>
       <label title="a curved monitor's radius: 1800 for an 1800R screen; 0 for a flat one"><span>curve radius (mm, 0 = flat)</span>
         <span class="inline"><input id="curve" type="number" step="100" min="0" max="100000"><button id="curve-set">Set</button></span></label>
     </div>

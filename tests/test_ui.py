@@ -778,3 +778,28 @@ def test_project_state_never_waits_for_the_job_while_holding_the_project(server,
         t.join(timeout=2.0)
         server.hub.job = None
     assert not t.is_alive()
+
+
+def test_a_plane_box_over_the_api(server, tmp_path, monkeypatch):
+    from spt import paths
+    monkeypatch.setattr(paths, "PROJECTS", tmp_path / "projects")
+    request(server, "POST", "/api/project/new", {"name": "Box"})
+    for name, xyz in {"a": (0, 0, 0), "b": (100, 0, 0), "c": (100, 60, 0), "d": (0, 60, 0), "far": (150, 30, 40)}.items():
+        request(server, "POST", "/api/project/import", {"csv": f"name\n{name}\n"})
+        for axis, v in zip("xyz", xyz):  # typed, as by double-clicking in the list
+            assert request(server, "POST", "/api/project/set", {"name": name, "axis": axis, "value": str(v)})[0] == 200
+    status, _, body = request(server, "POST", "/api/project/derive", {"kind": "plane", "names": ["a", "b", "c", "d"]})
+    assert status == 200 and json.loads(body)["names"] == ["plane 1"]
+    status, _, body = request(server, "POST", "/api/project/derive", {"kind": "projection", "names": ["far", "plane 1"]})
+    proj = json.loads(body)["names"][0]
+    rows = lambda: {r["name"]: r for r in json.loads(request(server, "GET", "/api/state")[2])["project"]["points"]}  # noqa: E731
+    assert rows()[proj]["xyz"][:2] == pytest.approx([150, 30], abs=1e-3)  # no box: anywhere on the plane
+    assert request(server, "POST", "/api/project/plane_box", {"name": "plane 1", "names": ["a", "b", "c", "d"]})[0] == 200
+    r = rows()
+    assert r["plane 1"]["derived"]["bounds"] == ["a", "b", "c", "d"]
+    assert r[proj]["xyz"][:2] == pytest.approx([100, 30], abs=1e-3)  # held at the box's edge
+    status, _, body = request(server, "POST", "/api/project/plane_box", {"name": "a", "names": ["b", "c", "d"]})
+    assert status == 400 and b"isn't a plane" in body
+    assert request(server, "POST", "/api/project/plane_box", {"name": "plane 1", "names": "a"})[0] == 400
+    assert request(server, "POST", "/api/project/plane_box", {"name": "plane 1", "names": []})[0] == 200
+    assert "bounds" not in rows()["plane 1"]["derived"]

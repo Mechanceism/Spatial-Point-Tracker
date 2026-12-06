@@ -103,3 +103,53 @@ def test_derived_points_without_keeping_the_points_used(tmp_path):
     p.set_frame("r0", "r1", "r2")
     with pytest.raises(ValueError, match="3-point frame"):
         p.derive("circle", list(ring), keep=False)
+
+
+def test_a_flat_plane_can_have_a_box_set_by_points(tmp_path):
+    p = make(tmp_path, {"a": [0, 0, 5], "b": [100, 0, 5], "c": [100, 60, 5], "d": [0, 60, 5],
+                        "far": [150, 30, 9], "k1": [10, 10, 0], "k2": [40, 30, 0], "k3": [10, 30, 0], "k4": [40, 10, 0], "e": [50, 0, 20]})
+    p.derive("plane", ["a", "b", "c", "d"])
+    assert "box" not in rows(p)["plane 1"]["confidence"]["detail"] and p.overlay_lines() == []
+    p.set_plane_box("plane 1", ["a", "b", "c", "d"])  # its own points
+    r = rows(p)["plane 1"]
+    assert r["derived"]["box_mm"] == pytest.approx([100, 60]) or r["derived"]["box_mm"] == pytest.approx([60, 100])
+    assert "box 100.0 x 60.0 mm" in r["confidence"]["detail"] or "box 60.0 x 100.0 mm" in r["confidence"]["detail"]
+    (name, outline), = p.overlay_lines()  # drawn as a closed outline
+    assert name == "plane 1" and len(outline) == 5 and np.allclose(outline[0], outline[-1])
+    # A projection onto it is held inside the box.
+    p.derive("projection", ["far", "plane 1"])
+    r = rows(p)["far on plane 1"]
+    assert r["xyz"] == pytest.approx([100, 30, 5], abs=1e-3) and "held at its edge, 50.00 mm over" in r["confidence"]["detail"]
+    # A box from other points (moved onto the plane); it follows them.
+    p.set_plane_box("plane 1", ["k1", "k2", "k3", "k4"])
+    assert sorted(rows(p)["plane 1"]["derived"]["box_mm"]) == pytest.approx([20, 30])
+    p.record("k2", cap([70, 30, 0]))
+    p.record("k4", cap([70, 10, 0]))
+    assert sorted(rows(p)["plane 1"]["derived"]["box_mm"]) == pytest.approx([20, 60])
+    p.remove_point("k2")  # a box point gone: the plane stays, without its box
+    r = rows(p)["plane 1"]
+    assert r["xyz"] is not None and "no box: k2 is gone" in r["confidence"]["detail"]
+    p.undo()
+    assert sorted(rows(p)["plane 1"]["derived"]["box_mm"]) == pytest.approx([20, 60])
+    p.set_plane_box("plane 1", [])
+    assert "box_mm" not in rows(p)["plane 1"]["derived"]
+    with pytest.raises(ValueError, match="three points or more"):
+        p.set_plane_box("plane 1", ["a", "b"])
+    with pytest.raises(ValueError, match="in a line"):
+        p.set_plane_box("plane 1", ["a", "b", "e"])  # e lands between a and b on the plane
+    assert "bounds" not in p.point("plane 1").derived  # refused: as it was
+    with pytest.raises(ValueError, match="isn't a plane"):
+        p.set_plane_box("a", ["a", "b", "c"])
+
+
+def test_a_plane_made_without_its_points_gets_its_box_from_where_they_were(tmp_path):
+    p = make(tmp_path, {"a": [0, 0, 5], "b": [100, 0, 5], "c": [100, 60, 5], "d": [0, 60, 5]})
+    p.derive("plane", ["a", "b", "c", "d"], keep=False)
+    p.set_plane_box("plane 1", ["a", "b", "c", "d"])  # gone from the list, kept inside the plane
+    assert sorted(rows(p)["plane 1"]["derived"]["box_mm"]) == pytest.approx([60, 100])
+    # Moved (turned 90 degrees about z, shifted up): the box and normal go with it.
+    p.move_points(["plane 1"], (0, 0, 10), "z", 90)
+    info = p.point("plane 1").derived["info"]
+    xs = sorted(c[0] for c in info["corners"])
+    assert xs[-1] - xs[0] == pytest.approx(60, abs=1e-3) and all(c[2] == pytest.approx(15) for c in info["corners"])
+    assert np.abs(info["normal"]) == pytest.approx([0, 0, 1], abs=1e-6)

@@ -142,6 +142,12 @@ changed, and the CSV export writes it like any point. Made without keeping the p
 it also has `"at"` (where it is, in the measured frame), `"info"` (the fit) and `"used"`
 (where those points were) and stays at `"at"`; moving it changes `"at"`.
 
+A plane can have a box: `"bounds": [names]`, the points whose smallest rectangle on the
+plane (projected onto it) bounds it; projections onto the plane are held inside it. It is
+worked out from those points like the plane; a plane made without its points keeps the box
+it got in `"info"`: `"corners"` (4 corners, mm, the measured frame) and `"box_mm"` (its
+size).
+
 ## Line groups
 
 A group can be a line: `"groups": {"rim": {"line": "spline", "tangents": {"p4": 0.0}}}` in

@@ -133,12 +133,19 @@ board screen.
     two ends 20 mm past the first and last points and the middle, as a direct line group;
   - **plane** (3 or more): the centre of the points; its normal (right hand, in the
     points' order) and how far they are off it are in its confidence. (Planes as a kind of
-    group, flat or curved, are planned separately.)
+    group, flat or curved, are planned separately.) A plane goes on forever unless it has a
+    **box**: right-click the plane point, **Box: its own points** (the points it was fitted
+    to) or **Box: the N selected** (select 3 or more other points first); the box is the
+    smallest rectangle on the plane around those points (projected onto it), drawn as an
+    outline on the views, and follows them like the plane does. **Remove the box** takes it
+    off. A plane made without keeping its points gets its box from where they were.
   - **intersection** (4: the first two in the list are one line, the last two the other):
     where the lines cross; in 3D they rarely meet exactly, so it is the middle of where
     they come closest, and it says how far apart they pass and the angle between them;
   - **projection onto a plane** (one plane point and the points to put on it): each point
-    moved straight onto the plane, "<point> on <plane>", and how far off it was.
+    moved straight onto the plane, "<point> on <plane>", and how far off it was. With a
+    box, a point that lands outside it is held at the box's edge, and it says how far over
+    it was.
 
   New points are named "mid 1", "circle 1", "axis 1 ...", "plane 1", "cross 1" (rename
   them), in italics with a violet dot, after their points. **Keep the points used**

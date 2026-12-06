@@ -1503,6 +1503,7 @@ function showPointMenu(name, x, y) {
     el("div", { class: "pm-line " + (c ? "lvl-" + c.level : ""), title: c ? c.detail : "" },
       c ? el("span", { class: "dot" }) : "", c ? ` ${c.text}` + (c.detail ? `  (${c.detail})` : "") : "no confidence yet"),
     el("hr"), hide, del);
+  if (pt.derived && pt.derived.kind === "plane") planeBoxItems(menu, pt);
   const these = selected.size > 1 && selected.has(name) ? selectedInOrder() : [name];
   const into = groupNames().filter((g) => these.some((n) => (state.project.points.find((x) => x.name === n) || {}).group !== g));
   if (into.length || pt.group) {
@@ -1531,6 +1532,21 @@ function showPointMenu(name, x, y) {
   const w = menu.offsetWidth, h = menu.offsetHeight;
   menu.style.left = Math.min(x, window.innerWidth - w - 4) + "px";
   menu.style.top = Math.min(y, window.innerHeight - h - 4) + "px";
+}
+
+// A flat plane's bounding box: the projections onto it are held inside it.
+function planeBoxItems(menu, pt) {
+  const box = (names) => { closePointMenu(); post("/api/project/plane_box", { name: pt.name, names }).catch(() => {}); };
+  const sel = selectedInOrder().filter((n) => n !== pt.name);
+  const own = el("button", { title: "the smallest rectangle on the plane around the points it was fitted to",
+    onclick: () => box(pt.derived.from) }, "Box: its own points");
+  const chosen = el("button", { title: "the smallest rectangle on the plane around the selected points (3 or more)",
+    onclick: () => box(sel) }, `Box: the ${sel.length} selected`);
+  if (sel.length < 3) { chosen.disabled = true; chosen.title = "select 3 or more points (not the plane)"; }
+  menu.append(el("hr"), el("div", { class: "pm-count" }, pt.derived.bounds
+    ? `box from ${pt.derived.bounds.slice(0, 4).join(", ")}${pt.derived.bounds.length > 4 ? ", ..." : ""}` : "no box: the plane goes on forever"),
+    own, chosen);
+  if (pt.derived.bounds) menu.append(el("button", { onclick: () => box([]) }, "Remove the box"));
 }
 
 function wirePointMenu() {

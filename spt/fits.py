@@ -7,6 +7,7 @@ onto a plane. Each returns the point and what to know about the fit."""
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 
 # kind -> points needed (a projection: a point and a plane point)
@@ -73,10 +74,31 @@ def _turn(pts: np.ndarray) -> np.ndarray:
     return np.cross(pts[1] - pts[0], pts[2] - pts[1])
 
 
-def plane(pts: np.ndarray) -> tuple[np.ndarray, dict]:
+def plane_box(centre: np.ndarray, normal, pts: np.ndarray) -> tuple[np.ndarray, tuple[float, float]]:
+    """A flat plane's bounding box: the smallest rectangle in the plane around these
+    points (each moved straight onto the plane). Its 4 corners, in order, and its size."""
+    pts = np.asarray(pts, float).reshape(-1, 3)
+    if len(pts) < 3:
+        raise ValueError("a box needs three points or more (not in a line)")
+    n = np.asarray(normal, float)
+    n = n / np.linalg.norm(n)
+    e = np.eye(3)[int(np.argmin(np.abs(n)))]
+    u = np.cross(n, e)
+    u /= np.linalg.norm(u)
+    v = np.cross(n, u)
+    xy = np.column_stack([(pts - centre) @ u, (pts - centre) @ v]).astype(np.float32)
+    rect = cv2.minAreaRect(xy)
+    w, h = (float(x) for x in rect[1])
+    if min(w, h) < 1e-3:
+        raise ValueError("the box's points are in a line on the plane: no box")
+    corners = np.array([np.asarray(centre, float) + u * a + v * b for a, b in cv2.boxPoints(rect).astype(float)])
+    return corners, (w, h)
+
+
+def plane(pts: np.ndarray, bound_pts: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
     """The plane through three points (the best fit through more): its centre (the
     points' centroid), the normal (right hand, in the points' order) and how far they
-    are off it."""
+    are off it; with ``bound_pts``, its box (plane_box: "corners", "box_mm")."""
     pts = np.asarray(pts, float).reshape(-1, 3)
     if len(pts) < 3:
         raise ValueError("a plane needs three points or more")
@@ -86,7 +108,16 @@ def plane(pts: np.ndarray) -> tuple[np.ndarray, dict]:
         raise ValueError("the points are in a line: no plane through them")
     n = vt[2] if vt[2] @ _turn(pts) >= 0 else -vt[2]
     rms = float(np.sqrt(np.mean(((pts - mean) @ n) ** 2)))
-    return mean, {"text": "plane centre", "normal": [round(float(x), 6) for x in n], "rms_mm": round(rms, 3)}
+    info = {"text": "plane centre", "normal": [round(float(x), 6) for x in n], "rms_mm": round(rms, 3)}
+    if bound_pts is not None:
+        info.update(box_info(mean, n, bound_pts))
+    return mean, info
+
+
+def box_info(centre: np.ndarray, normal, bound_pts: np.ndarray) -> dict:
+    """A plane's box for its info: corners, size, and the text."""
+    corners, (w, h) = plane_box(centre, normal, bound_pts)
+    return {"corners": [[round(float(x), 4) for x in c] for c in corners], "box_mm": [round(w, 3), round(h, 3)]}
 
 
 def circle_axis(pts: np.ndarray, length_mm: float = AXIS_LENGTH_MM) -> tuple[np.ndarray, dict]:
@@ -145,12 +176,24 @@ def intersection(pts: np.ndarray) -> tuple[np.ndarray, dict]:
                            "angle_deg": round(angle, 2)}
 
 
-def projection(pt: np.ndarray, centre: np.ndarray, normal) -> tuple[np.ndarray, dict]:
-    """The point moved straight onto the plane (centre, normal)."""
+def projection(pt: np.ndarray, centre: np.ndarray, normal, corners=None) -> tuple[np.ndarray, dict]:
+    """The point moved straight onto the plane (centre, normal); a plane with a box
+    (``corners``): held inside it (moved to its nearest edge when it falls outside)."""
     n = np.asarray(normal, float)
     n = n / np.linalg.norm(n)
     d = float((np.asarray(pt, float) - centre) @ n)
-    return np.asarray(pt, float) - d * n, {"text": f"projected onto the plane, {d:+.2f} mm off it", "distance_mm": round(d, 3)}
+    q = np.asarray(pt, float) - d * n
+    info = {"text": f"projected onto the plane, {d:+.2f} mm off it", "distance_mm": round(d, 3)}
+    if corners is not None:
+        c = np.asarray(corners, float)
+        e1, e2 = c[1] - c[0], c[3] - c[0]
+        s, t = (q - c[0]) @ e1 / (e1 @ e1), (q - c[0]) @ e2 / (e2 @ e2)
+        if not (0 <= s <= 1 and 0 <= t <= 1):
+            held = c[0] + min(max(s, 0.0), 1.0) * e1 + min(max(t, 0.0), 1.0) * e2
+            info.update(text=info["text"] + f"; outside the plane's box: held at its edge, {np.linalg.norm(held - q):.2f} mm over",
+                        held_mm=round(float(np.linalg.norm(held - q)), 3))
+            q = held
+    return q, info
 
 
 def derive(kind: str, pts: np.ndarray, how: dict | None = None) -> tuple[np.ndarray, dict]:
@@ -167,6 +210,7 @@ def derive(kind: str, pts: np.ndarray, how: dict | None = None) -> tuple[np.ndar
         pts = np.asarray(pts, float).reshape(-1, 3)
         if len(pts) != 2 or how.get("normal") is None:
             raise ValueError("a projection needs a point and a plane point")
-        return projection(pts[0], pts[1], how["normal"])
-    return {"midpoint": midpoint, "circle": circle, "sphere": sphere, "plane": plane,
-            "intersection": intersection}[kind](pts)
+        return projection(pts[0], pts[1], how["normal"], how.get("corners"))
+    if kind == "plane":
+        return plane(pts, how.get("bound_pts"))
+    return {"midpoint": midpoint, "circle": circle, "sphere": sphere, "intersection": intersection}[kind](pts)

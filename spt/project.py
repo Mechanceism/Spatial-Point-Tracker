@@ -442,6 +442,8 @@ class Project:
             for q in self.points:  # derived points made from it
                 if q.derived is not None:
                     q.derived["from"] = [new if n == name else n for n in q.derived["from"]]
+                    if q.derived.get("bounds"):
+                        q.derived["bounds"] = [new if n == name else n for n in q.derived["bounds"]]
             for g in self.groups.values():  # its tangent size in a line
                 t = g.get("tangents") or {}
                 if name in t:
@@ -556,32 +558,95 @@ class Project:
                 p._dxyz = np.asarray(p.derived["at"], float)
                 p._dinfo = {**(p.derived.get("info") or {}), "fixed": True}
                 return
+            def where(n: str) -> np.ndarray:
+                q = by.get(n)
+                if q is None:
+                    raise ValueError(f"{n} is gone")
+                if q.derived is not None:
+                    if n in seen:
+                        raise ValueError("it is made from itself")
+                    solve(q, seen + (n,))
+                if q.xyz is None:
+                    raise ValueError(f"{n} isn't captured yet")
+                return q.xyz
+
             try:
-                pts = []
-                for n in p.derived["from"]:
-                    q = by.get(n)
-                    if q is None:
-                        raise ValueError(f"{n} is gone")
-                    if q.derived is not None:
-                        if n in seen:
-                            raise ValueError("it is made from itself")
-                        solve(q, seen + (n,))
-                    if q.xyz is None:
-                        raise ValueError(f"{n} isn't captured yet")
-                    pts.append(q.xyz)
+                pts = [where(n) for n in p.derived["from"]]
                 how = dict(p.derived)
                 if p.derived["kind"] == "projection":  # onto the plane of its second point
                     pl = by[p.derived["from"][1]]
                     if pl.derived is None or pl.derived["kind"] != "plane" or "normal" not in pl._dinfo:
                         raise ValueError(f"{pl.name} isn't a plane")
                     how["normal"] = pl._dinfo["normal"]
-                p._dxyz, p._dinfo = derive(p.derived["kind"], np.array(pts), how)
+                    how["corners"] = pl._dinfo.get("corners")
+                box_error = None
+                if p.derived["kind"] == "plane" and p.derived.get("bounds"):  # its box: optional
+                    try:
+                        how["bound_pts"] = np.array([where(n) for n in p.derived["bounds"]])
+                    except ValueError as e:
+                        box_error = f"no box: {e}"
+                try:
+                    p._dxyz, p._dinfo = derive(p.derived["kind"], np.array(pts), how)
+                except ValueError as e:
+                    if "bound_pts" not in how or "box" not in str(e):
+                        raise
+                    how.pop("bound_pts")
+                    box_error = f"no box: {e}"
+                    p._dxyz, p._dinfo = derive(p.derived["kind"], np.array(pts), how)
+                if box_error:
+                    p._dinfo["box_error"] = box_error
             except ValueError as e:
                 p._dinfo = {"error": str(e)}
 
         for p in self.points:
             if p.derived is not None:
                 solve(p, (p.name,))
+
+    def set_plane_box(self, name: str, names: list[str] | None) -> None:
+        """A flat plane's bounding box: the smallest rectangle in the plane around these
+        points (its own: its "from" points), or none (None / []). It follows those points;
+        a plane made without its points gets its box now, from where they were."""
+        from .fits import box_info
+
+        pl = self.point(name)
+        if pl.derived is None or pl.derived["kind"] != "plane":
+            raise ValueError(f"{name} isn't a plane")
+        names = list(dict.fromkeys(names or []))
+        with self._edit(f"{name}: " + (f"box from {', '.join(names[:4])}{', ...' if len(names) > 4 else ''}"
+                                       if names else "no box")):
+            if not names:
+                pl.derived.pop("bounds", None)
+                for k in ("corners", "box_mm"):
+                    (pl.derived.get("info") or {}).pop(k, None)
+            elif "at" in pl.derived:  # fixed: the box now, from where the points are (or were)
+                used = pl.derived.get("used") or {}
+                pts = []
+                for n in names:
+                    if n in used:
+                        pts.append(np.asarray(used[n], float))
+                    else:
+                        x = self.point(n).xyz
+                        if x is None:
+                            raise ValueError(f"{n} isn't captured yet")
+                        pts.append(x)
+                pl.derived["bounds"] = names
+                pl.derived.setdefault("info", {}).update(
+                    box_info(np.asarray(pl.derived["at"], float), pl.derived["info"]["normal"], np.array(pts)))
+            else:
+                for n in names:
+                    self.point(n)
+                old = pl.derived.get("bounds")
+                pl.derived["bounds"] = names
+                self.refresh_derived()
+                if "box_error" in pl._dinfo:  # refused: as it was
+                    err = pl._dinfo["box_error"]
+                    if old:
+                        pl.derived["bounds"] = old
+                    else:
+                        pl.derived.pop("bounds")
+                    self.refresh_derived()
+                    raise ValueError(err)
+            self.save()
 
     # -- groups of points -------------------------------------------------------------------
     def new_group_name(self) -> str:
@@ -820,6 +885,10 @@ class Project:
                 _, xyz, sizes, _ = self._line_points(g, override)
                 if len(xyz) > 1:
                     out.append((g, lines.curve(d["line"], xyz, sizes)))
+            for p in self.points:  # flat planes' boxes (a closed outline)
+                c = p._dinfo.get("corners") if p.derived is not None and not p.hidden and p.xyz is not None else None
+                if c:
+                    out.append((p.name, np.array(list(c) + [c[0]], float)))
             return out
 
     def move_points(self, names: list[str], offset=(0.0, 0.0, 0.0), axis: str = "z", degrees: float = 0.0) -> list[str]:
@@ -843,7 +912,13 @@ class Project:
             turn[i, i], turn[i, j], turn[j, i], turn[j, j] = c, -s, s, c
             centre = q.mean(axis=0)
             q = (q - centre) @ turn.T + centre + offset
-            self._moved(pts, [new if tf is None else tf[0].T @ new + tf[1] for new in q])
+
+            def fn(x):  # the move, in the measured frame (for what moves with a point: a plane's box)
+                y = np.asarray(x, float) if tf is None else tf[0] @ (np.asarray(x, float) - tf[1])
+                y = (y - centre) @ turn.T + centre + offset
+                return y if tf is None else tf[0].T @ y + tf[1]
+
+            self._moved(pts, [new if tf is None else tf[0].T @ new + tf[1] for new in q], fn)
         return [p.name for p in pts]
 
     def transform_points(self, names: list[str], R: np.ndarray, t: np.ndarray, label: str = "move") -> list[str]:
@@ -855,7 +930,7 @@ class Project:
             raise ValueError("the move needs numbers")
         with self._edit(f"{label} {', '.join(names[:4])}{', ...' if len(names) > 4 else ''}"):
             pts = self._movable(names)
-            self._moved(pts, [R @ p.xyz + t for p in pts])
+            self._moved(pts, [R @ p.xyz + t for p in pts], lambda x: R @ np.asarray(x, float) + t)
         return [p.name for p in pts]
 
     def _movable(self, names: list[str]) -> list[Point]:
@@ -870,13 +945,22 @@ class Project:
                                  "change the frame first")
         return pts
 
-    def _moved(self, pts: list[Point], new_xyz) -> None:
+    def _moved(self, pts: list[Point], new_xyz, fn=None) -> None:
         """A new capture per point at its new place (measured frame), marked moved."""
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         for p, ref in zip(pts, new_xyz):
             if p.derived is not None:  # made without its points: it is where "at" says
+                info = p.derived.setdefault("info", {})
+                if fn is not None:  # its directions and box go with it
+                    old = np.asarray(p.derived["at"], float)
+                    for key in ("normal", "axis"):
+                        if key in info:
+                            d = fn(old + np.asarray(info[key], float)) - fn(old)
+                            info[key] = [round(float(x), 6) for x in d / np.linalg.norm(d)]
+                    if "corners" in info:
+                        info["corners"] = [[round(float(x), 4) for x in fn(c)] for c in info["corners"]]
                 p.derived["at"] = [round(float(v), 4) for v in ref]
-                p.derived.setdefault("info", {})["moved"] = True
+                info["moved"] = True
                 continue
             p.captures.append(Capture(**{**p.capture.to_json(), "xyz": [round(float(v), 4) for v in ref],
                                          "time": now, "session": "moved", "pending": False}))
@@ -1154,7 +1238,8 @@ class Project:
                 row["waiting_xyz"] = [round(float(v), 3) for v in p.waiting.xyz]
             if p.derived is not None:
                 row["derived"] = {"kind": p.derived["kind"], "from": list(p.derived["from"]),
-                                  **{k: v for k, v in p._dinfo.items() if k not in ("axis", "normal")}}
+                                  **{k: v for k, v in p._dinfo.items() if k not in ("axis", "normal", "corners")},
+                                  **({"bounds": list(p.derived["bounds"])} if p.derived.get("bounds") else {})}
                 info = p._dinfo
                 detail = (f"{p.derived['kind']} of {', '.join(p.derived['from'])}"
                           + (" (those points not kept)" if info.get("fixed") else "")
@@ -1164,6 +1249,9 @@ class Project:
                           + (f", the lines {info['angle_deg']:.1f}\u00b0 apart" if "angle_deg" in info else "")
                           + (", normal ({:.3f}, {:.3f}, {:.3f}) in the measured frame".format(*info["normal"])
                              if "normal" in info else "")
+                          + (f"; box {info['box_mm'][0]:.1f} x {info['box_mm'][1]:.1f} mm from "
+                             f"{', '.join(p.derived.get('bounds') or [])}" if "box_mm" in info else "")
+                          + (f"; {info['box_error']}" if info.get("box_error") else "")
                           + (f"; {info['error']}" if info.get("error") else "")
                           + ("; it stays where it was made" if info.get("fixed") else "; it follows those points"))
                 row["confidence"] = {"level": "derived" if p.xyz is not None else "low",

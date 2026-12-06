@@ -696,6 +696,15 @@ class UIServer:
             for name in made:
                 hub.log(f"project {p.name}: {name} = {rows[name]['confidence']['detail']}")
             return {"names": made}
+        if what == "plane_box":  # a flat plane's bounding box from points, or none (names: [])
+            names = body.get("names") or []
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+                raise ApiError(400, "names: the box's points")
+            name = _text_arg(body, "name")
+            p.set_plane_box(name, names)
+            row = next(r for r in p.table() if r["name"] == name)
+            hub.log(f"project {p.name}: {name} = {row['confidence']['detail'] if row['confidence'] else ''}")
+            return {}
         if what == "rename_group":
             p.rename_group(_text_arg(body, "group"), _text_arg(body, "new"))
             return {}

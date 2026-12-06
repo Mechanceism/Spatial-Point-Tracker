@@ -49,6 +49,31 @@ def root_map(square_mm: float, name: str = "reference") -> MarkerMap:
     return m
 
 
+def pieces_info(mmap: MarkerMap) -> list[dict]:
+    """The pieces of a map for the page: key, name, kind, size, centre (mm, the
+    reference board's frame); the origin first."""
+    out = []
+    for k in sorted(mmap.elements, key=lambda k: (k != ROOT, not k.startswith("b:"),
+                                                  k[2:] if k.startswith("b:") else f"{int(k[1:]):06d}")):
+        e = mmap.elements[k]
+        size = e.size if e.kind == "marker" else e.board["square_mm"]
+        out.append({"key": k, "name": piece_name(k), "kind": e.kind, "origin": k == ROOT,
+                    "size": f"{size:g} mm" + (" squares" if e.kind == "board" else ""),
+                    "xyz": [round(float(v), 1) for v in e.points().mean(0)]})
+    return out
+
+
+def remove_piece(path: Path, key: str) -> None:
+    """Take a piece out of a saved map (not the reference board: it is the origin)."""
+    if key == ROOT:
+        raise ValueError("the reference board is the origin: it can't be removed")
+    m = MarkerMap.load(path)
+    if key not in m.elements:
+        raise ValueError(f"{piece_name(key)} is not in {Path(path).name}")
+    del m.elements[key]
+    m.save(path)
+
+
 def map_path(name: str) -> Path:
     return Path(paths.REFERENCE_MAPS) / f"{name}{SUFFIX}"
 
@@ -206,6 +231,7 @@ class RefMapSession:
             self.map = MarkerMap("reference", {ROOT: Element(ROOT, root.local.copy(), np.eye(3), np.zeros(3),
                                                              "board", board=dict(root.board))})
         self.views: list[Observation] = []
+        self.removed: dict[str, np.ndarray] = {}  # removed pieces: corners where they were (rejoin only if moved)
         self.kept_R: list[np.ndarray] = []
         self.seen: dict[str, int] = {}  # piece -> kept views showing it
         self._prev: Observation | None = None
@@ -232,10 +258,13 @@ class RefMapSession:
         if not obs:
             self._prev, self._still = None, 0
             return RefStep("none")
+        pose = locate_map(self.map, obs, self.calib)
+        for k in [k for k in obs if k in self.removed]:  # removed, still where it was: not a new piece
+            if pose is None or self._at_removed_place(k, obs[k], pose):
+                del obs[k]
         moving = self._moved(obs)
         self._prev = obs
         self._still = 0 if moving else self._still + 1
-        pose = locate_map(self.map, obs, self.calib)
         keys = sorted(obs)
         if moving:
             return RefStep("moving", pose, keys)
@@ -280,8 +309,9 @@ class RefMapSession:
             new = {}
             for k, cs in cands.items():
                 p = self._agreed(k, cs)
-                if p is not None:
+                if p is not None and not self._still_where_removed(k, p):
                     new[k] = p
+                    self.removed.pop(k, None)
             if not new:
                 return added
             for k, p in new.items():
@@ -320,6 +350,35 @@ class RefMapSession:
         if rival >= len(best):
             return None
         return chosen
+
+    def remove(self, key: str) -> None:
+        """Take a piece out of the map; its views are forgotten, and it rejoins only once
+        it is seen somewhere else (moved to be used again)."""
+        if key == ROOT:
+            raise ValueError("the reference board is the origin: it can't be removed")
+        e = self.map.elements.pop(key, None)
+        if e is None:
+            raise ValueError(f"{piece_name(key)} is not in the reference")
+        self.removed[key] = e.points()
+        for obs in self.views:
+            obs.pop(key, None)
+        self.seen.pop(key, None)
+
+    def _at_removed_place(self, key: str, seen: tuple, pose: Pose, max_px: float = 4.0) -> bool:
+        """Do a removed piece's corners in view sit where it was (the map's pose now)?"""
+        idx, px = seen
+        old = self.removed[key][np.asarray(idx)]
+        proj, _ = cv2.projectPoints(old, cv2.Rodrigues(pose.R)[0], pose.t, self.calib.camera_matrix,
+                                    self.calib.dist_coeffs)
+        return float(np.max(np.linalg.norm(proj.reshape(-1, 2) - px, axis=1))) <= max_px
+
+    def _still_where_removed(self, key: str, p: Pose) -> bool:
+        old = self.removed.get(key)
+        if old is None:
+            return False
+        e = self.catalog.elements[key]
+        tol = self.agree_mm if e.kind == "board" else max(self.agree_mm, 0.2 * e.size)
+        return float(np.sqrt(np.mean(np.sum((e.local @ p.R.T + p.t - old) ** 2, axis=1)))) <= 2 * tol
 
     def coverage(self) -> tuple[list[str], list[str]]:
         """Mapped pieces with fewer views than wanted, and pieces seen but not mapped."""

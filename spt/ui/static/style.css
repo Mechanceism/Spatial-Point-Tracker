@@ -130,3 +130,8 @@ svg.eye { width: 16px; height: 16px; display: block; }
 #view-menu .view-panel input[type=number], #view-menu .view-panel select { width: 100%; }
 #view-menu .view-panel input[type=checkbox] { justify-self: start; }
 #view-menu .view-panel input:disabled { opacity: 0.4; }
+#pieces { width: 100%; border-collapse: collapse; margin: 4px 0; }
+#pieces td { padding: 1px 4px; }
+#pieces tr.seen td { color: var(--warn); font-style: italic; }
+#pieces .row-x { background: none; border: none; color: var(--muted); padding: 0 4px; }
+#pieces .row-x:hover { color: var(--bad); }

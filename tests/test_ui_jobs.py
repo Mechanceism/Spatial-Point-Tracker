@@ -837,8 +837,17 @@ def test_digitize_learns_a_board_placed_while_measuring_and_measures_from_it(out
     assert "captured" in job.action("add")[0]
     cap = project.point("P1").capture
     assert np.linalg.norm(np.array(cap.xyz) - target_xyz) < 1.5 and cap.ref_map == maps[0].name
+    assert project.ref_map == maps[0].name  # the project remembers its reference
+    pieces = job.reference_pieces()
+    assert [x["name"] for x in pieces["pieces"]] == ["reference board", "target board"] and pieces["live"]
     lines = job.finish(True)
     assert any(ln.startswith("Reference map") for ln in lines)  # bundle-adjusted at Finish
+    job.remove_piece("b:target")  # taken out while measuring: saved, and not learned again in place
+    assert "b:target" not in MarkerMap.load(maps[0]).elements
+    for _ in range(12):
+        job.process(cam, n, both)
+        n += 1
+    assert "b:target" not in job.session.ref_map.elements
 
 
 def test_digitize_learning_with_the_board_screen_takes_loose_markers_only(out):

@@ -124,7 +124,9 @@ board screen.
   and captures with no point waiting make P1, P2, ... Each row: a tick box, the eye,
   the name (double-click to rename), x / y / z (double-click to type a value), the
   confidence (a dot and the tip's scatter; hover for details) and an ✕ to remove it.
-  Tick several (or the header box for all) and **Delete selected**. Waiting points show
+  Tick several (or the header box for all) and **Delete selected**. **Reference pieces**
+  lists the pieces the project measures from, with ✕ to remove one
+  ([REFERENCE_MAP.md](REFERENCE_MAP.md#the-projects-reference-pieces)). Waiting points show
   their camera coordinates in italics. The panel says when Digitize isn't running. See [PROJECTS.md](PROJECTS.md).
 - **Remembered between runs** (`output/ui/settings.json`, written by the program as
   commands succeed): the cameras open last (a **Reopen** button when none is open; the

@@ -140,6 +140,7 @@ class Project:
         self.points: list[Point] = []
         self.frame: dict | None = None  # {"origin": name, "x": name, "xy": name}; None = reference board
         self.current: str | None = None  # the point to capture next
+        self.ref_map: str | None = None  # the reference map the project measures from (file name)
         self.lock = threading.RLock()
 
     # -- files ---------------------------------------------------------------------------------
@@ -165,13 +166,14 @@ class Project:
         p.points = [Point.from_json(x) for x in d.get("points", [])]
         p.frame = d.get("frame")
         p.current = d.get("current")
+        p.ref_map = d.get("ref_map")
         return p
 
     def save(self) -> None:
         with self.lock:
             self.folder.mkdir(parents=True, exist_ok=True)
             data = {"format": FORMAT, "name": self.name, "units": "mm",
-                    "frame": self.frame, "current": self.current,
+                    "frame": self.frame, "current": self.current, "ref_map": self.ref_map,
                     "points": [p.to_json() for p in self.points]}
             tmp = self.file.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
@@ -265,10 +267,19 @@ class Project:
                     if p.xyz is not None and not p.hidden]
 
     def reference_map(self) -> str | None:
-        """The reference map of the latest capture measured with one (file name)."""
+        """The reference map the project measures from (file name): the one set by
+        Digitize, else the latest capture's."""
         with self.lock:
+            if self.ref_map:
+                return self.ref_map
             caps = [c for p in self.points for c in p.captures if c.ref_map]
         return max(caps, key=lambda c: c.time).ref_map if caps else None
+
+    def set_reference_map(self, name: str | None) -> None:
+        with self.lock:
+            if self.ref_map != name:
+                self.ref_map = name
+                self.save()
 
     def reference_square_mm(self) -> float | None:
         """The reference board square size of the latest capture that recorded one."""

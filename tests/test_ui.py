@@ -513,3 +513,26 @@ def test_nan_never_reaches_the_page():
 
     text = to_json({"xyz": [float("nan"), 1.0, float("inf")], "n": (2, float("-inf"))})
     assert json.loads(text) == {"xyz": [None, 1.0, None], "n": [2, None]}
+
+
+def test_project_reference_pieces_listed_and_removed(server, tmp_path, monkeypatch):
+    import numpy as np
+
+    from spt import paths, refmap
+
+    monkeypatch.setattr(paths, "PROJECTS", tmp_path / "projects")
+    monkeypatch.setattr(paths, "REFERENCE_MAPS", tmp_path / "maps")
+    (tmp_path / "maps").mkdir()
+    m = refmap.root_map(30.0, "bench")
+    m.add_marker(136, 25.0, R=np.diag([1.0, -1.0, -1.0]), t=np.array([300.0, 40.0, 0.0]))
+    m.save(tmp_path / "maps" / "bench.refmap.json")
+    request(server, "POST", "/api/project/new", {"name": "Pieces"})
+    assert json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"] is None  # board only
+    server.hub.project.set_reference_map("bench.refmap.json")
+    ref = json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"]
+    assert ref["map"] == "bench.refmap.json" and [x["name"] for x in ref["pieces"]] == ["reference board", "136"]
+    status, _, body = request(server, "POST", "/api/project/piece_remove", {"key": "b:reference"})
+    assert status == 400 and b"origin" in body
+    assert request(server, "POST", "/api/project/piece_remove", {"key": "m136"})[0] == 200
+    ref = json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"]
+    assert [x["name"] for x in ref["pieces"]] == ["reference board"]

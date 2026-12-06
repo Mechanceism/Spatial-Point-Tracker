@@ -89,6 +89,22 @@ screen's boards have the printed boards' IDs). The map is marked as rooted on th
 screen's board for that layout, and Digitize uses it again whenever that layout is
 showing; *automatic* never uses it for the printed board.
 
+## The project's reference pieces
+
+The Project panel lists the pieces of the project's reference (**Reference pieces**):
+the map it measures from (remembered in project.json as `ref_map`; while Digitize runs,
+the live one with pieces just learned) and new pieces seen but not joined yet. Each
+row: the piece, its size and its centre (mm, the reference board's frame).
+
+- Each printed piece can be in the reference **once**: the list shows which are in
+  use, so one isn't placed a second time somewhere else (a moved piece breaks every
+  measurement made from it).
+- **✕ removes a piece** from the map (saved at once, also while Digitize runs): no
+  longer used, or to use it somewhere else. A removed piece **rejoins only once it is
+  placed somewhere else**: left where it was, it is ignored. Points already measured
+  keep their coordinates.
+- The reference board can't be removed: it is the origin.
+
 ## Measuring with it
 
 Digitize's **reference board** setting lists the saved maps ("reference map: <name>").

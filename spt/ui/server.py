@@ -90,6 +90,7 @@ class UIServer:
             hub.screen_state = screen.state
         self.token = token or secrets.token_urlsafe(24)
         self.webcams = webcams
+        self._map_cache: dict = {}  # reference map name -> (mtime, pieces, root source)
         self.stopping = threading.Event()
         self.httpd = _bind(host, port)
         self.httpd.app = self
@@ -159,10 +160,35 @@ class UIServer:
                 frame_error = f"{e}; showing reference board coordinates until then"
             capturing = getattr(self.hub.job, "project", None) is p
             auto = bool(getattr(getattr(self.hub.job, "session", None), "auto_capture", False)) if capturing else False
+            reference = self.reference_state(p, capturing)
             return {"name": p.name, "folder": str(p.folder), "frame": p.frame, "frame_text": p.frame_text(),
                     "frame_error": frame_error, "current": p.current, "capturing": capturing,
-                    "auto_capture": auto,
+                    "auto_capture": auto, "reference": reference,
                     "points": p.table()}
+
+    def reference_state(self, p, capturing: bool) -> dict | None:
+        """The project's reference pieces: live from a running Digitize, else its map file."""
+        from .. import refmap
+        from ..markermap import MarkerMap
+
+        job = self.hub.job
+        if capturing and hasattr(job, "reference_pieces"):
+            live = job.reference_pieces()
+            if live is not None:
+                return live
+        name = p.reference_map()
+        if not name:
+            return None
+        path = Path(paths.REFERENCE_MAPS) / name
+        try:
+            stamp = path.stat().st_mtime
+            cached = self._map_cache.get(name)
+            if cached is None or cached[0] != stamp:
+                m = MarkerMap.load(path)
+                cached = self._map_cache[name] = (stamp, refmap.pieces_info(m), m.extras.get("root_source", "printed"))
+        except (OSError, ValueError, KeyError):
+            return {"map": name, "missing": True, "pieces": [], "seen": [], "live": False}
+        return {"map": name, "source": cached[2], "live": False, "learning": False, "pieces": cached[1], "seen": []}
 
     def options(self) -> dict:
         try:
@@ -346,6 +372,20 @@ class UIServer:
             return {}
         if what == "select":
             p.select(body.get("name") or None)
+            return {}
+        if what == "piece_remove":
+            key = _text_arg(body, "key")
+            job = hub.job
+            if getattr(job, "project", None) is p and hasattr(job, "remove_piece") and \
+                    getattr(job.session, "ref_map", None) is not None:
+                return {"lines": job.remove_piece(key)}
+            name = p.reference_map()
+            if not name:
+                raise ApiError(400, "the project has no reference map")
+            from .. import refmap
+
+            refmap.remove_piece(Path(paths.REFERENCE_MAPS) / name, key)
+            hub.log(f"project {p.name}: removed {refmap.piece_name(key)} from {name}")
             return {}
         if what == "frame":
             if body.get("origin"):

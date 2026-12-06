@@ -660,6 +660,8 @@ class DigitizeJob(Job):
         # With a project open, captures go into it (named by its current point) and the
         # session's raw logs into its folder.
         self.project = hub.project
+        if self.project is not None and self.map_file is not None:
+            self.project.set_reference_map(self.map_file.name)
         if self.project is not None:
             base = self.project.base_frame()
             if base is not None and base != self.base:
@@ -745,7 +747,37 @@ class DigitizeJob(Job):
         self.map_file.parent.mkdir(parents=True, exist_ok=True)
         m.save(self.map_file)
         self.ref_map_name = self.map_file.name
+        if self.project is not None:
+            self.project.set_reference_map(self.map_file.name)
         return self.map_file
+
+    def reference_pieces(self) -> dict | None:
+        """The reference in use, for the Project panel: the map, its pieces, new ones seen."""
+        m = self.session.ref_map
+        if m is None or self.camera_frame:
+            return None
+        unlinked = self.learner.coverage()[1] if self.learner is not None and self.learner_on else []
+        return {"map": self.map_file.name if self.map_file is not None else None,
+                "source": self.root_extras.get("root_source", "printed"), "live": True,
+                "learning": self.learner is not None and self.learner_on,
+                "pieces": refmap.pieces_info(m), "seen": [refmap.piece_name(k) for k in unlinked]}
+
+    def remove_piece(self, key: str) -> list[str]:
+        """Take a piece out of the reference while measuring (it rejoins only if moved)."""
+        with self.lock:
+            if self.learner is not None:
+                self.learner.remove(key)
+            else:
+                if key == ROOT_KEY:
+                    raise ValueError("the reference board is the origin: it can't be removed")
+                if self.session.ref_map is None or self.session.ref_map.elements.pop(key, None) is None:
+                    raise ValueError(f"{refmap.piece_name(key)} is not in the reference")
+            if self.map_file is not None:
+                self.session.ref_map.save(self.map_file)
+            self.learned = [k for k in self.learned if k != key]
+        text = f"removed {refmap.piece_name(key)} from the reference (it rejoins only if placed somewhere else)"
+        self.hub.log(f"digitize: {text}")
+        return [text]
 
     def _to_project(self, point) -> None:
         """Name the capture after the project's current point and record it there; with

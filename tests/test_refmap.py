@@ -137,3 +137,37 @@ def test_a_marker_seen_only_head_on_waits_for_a_view_that_tells_its_two_solution
     assert s._agreed("m136", cands) is None  # a tie: same support for both
     chosen = s._agreed("m136", cands + [(3, true)])  # one view from another angle settles it
     assert chosen is not None and np.allclose(chosen.t, true.t) and np.allclose(chosen.R, true.R, atol=1e-6)
+
+
+def test_a_removed_piece_rejoins_only_once_it_is_placed_somewhere_else():
+    rng = np.random.default_rng(3)
+    real = truth()
+    s = RefMapSession(CALIB, sizes=SIZES)
+    run(s, real, rng)
+    assert "b:target" in s.map.elements
+    s.remove("b:target")
+    with pytest.raises(ValueError, match="origin"):
+        s.remove(ROOT)
+    assert "b:target" not in s.map.elements and all("b:target" not in v for v in s.views)
+    run(s, real, rng, n=12)  # still where it was: stays out
+    assert "b:target" not in s.map.elements
+    moved = truth()
+    moved.elements["b:target"].t = moved.elements["b:target"].t + np.array([0.0, 60.0, 0.0])  # reused elsewhere
+    run(s, moved, rng, n=12)
+    assert "b:target" in s.map.elements
+    err = np.sqrt(np.mean(np.sum((s.map.elements["b:target"].points() - moved.elements["b:target"].points()) ** 2, 1)))
+    assert err < 4.0
+
+
+def test_pieces_info_and_removing_from_a_saved_map(tmp_path):
+    m = truth()
+    info = refmap.pieces_info(m)
+    assert info[0]["key"] == ROOT and info[0]["origin"] and info[1]["name"] == "target board"
+    assert [x["name"] for x in info[2:]] == ["103", "107", "116", "136"]
+    assert info[-1]["size"] == "25 mm" and info[1]["size"] == "25 mm squares"
+    path = tmp_path / f"m{refmap.SUFFIX}"
+    m.save(path)
+    refmap.remove_piece(path, "m116")
+    assert "m116" not in MarkerMap.load(path).elements
+    with pytest.raises(ValueError, match="origin"):
+        refmap.remove_piece(path, ROOT)

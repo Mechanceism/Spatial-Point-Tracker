@@ -624,6 +624,7 @@ function renderProject(p) {
   $("sel-all").checked = selected.size > 0 && selected.size === have.size;
   $("point-delete").disabled = selected.size === 0;
   $("point-delete").textContent = selected.size ? `Delete selected (${selected.size})` : "Delete selected";
+  renderPieces(p.reference);
   const tsig = JSON.stringify([p.points, p.current, allOn, [...selected]]);
   if (tsig === tableSig) return;
   tableSig = tsig;
@@ -686,6 +687,37 @@ function renderProject(p) {
     rows.push(tr);
   }
   body.replaceChildren(...rows);
+}
+
+// The project's reference pieces (its map): what is in use, so a piece isn't placed twice.
+let piecesSig = null;
+function renderPieces(r) {
+  const sig = JSON.stringify(r);
+  if (sig === piecesSig) return;
+  piecesSig = sig;
+  const n = r && r.pieces ? r.pieces.length : 0;
+  $("ref-pieces").querySelector("summary").textContent = `Reference pieces (${n || "board only"})`;
+  let line = "The reference board only (no map yet): pieces placed while digitizing join it.";
+  if (r && r.missing) line = `Map ${r.map} not found.`;
+  else if (r) {
+    line = (r.map ? `Map ${r.map}` : "Not saved yet") +
+      (r.source === "board screen" ? " (on the board screen's board: loose markers only)" : "") +
+      (r.live ? (r.learning ? " - Digitize is learning new pieces" : " - in use by Digitize") : "");
+  }
+  $("ref-map-line").textContent = line;
+  const rows = ((r && r.pieces) || []).map((x) => {
+    const del = x.origin ? el("span", { class: "muted small", title: "the origin: points are measured in its frame" }, "origin")
+      : el("button", { class: "row-x", title: `remove ${x.name} from the reference` }, "\u2715");
+    if (!x.origin) del.addEventListener("click", () => post("/api/project/piece_remove", { key: x.key }).catch(() => {}));
+    return el("tr", {}, el("td", {}, x.name), el("td", { class: "muted small" }, x.size),
+      el("td", { class: "muted small", title: "centre, mm, in the reference board's frame" },
+        x.xyz.map((v) => v.toFixed(0)).join(", ")), el("td", { class: "x-cell" }, del));
+  });
+  for (const s of (r && r.seen) || []) {
+    rows.push(el("tr", { class: "seen" }, el("td", {}, s), el("td", { class: "muted small", colspan: "3" },
+      "seen, not joined yet: keep it in view with the reference, the camera still")));
+  }
+  $("pieces").querySelector("tbody").replaceChildren(...rows);
 }
 
 // Edit a cell in place (a name or a coordinate): Enter or leaving it saves, Esc cancels.

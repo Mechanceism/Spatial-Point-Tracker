@@ -20,7 +20,11 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - Branch **`ui`** (from phone-heat, pushed, not merged): browser UI steps 1-3,
   `python -m spt ui` (camera hub, live views, phone status, board screen; jobs Preview,
   Pivot, Map probe, Digitize, Calibrate camera, Measure), settings remembered, projects
-  (docs/PROJECTS.md); docs/UI.md. 155 tests, all passing (`.venv\Scripts\python -m pytest`).
+  (docs/PROJECTS.md); docs/UI.md. Since then (2026-12-05): reference maps with learned
+  pieces, removal / add back, groups (a printed sheet as one piece), a changeable
+  origin, pieces that disagree left out and an ERROR when one moved
+  (docs/REFERENCE_MAP.md); Calibrate on screen (docs/CAMERAS.md, **not tested end to
+  end yet**). 213 tests, all passing (`.venv\Scripts\python -m pytest`).
 - **hex30 built** by the user: template printed and checked at exactly 100 mm, glued,
   rigid wand with a **10 mm ball** (radius 5) on the axis.
 - **hex30 mapped** with the NexiGo (`output\probes\hex30.map.json`): 35 views,

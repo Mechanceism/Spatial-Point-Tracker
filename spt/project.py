@@ -372,6 +372,21 @@ class Project:
             self.save()
         return names
 
+    def reframe(self, R: np.ndarray, t: np.ndarray) -> int:
+        """The reference's origin changed (X_new = R X_old + t): every capture measured
+        from the reference moves into the new frame (the points stay where they are).
+        Captures in camera coordinates (waiting, or a camera-frame project) don't change.
+        Returns how many moved."""
+        n = 0
+        with self.lock:
+            for p in self.points:
+                for c in p.captures:
+                    if c.frame == "reference" and not c.pending and np.all(np.isfinite(c.xyz)):
+                        c.xyz = [round(float(v), 4) for v in R @ np.asarray(c.xyz, float) + t]
+                        n += 1
+            self.save()
+        return n
+
     def drop_waiting(self) -> list[str]:
         """Throw away the captures waiting for the board."""
         with self.lock:

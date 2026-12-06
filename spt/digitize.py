@@ -136,6 +136,7 @@ class DigitizeSession:
         self._gap: list[tuple[str, float, Pose | None]] = []  # frames since then: (name, time, wand pose or None)
         self.filled_frames = 0  # frames kept by filling a gap in
         self.left_out: list[str] = []  # reference pieces in view that disagreed with the others (last frame)
+        self.fit_report: dict = {}  # how far they were off (moved_mm), and pieces that disagree, undecided (conflict)
 
     def _observe(self, gray: np.ndarray) -> tuple[Pose | None, Pose | None, str]:
         """The board's and the wand's poses in a frame (None when not found or fitted
@@ -145,8 +146,8 @@ class DigitizeSession:
             obs, ref_det = self.ref_observer.observe(gray, markers)
             self.last_obs = obs
             probe_det = self.tracker.detect(gray, markers)
-            self.left_out = []
-            ref = locate_map(self.ref_map, obs, self.calib, self.left_out)
+            self.left_out, self.fit_report = [], {}
+            ref = locate_map(self.ref_map, obs, self.calib, self.left_out, report=self.fit_report)
         else:
             ref_det = None if self.camera_frame else self.ref_detector.detect(gray)
             probe_det = self.tracker.detect(gray)
@@ -175,6 +176,16 @@ class DigitizeSession:
         if ref is None or probe is None:
             return None, why
         return TipSample(name, relative_pose(ref, probe).apply(self.tip_offset), ref, probe), ""
+
+    def reframed(self, R: np.ndarray, t: np.ndarray) -> None:
+        """The reference's frame changed (a new origin: X_new = R X_old + t): the frames
+        being collected were measured in the old one, so they start again; the screen's
+        touch targets move with it."""
+        self._window.clear()
+        self._last_full, self._gap = None, []
+        self.last_ref = None
+        self.targets = {n: R @ np.asarray(v, float) + t for n, v in self.targets.items()}
+        self.expected = {n: R @ np.asarray(v, float) + t for n, v in self.expected.items()}
 
     def _fill_gap(self, t: float, ref: Pose) -> list[TipSample]:
         """The gap's frames where the wand was seen, with the board's pose interpolated

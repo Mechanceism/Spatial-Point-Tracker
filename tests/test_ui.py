@@ -557,3 +557,22 @@ def test_project_reference_pieces_listed_and_removed(server, tmp_path, monkeypat
     assert request(server, "POST", "/api/project/piece_ungroup", {"key": "g:136+137"})[0] == 200
     ref = json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"]
     assert [x["name"] for x in ref["pieces"]] == ["reference board", "136", "137"]
+    # Another board made the origin: the map and the project's points move into its frame.
+    from spt.boards import TARGET
+    from spt.project import Capture
+
+    m = refmap.MarkerMap.load(tmp_path / "maps" / "bench.refmap.json")
+    m.add_board(TARGET, R=np.eye(3), t=np.array([250.0, 0.0, 0.0]))
+    m.save(tmp_path / "maps" / "bench.refmap.json")
+    project = server.hub.project
+    project.add_point("P1")
+    project.record("P1", Capture([260.0, 10.0, 0.0], 0.1, 5, "now", ref_map="bench.refmap.json"))
+    status, _, body = request(server, "POST", "/api/project/piece_origin", {"key": "b:target"})
+    assert status == 200 and b"origin now" in body and b"1 measured point" in body
+    assert np.allclose(project.point("P1").xyz, [10.0, 10.0, 0.0])
+    ref = json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"]
+    assert ref["pieces"][0]["name"] == "target board" and ref["pieces"][0]["origin"]
+    assert request(server, "POST", "/api/project/piece_remove", {"key": "b:target"})[0] == 400  # the origin
+    assert request(server, "POST", "/api/project/piece_origin", {"key": "m136"})[0] == 400  # a marker can't be
+    assert request(server, "POST", "/api/project/piece_origin", {"key": "b:reference"})[0] == 200  # back
+    assert np.allclose(project.point("P1").xyz, [260.0, 10.0, 0.0])

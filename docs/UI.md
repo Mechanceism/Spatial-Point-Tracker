@@ -115,7 +115,12 @@ board screen.
 - **Calibrate on screen** (a webcam on a stand, the board screen showing): put the
   screen down in the camera's view, tilted, and let go; the board steps across the
   screen (no shake, no blur), then the next placement where the red cells are. The
-  board screen goes back to its layout at the end. Details: docs/CAMERAS.md.
+  board screen goes back to its layout at the end. Details: docs/CAMERAS.md. Not
+  tested end to end yet.
+- **Reference pieces** (Project panel, docs/REFERENCE_MAP.md): the pieces of the
+  project's reference; ✕ / add back, Group selected, **make origin** (the points move
+  into the new origin's frame). Digitize writes an **ERROR** when a reference piece has
+  moved (off from the others, with how many mm).
 - **Measure (test)** uses every open calibrated camera against the exact truth of the
   board screen's `measure` scene: one camera is `measure-live`, several are
   `measure-multi` (fused; a frame group is taken when every camera has a new frame, so

@@ -94,8 +94,10 @@ covers the view section by section, one placement each. The screen must stay in 
 (the camera's working distance) and the pitch must be right only for the extrinsics,
 not for the lens (a scale error cancels in the intrinsics).
 
-First live try (2026-12-05, NexiGo, the Kamvas at 50 degrees): a placement swept and
-kept (12 % of the view); the steepest steps were skipped.
+**Not tested end to end yet** (user, 2026-12-05): only one placement has been swept live
+(NexiGo, the Kamvas at 50 degrees: kept, 12 % of the view, the steepest steps
+skipped); a full calibration has not been run or saved, nor compared with Calibrate
+camera. Synthetic tests: 9 placements recover the focal length within 0.5 %.
 
 ## Live measurement test
 

@@ -8,8 +8,9 @@ ID). Mapping measures where each piece really is; Digitize then measures from
 and the reference board doesn't need to be visible.
 
 The map's origin is the **printed reference board** (its own frame: x right, y down,
-z into the board). Points measured from a map are in the same frame as points measured
-from that board alone, so a project can mix both, as long as the board hasn't moved.
+z into the board) unless another board or group is **made the origin** (below). Points
+measured from a map are in the origin's frame, the same as points measured from that
+board alone, so a project can mix both, as long as the board hasn't moved.
 
 ## The pieces
 
@@ -108,7 +109,27 @@ row: the piece, its size and its centre (mm, the reference board's frame).
 - On the camera view, the pieces in view are outlined by status: **blue** in the
   reference, **orange** seen but not joined (yet), **grey** removed, **red** left out
   (off from the others, below).
-- The reference board can't be removed: it is the origin.
+- The origin can't be removed (nor ungrouped): make another piece the origin first.
+
+## Changing the origin
+
+**make origin** on a board or a group in Reference pieces makes that piece the origin:
+the points' frame becomes its frame (x right, y down, z into it). Use it to measure
+from a piece that stays (a printed sheet) instead of the board screen, or to keep the
+frame on the part being measured.
+
+- The whole map is re-expressed in the new piece's frame (removed pieces too), and the
+  open project's **measured points move with it**: they stay where they are in space,
+  only their coordinates change (the log says how many). Points in camera coordinates
+  (waiting for the board) don't change.
+- The old origin becomes an ordinary piece (it can be removed). **make origin** on it
+  again undoes the change exactly.
+- A single marker can't be the origin (seen alone it can flip): a board or a group.
+- While Digitize runs, the frames being collected start again (they were in the old
+  frame). The map file records the origin (`extras.root`).
+- A board-screen map keeps working with the screen showing; with the screen hidden,
+  pick the map by name in Digitize's reference setting (*automatic* takes a printed
+  map then).
 
 ## Groups: a sheet kept whole as one piece
 
@@ -151,6 +172,20 @@ doesn't fit where the others put the camera (worse than 3 px, and 3x their own f
 hint. If it stays red, remove it (✕); placed somewhere new, it is learned again.
 "reference fit" shows how well the pieces used agree (px).
 
+Which piece is left out: the one whose removal leaves the others agreeing best (not
+simply the worst-fitting one: a big board that moved drags the joint fit onto itself,
+and the small pieces would look wrong).
+
+**A piece that moved: an error.** Left out for 8 frames in a row (about 1/3 s), the
+piece counts as **moved**: an **ERROR** in the log and the hint (low beep) saying how
+far it is from where the reference has it (mm, measured with the camera placed by the
+other pieces), and "MOVED" in the numbers until it fits again. Points measured from it
+alone since it moved are off. If the **origin** moved, the other pieces keep the frame
+(points stay right while they are in view): put it back, or make another piece the
+origin. With **only two pieces** in view that disagree, there is no majority: the error
+says they disagree by so many mm and asks for a third piece to tell which one moved
+(meanwhile the origin, else the bigger piece, is trusted).
+
 A piece learned from one camera position can be several mm off **along the line of
 sight** and still fit perfectly from that position (it shows only once the camera
 moves). A printed sheet kept whole is better used as one piece (a group), and
@@ -161,9 +196,10 @@ Map reference from a few angles measures single pieces properly.
 `spt/refmap.py`: the printed catalogue, `RefObserver` (boards + loose markers in a
 frame, grouped markers as their group), `RefMapSession` (keeping views, linking pieces
 by agreeing views), `build_map`, `locate_map` (leaving out a piece that disagrees),
-groups (`make_group`, `printed_layout`, `group_obs`), `edit_reference` (remove, add back,
-group, ungroup: a running session or a map file). The job: `MapReferenceJob` in `spt/ui/jobs.py`. Tests: `tests/test_refmap.py`
-(a synthetic layout whose far pieces link only through others; the built map within
+groups (`make_group`, `printed_layout`, `group_obs`), the origin (`origin`, `set_origin`),
+`edit_reference` (remove, add back, group, ungroup, origin: a running session or a map
+file). A project's points follow an origin change with `Project.reframe`. The job:
+`MapReferenceJob` in `spt/ui/jobs.py`. Tests: `tests/test_refmap.py` (a synthetic layout whose far pieces link only through others; the built map within
 0.5 mm of the truth).
 
 ## Later

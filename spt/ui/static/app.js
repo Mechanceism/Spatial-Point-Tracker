@@ -729,12 +729,18 @@ function renderPieces(r) {
         renderPieces(r);
       });
     }
+    let org = "";
+    if (!x.origin && !x.removed && (x.kind === "board" || x.kind === "group")) {
+      org = el("button", { class: "small", title: `measure from ${x.name}: its frame becomes the points' frame ` +
+        "(the points move with it, staying where they are); the current origin becomes an ordinary piece" }, "make origin");
+      org.addEventListener("click", () => post("/api/project/piece_origin", { key: x.key }).catch(() => {}));
+    }
     rows.push(el("tr", { class: x.removed ? "removed" : "", title: x.removed ?
       "removed: ignored while it stays here; place it somewhere else to use it there, or add it back" : "" },
       el("td", { class: "sel-cell" }, pick),
       el("td", {}, x.name + (x.removed ? " (removed)" : "")), el("td", { class: "muted small" }, x.size),
-      el("td", { class: "muted small", title: "centre, mm, in the reference board's frame" },
-        x.xyz.map((v) => v.toFixed(0)).join(", ")), el("td", { class: "x-cell" }, del)));
+      el("td", { class: "muted small", title: "centre, mm, in the origin's frame" },
+        x.xyz.map((v) => v.toFixed(0)).join(", ")), el("td", {}, org), el("td", { class: "x-cell" }, del)));
     if (x.members && !x.removed) {
       // A group's markers: each can be taken out (and added back); ungroup splits it.
       const chips = x.members.map((mb) => {
@@ -750,11 +756,11 @@ function renderPieces(r) {
       const ug = el("button", { class: "small", title: "back to single markers, where the group puts them" }, "ungroup");
       ug.addEventListener("click", () => post("/api/project/piece_ungroup", { key: x.key }).catch(() => {}));
       rows.push(el("tr", { class: "group-members" }, el("td", {}),
-        el("td", { colspan: "3" }, el("div", { class: "members" }, ...chips)), el("td", { class: "x-cell" }, ug)));
+        el("td", { colspan: "4" }, el("div", { class: "members" }, ...chips)), el("td", { class: "x-cell" }, ug)));
     }
   }
   for (const s of (r && r.seen) || []) {
-    rows.push(el("tr", { class: "seen" }, el("td", {}), el("td", {}, s), el("td", { class: "muted small", colspan: "3" },
+    rows.push(el("tr", { class: "seen" }, el("td", {}), el("td", {}, s), el("td", { class: "muted small", colspan: "4" },
       "seen, not joined yet: keep it in view with the reference, the camera still")));
   }
   $("pieces").querySelector("tbody").replaceChildren(...rows);

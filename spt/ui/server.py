@@ -374,11 +374,11 @@ class UIServer:
         if what == "select":
             p.select(body.get("name") or None)
             return {}
-        if what in ("piece_remove", "piece_restore", "piece_group", "piece_ungroup"):
+        if what in ("piece_remove", "piece_restore", "piece_group", "piece_ungroup", "piece_origin"):
             from .. import refmap
 
             op = {"piece_remove": "remove", "piece_restore": "restore", "piece_group": "group",
-                  "piece_ungroup": "ungroup"}[what]
+                  "piece_ungroup": "ungroup", "piece_origin": "origin"}[what]
             if op == "group":
                 arg = body.get("keys")
                 if not isinstance(arg, list) or not all(isinstance(k, str) for k in arg):
@@ -386,17 +386,27 @@ class UIServer:
             else:
                 arg = _text_arg(body, "key")
             job = hub.job
+            live = getattr(job, "project", None) is p and hasattr(job, "edit_pieces") and                 getattr(job.session, "ref_map", None) is not None
+            name = p.reference_map()
             try:
-                if getattr(job, "project", None) is p and hasattr(job, "edit_pieces") and                         getattr(job.session, "ref_map", None) is not None:
-                    return {"lines": job.edit_pieces(op, arg)}
-                name = p.reference_map()
-                if not name:
+                if not live and not name:
                     raise ApiError(400, "the project has no reference map")
-                lines = refmap.edit_map_file(Path(paths.REFERENCE_MAPS) / name, op, arg)
+                path = Path(paths.REFERENCE_MAPS) / str(name)
+                shift = None
+                if op == "origin":  # the project's points move into the new frame with the map
+                    shift = refmap.origin_transform(job.session.ref_map if live else refmap.MarkerMap.load(path), arg)
+                lines = job.edit_pieces(op, arg) if live else refmap.edit_map_file(path, op, arg)
             except ValueError as e:
                 raise ApiError(400, str(e)) from e
-            for ln in lines:
-                hub.log(f"project {p.name} ({name}): {ln}")
+            if shift is not None:
+                n = p.reframe(*shift)
+                lines.append(f"{n} measured point position(s) of {p.name} moved into the new frame "
+                             "(they stay where they are)")
+            if not live:  # (a running job logs its own lines)
+                for ln in lines:
+                    hub.log(f"project {p.name} ({name}): {ln}")
+            elif shift is not None:
+                hub.log(f"project {p.name}: {lines[-1]}")
             return {"lines": lines}
         if what == "frame":
             if body.get("origin"):

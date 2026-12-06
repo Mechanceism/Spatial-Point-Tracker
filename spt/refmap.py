@@ -58,9 +58,10 @@ def pieces_info(mmap: MarkerMap) -> list[dict]:
     """The pieces of a map for the page: key, name, kind, size, centre (mm, the
     reference board's frame); the origin first."""
     out = []
-    for k in sorted(mmap.elements, key=piece_order):
+    org = origin(mmap)
+    for k in sorted(mmap.elements, key=lambda k: (k != org, piece_order(k))):
         e = mmap.elements[k]
-        row = {"key": k, "name": piece_name(k), "kind": e.kind, "origin": k == ROOT, "size": _size_text(e),
+        row = {"key": k, "name": piece_name(k), "kind": e.kind, "origin": k == org, "size": _size_text(e),
                "xyz": [round(float(v), 1) for v in _centre(e)]}
         if e.kind == "group":
             row["members"] = [{"key": f"m{i}", "name": str(i), "out": i in e.group.get("out", [])}
@@ -103,8 +104,8 @@ def _centre(e: Element, corners: np.ndarray | None = None) -> np.ndarray:
 def take_out(m: MarkerMap, key: str) -> None:
     """Take a piece out of a map, keeping where it was (extras "removed": it can be put
     back, and it is ignored while it stays there). Not the reference board: the origin."""
-    if key == ROOT:
-        raise ValueError("the reference board is the origin: it can't be removed")
+    if key == origin(m):
+        raise ValueError(f"{piece_name(key)} is the origin: it can't be removed (make another piece the origin first)")
     g = group_of(m, key)
     if key not in m.elements and g is not None:  # one marker of a group: the group carries on without it
         e = m.elements[g]
@@ -131,6 +132,41 @@ def put_back(m: MarkerMap, key: str) -> None:
         removed.pop(key)
         return
     m.add_element_json(key, removed.pop(key))
+
+
+def origin(m: MarkerMap) -> str:
+    """The piece the map's frame is (its origin): the reference board unless changed."""
+    k = m.extras.get("root", ROOT)
+    return k if k in m.elements else ROOT
+
+
+def origin_transform(m: MarkerMap, key: str) -> tuple[np.ndarray, np.ndarray]:
+    """R, t taking the map's frame to ``key``'s own frame: X_new = R X_old + t."""
+    e = m.elements.get(key)
+    if e is None:
+        raise ValueError(f"{piece_name(key)} is not in the reference")
+    if e.kind not in ("board", "group"):
+        raise ValueError(f"{piece_name(key)}: the origin must be a board or a group (a single marker can flip)")
+    return e.R.T, -e.R.T @ e.t
+
+
+def set_origin(m: MarkerMap, key: str) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """Make ``key`` the map's origin: every piece (and every removed one) re-expressed in
+    its frame, in place. Returns the transform (X_new = R X_old + t) and a report."""
+    old = origin(m)
+    if key == old:
+        raise ValueError(f"{piece_name(key)} is the origin already")
+    R, t = origin_transform(m, key)
+    for e in m.elements.values():
+        e.R, e.t = R @ e.R, R @ e.t + t
+    removed = m.extras.get("removed", {})
+    for k, js in list(removed.items()):
+        e = MarkerMap().add_element_json(k, js)
+        e.R, e.t = R @ e.R, R @ e.t + t
+        removed[k] = {**js, **MarkerMap(elements={k: e}).element_json(k)}
+    m.extras["root"] = key
+    return R, t, [f"{piece_name(key)} is the origin now (was {piece_name(old)}): coordinates are in its frame; "
+                  f"making {piece_name(old)} the origin again undoes it"]
 
 
 def group_of(m: MarkerMap, key: str) -> str | None:
@@ -198,6 +234,8 @@ def make_group(m: MarkerMap, keys: list[str], sizes: dict[int, float] | None = N
     for k in keys:
         if k not in m.elements or m.elements[k].kind != "marker":
             raise ValueError(f"{piece_name(k)}: only markers in the reference can be grouped")
+        if k == origin(m):
+            raise ValueError(f"{piece_name(k)} is the origin: it can't be grouped")
     ids = [int(k[1:]) for k in keys]
     measured = np.vstack([m.elements[k].points() for k in keys])
     size = min(m.elements[k].size for k in keys)
@@ -244,6 +282,8 @@ def ungroup(m: MarkerMap, key: str) -> list[str]:
     e = m.elements.get(key)
     if e is None or e.kind != "group":
         raise ValueError(f"{piece_name(key)} is not a group in the reference")
+    if key == origin(m):
+        raise ValueError(f"{piece_name(key)} is the origin: make another piece the origin before ungrouping it")
     for j, i in enumerate(e.group["ids"]):
         if i not in e.group.get("out", []):
             m.add_marker(i, e.size, e.points(np.arange(4 * j, 4 * j + 4)))
@@ -303,12 +343,12 @@ def restore_piece(path: Path, key: str) -> None:
     edit_map_file(path, "restore", key)
 
 
-EDITS = ("remove", "restore", "group", "ungroup")
+EDITS = ("remove", "restore", "group", "ungroup", "origin")
 
 
 def edit_reference(target, op: str, arg, current: Observation | None = None) -> list[str]:
     """Change a reference's pieces: ``op`` remove / restore (a key), group (keys), ungroup
-    (a key). ``target``: a running RefMapSession (its views follow; ``current``, the
+    (a key), origin (a key: the frame becomes that piece's). ``target``: a running RefMapSession (its views follow; ``current``, the
     frame now, helps place a new group) or a MarkerMap."""
     live = isinstance(target, RefMapSession)
     m = target.map if live else target
@@ -323,6 +363,8 @@ def edit_reference(target, op: str, arg, current: Observation | None = None) -> 
         return (target.group(list(arg), current) if live else make_group(m, list(arg)))[1]
     if op == "ungroup":
         return target.ungroup(arg) if live else ungroup(m, arg)
+    if op == "origin":
+        return target.set_origin(arg) if live else set_origin(m, arg)[2]
     raise ValueError(f"no such change: {op}")
 
 
@@ -410,30 +452,61 @@ def piece_rms(mmap: MarkerMap, obs: Observation, pose: Pose, calib) -> dict[str,
     return out
 
 
+def moved_mm(mmap: MarkerMap, key: str, seen: tuple, cam: Pose, calib) -> float | None:
+    """How far (RMS over its corners, mm) a piece seen now is from where the map has it,
+    with the camera placed by the other pieces; None if it can't be placed alone."""
+    e = mmap.elements[key]
+    out = [float(np.sqrt(np.mean(np.sum((e.local @ q.R.T + q.t - e.points()) ** 2, axis=1))))
+           for q in (relative_pose(cam, p) for p in piece_poses(e, *seen, calib))]
+    return min(out) if out else None
+
+
 def locate_map(mmap: MarkerMap, obs: Observation, calib, left_out: list | None = None,
-               max_px: float = 3.0) -> Pose | None:
+               max_px: float = 3.0, report: dict | None = None) -> Pose | None:
     """The map's pose (map -> camera) from the mapped pieces in view, if enough.
 
     One PnP over every piece in view: a piece whose place in the map is off (learned
     wrong, or moved since) would pull the pose, and how much depends on which others are
     in view, so covering one piece would move every point. A piece that disagrees with
     the rest (its fit, with the pose from the others alone, worse than ``max_px`` and 3x
-    their own fit) is left out; its key goes into ``left_out``."""
+    their own fit) is left out; its key goes into ``left_out``.
+
+    ``report`` (a dict) gets ``moved_mm`` (left-out piece -> how far it is from where the
+    map has it) and ``conflict`` (pieces that disagree when there aren't enough others
+    to tell which one moved: two pieces in view)."""
     obs = {k: v for k, v in obs.items() if k in mmap.elements}
     if not enough(mmap, obs):
         return None
     pose = locate(mmap, obs, calib)
     while pose is not None and len(obs) > 1:
-        res = piece_rms(mmap, obs, pose, calib)
-        worst = max(res, key=res.get)
-        if res[worst] <= max_px:
+        if max(piece_rms(mmap, obs, pose, calib).values()) <= max_px:
             break
-        rest = {k: v for k, v in obs.items() if k != worst}
-        alt = locate(mmap, rest, calib) if enough(mmap, rest) else None
-        if alt is None or piece_rms(mmap, {worst: obs[worst]}, alt, calib)[worst] <= max(max_px, 3 * alt.rms_px):
-            break  # the rest can't place the camera alone, or it agrees with them
+        # Which piece, left out, leaves the others agreeing best? (Not simply the worst
+        # fitting one: a big board that moved drags the joint fit onto itself.)
+        cands = []
+        for k in obs:
+            rest = {q: v for q, v in obs.items() if q != k}
+            alt = locate(mmap, rest, calib) if enough(mmap, rest) else None
+            if alt is not None:
+                cands.append((max(piece_rms(mmap, rest, alt, calib).values()), k, rest, alt))
+        if not cands:  # they disagree, and no part of them can place the camera alone
+            if report is not None:
+                report["conflict"] = sorted(obs)
+            break
+        cands.sort(key=lambda c: c[0])
+        tie = len(obs) == 2 and len(cands) == 2 and cands[1][0] <= max_px
+        if tie:  # one against one: keep the origin, else the piece with more corners
+            org = origin(mmap)
+            cands.sort(key=lambda c: (org not in c[2], -sum(len(v[0]) for v in c[2].values())))
+        _, worst, rest, alt = cands[0]
+        if piece_rms(mmap, {worst: obs[worst]}, alt, calib)[worst] <= max(max_px, 3 * alt.rms_px):
+            break  # it agrees with the rest: nothing to leave out
         if left_out is not None:
             left_out.append(worst)
+        if report is not None:
+            report.setdefault("moved_mm", {})[worst] = moved_mm(mmap, worst, obs[worst], alt, calib)
+            if tie:  # which of the two moved can't be told
+                report["conflict"] = sorted(obs)
         obs, pose = rest, alt
     return pose
 
@@ -721,6 +794,14 @@ class RefMapSession:
         self._changed(before)
         return lines
 
+    def set_origin(self, key: str) -> list[str]:
+        """Make ``key`` the origin (the map re-expressed in its frame)."""
+        R, t, lines = set_origin(self.map, key)
+        self.kept_R = [K @ R.T for K in self.kept_R]  # map -> camera, in the new frame
+        before = self._groups()
+        self._changed(before)
+        return lines
+
     def _groups(self) -> dict[str, Element]:
         """The groups looked for: the map's (in use or removed) and others known."""
         return groups_of(self.catalog, self.map)
@@ -826,9 +907,9 @@ def build_map(session: RefMapSession, out: Path, cam_name: str) -> list[str]:
     raw.write_text(json.dumps({"camera": cam_name, "frames": [
         {k: {"idx": np.asarray(v[0]).tolist(), "px": np.round(v[1], 3).tolist()} for k, v in f.items()}
         for f in session.views]}))
-    mmap, rep = refine(session.map, frames, session.calib, fixed=ROOT, align=False)
+    mmap, rep = refine(session.map, frames, session.calib, fixed=origin(session.map), align=False)
     mmap.name = out.name.removesuffix(SUFFIX)
-    mmap.extras.update({"kind": "reference", "root": ROOT, "camera": cam_name, "views": rep.frames_used,
+    mmap.extras.update({"kind": "reference", "root": origin(session.map), "camera": cam_name, "views": rep.frames_used,
                         "rms_px": round(rep.rms_after, 3)})
     mmap.save(out)
     thin, unlinked = session.coverage()

@@ -356,3 +356,52 @@ def test_a_sheet_grouped_while_running_is_measured_from_the_camera_not_its_membe
     obs = refmap.group_obs(seen(real, cam, rng), s._groups())
     locate_map(s.map, obs, CALIB, left)
     assert not left
+
+
+# -- the origin, and pieces found moved -----------------------------------------------------
+def test_another_board_can_be_the_origin_and_back():
+    m = truth()
+    m.extras["removed"] = {}
+    refmap.take_out(m, "m136")
+    before = {k: e.points() for k, e in m.elements.items()}
+    removed_before = refmap.removed_pieces(m)["m136"]
+    R, t, lines = refmap.set_origin(m, "b:target")
+    assert refmap.origin(m) == "b:target" and "origin now" in lines[0]
+    assert np.allclose(m.elements["b:target"].R, np.eye(3)) and np.allclose(m.elements["b:target"].t, 0, atol=1e-9)
+    for k, e in m.elements.items():  # everything moved by the same rigid change: the layout is the same
+        assert np.allclose(e.points(), before[k] @ R.T + t)
+    assert np.allclose(refmap.removed_pieces(m)["m136"], removed_before @ R.T + t)
+    info = refmap.pieces_info(m)
+    assert info[0]["key"] == "b:target" and info[0]["origin"] and not info[1]["origin"]
+    with pytest.raises(ValueError, match="origin"):
+        refmap.take_out(m, "b:target")
+    refmap.take_out(m, ROOT)  # the old origin is an ordinary piece now
+    refmap.put_back(m, ROOT)
+    with pytest.raises(ValueError, match="board or a group"):
+        refmap.set_origin(m, "m103")
+    refmap.set_origin(m, ROOT)  # back: as before
+    for k, e in m.elements.items():
+        assert np.allclose(e.points(), before[k], atol=1e-6)
+    # A camera placed by the map in the new frame: the same camera, seen from the new origin.
+    cam = cameras(np.random.default_rng(9), 12)[5]
+    obs = seen(truth(), cam, np.random.default_rng(1))
+    refmap.set_origin(m, "b:target")
+    pose = locate_map(m, obs, CALIB)
+    X = np.array([200.0, 150.0, -20.0])  # a point, old frame
+    assert np.linalg.norm(pose.inverse().apply(cam.apply(X)) - (R @ X + t)) < 0.3
+
+
+def test_a_moved_piece_is_reported_with_how_far_and_two_pieces_alone_are_a_conflict():
+    real = truth()
+    moved = truth()
+    moved.elements["b:target"].t = moved.elements["b:target"].t + np.array([0.0, 20.0, 0.0])  # bumped 20 mm
+    cam = cameras(np.random.default_rng(9), 12)[5]
+    obs = seen(moved, cam, np.random.default_rng(1))
+    left, report = [], {}
+    locate_map(real, obs, CALIB, left, report=report)
+    assert left == ["b:target"] and abs(report["moved_mm"]["b:target"] - 20.0) < 2.0
+    assert "conflict" not in report  # the others agree: it is the target board that moved
+    pair = {}
+    locate_map(real, {ROOT: seen(real, cam, np.random.default_rng(2))[ROOT], "b:target": obs["b:target"]}, CALIB,
+               [], report=pair)
+    assert sorted(pair["conflict"]) == sorted([ROOT, "b:target"])  # one against one: which moved?

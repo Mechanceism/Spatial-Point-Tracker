@@ -39,6 +39,7 @@ from ..probe import REFERENCE_COLOR, WAND_COLOR, draw_detection, load_probe
 GROUPS = ("Camera calibration", "Wand calibration", "Reference map", "General use")
 ROOT_KEY = refmap.ROOT
 SMOOTH_FRAMES = 8  # frames the overlay's poses are averaged over (display only)
+MOVED_FRAMES = 8  # frames in a row a reference piece is off from the others before it counts as moved
 
 
 def board_scene(hub, choice: str | None) -> str | None:
@@ -652,6 +653,11 @@ class DigitizeJob(Job):
         self.in_gap = False  # the board or the wand missed for a moment (the gap is filled in when back)
         self.ref_s = self.probe_s = None  # the steadied poses (overlay, live numbers)
         self.board_seen = None  # the steadied board pose last seen (to check the camera stayed put)
+        # Reference pieces found moved: frames in a row left out (negative: fitting again), warned once.
+        self.moved_streak: dict[str, int] = {}
+        self.moved_warned: set[str] = set()
+        self.moved_mm: dict[str, float | None] = {}
+        self.moved_text = ""
         self.small = None  # the latest picture, small (to check the camera stayed put)
         self.wait_since = None  # (small picture, board pose) when the first waiting point was taken
         self.base = f"camera: {self.src.label}" if self.camera_frame else "reference"
@@ -701,6 +707,7 @@ class DigitizeJob(Job):
                 self.board_seen = self.ref_s
             if self.learner is not None and self.learner_on:
                 self._learn()
+            self._check_moved()
             if isinstance(data, np.ndarray) and data.ndim == 2:
                 h, w = data.shape
                 self.small = cv2.resize(data, (CHECK_WIDTH, round(CHECK_WIDTH * h / w)),
@@ -718,6 +725,48 @@ class DigitizeJob(Job):
                 self.hub.log(text)
                 self.hub.beep(1400, 70)
                 digitize.save_points(self.session, self.points_csv, self.frames_csv)  # saved as you go
+
+    def _check_moved(self) -> None:
+        """A reference piece left out (off from the others) frame after frame has moved
+        (or was measured wrong): say so once, as an error, until it fits again."""
+        rep = self.session.fit_report
+        bad = set(self.session.left_out) | set(rep.get("conflict", []))
+        seen = set(self.session.last_obs or {})
+        for k in list(self.moved_streak):
+            if k in seen and k not in bad:  # fits again
+                self.moved_streak[k] = min(-1, self.moved_streak[k] - 1)
+                if self.moved_streak[k] <= -MOVED_FRAMES:
+                    del self.moved_streak[k]
+                    self.moved_warned.discard(k)
+        for k in bad:
+            self.moved_streak[k] = max(0, self.moved_streak.get(k, 0)) + 1
+            self.moved_mm[k] = rep.get("moved_mm", {}).get(k)
+        due = sorted(k for k in bad if self.moved_streak[k] >= MOVED_FRAMES and k not in self.moved_warned)
+        if not due:
+            return
+        self.moved_warned |= set(due)
+        name = refmap.piece_name
+        org = refmap.origin(self.session.ref_map)
+        conflict = rep.get("conflict", [])
+        if set(due) & set(conflict) and len(conflict) == 2:
+            a, b = conflict
+            mm = self.moved_mm.get(a) or self.moved_mm.get(b)
+            text = (f"ERROR: {name(a)} and {name(b)} disagree" + (f" by {mm:.0f} mm" if mm else "")
+                    + ": one of them has moved. Show a third piece to tell which, or put it back; "
+                    "points measured meanwhile may be off")
+        else:
+            parts = []
+            for k in due:
+                mm = self.moved_mm.get(k)
+                parts.append(name(k) + (f" ({mm:.0f} mm off)" if mm else "") + (" - the ORIGIN" if k == org else ""))
+            text = ("ERROR: reference piece moved: " + ", ".join(parts) + ". It is left out now (red); points "
+                    "measured from it alone since it moved are off. "
+                    + ("The other pieces keep the frame: put the origin back, or make another piece the origin."
+                       if org in due else "Moved for good? Remove it (✕): it is learned again where it is now."))
+        self.moved_text = text
+        self._say(text, 10.0)
+        self.hub.log(f"digitize: {text}")
+        self.hub.beep(300, 400)
 
     def _learn(self) -> None:
         """Feed the pieces in view to the learner; save the grown map when one joins."""
@@ -738,7 +787,8 @@ class DigitizeJob(Job):
     def _save_map(self) -> Path:
         """Save the reference (grown) as a reference map; captures from now on name it."""
         m = self.learner.map
-        m.extras.update({"kind": "reference", "root": ROOT_KEY, "camera": self.src.label})
+        m.extras.update({"kind": "reference", "camera": self.src.label})
+        m.extras.setdefault("root", ROOT_KEY)  # the origin (changed with 'make origin')
         for k, v in self.root_extras.items():
             m.extras.setdefault(k, v)
         if self.map_file is None:
@@ -767,6 +817,7 @@ class DigitizeJob(Job):
         """Change the reference's pieces while measuring (refmap.edit_reference: remove,
         restore, group, ungroup); saved at once."""
         with self.lock:
+            shift = refmap.origin_transform(self.session.ref_map, arg) if op == "origin" else None
             if self.learner is not None:
                 lines = refmap.edit_reference(self.learner, op, arg, self.session.last_obs)
             elif self.session.ref_map is not None:
@@ -779,6 +830,11 @@ class DigitizeJob(Job):
                 self.session.ref_map.save(self.map_file)
             if op == "remove":
                 self.learned = [k for k in self.learned if k != arg]
+            if shift is not None:  # a new origin: what was being collected was in the old frame
+                self.session.reframed(*shift)
+                self.smooth_ref.poses.clear()
+                self.ref_s = self.board_seen = None
+                self.moved_streak.clear()
         for ln in lines:
             self.hub.log(f"digitize: {ln}")
         return lines
@@ -843,6 +899,10 @@ class DigitizeJob(Job):
             ref = self.session.last_ref
             if self.session.ref_map is not None and ref is not None and not self.camera_frame:
                 numbers["reference fit"] = f"{ref.rms_px:.2f} px (limit {self.session.ref_limit_px:g})"
+            if self.moved_warned:
+                numbers["MOVED"] = ", ".join(
+                    refmap.piece_name(k) + (f" ({self.moved_mm[k]:.0f} mm)" if self.moved_mm.get(k) else "")
+                    for k in sorted(self.moved_warned))
             if self.session.left_out:
                 off = ", ".join(refmap.piece_name(k) for k in self.session.left_out)
                 numbers["left out (off from the others)"] = off

@@ -967,3 +967,45 @@ def test_calibrate_on_screen_drives_the_screen_and_saves(out, monkeypatch):
     new = CameraCalibration.load(out / "calibrations" / "fake_cam.calib.json")
     assert abs(new.camera_matrix[0, 0] - K[0, 0]) / K[0, 0] < 0.01 and any("placements" in ln for ln in lines)
     assert src.calib is not None and (job.obs_dir / "placements.json").exists()
+
+
+def test_digitize_says_when_a_reference_piece_moved_and_can_change_the_origin(out):
+    from spt import refmap
+    from spt.ui.jobs import MOVED_FRAMES
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    m = refmap.root_map(30.0, "bench")
+    for i, x in ((136, 300.0), (137, 340.0)):
+        m.add_marker(i, 25.0, R=np.diag([1.0, -1.0, -1.0]), t=np.array([x, 40.0, 0.0]))
+    (out / "reference_maps").mkdir()
+    path = out / "reference_maps" / "bench.refmap.json"
+    m.save(path)
+    job = DigitizeJob({"probe": str(probe_file), "scene": str(path)})
+    job.start(hub)
+    s = job.session
+    four = (np.arange(4), np.zeros((4, 2)))
+    s.last_obs = {"b:reference": four, "m136": four, "m137": four}
+    for i in range(MOVED_FRAMES):  # left out frame after frame: moved
+        s.left_out, s.fit_report = ["m136"], {"moved_mm": {"m136": 12.0}}
+        job._check_moved()
+        assert (300 in hub.beeps) == (i == MOVED_FRAMES - 1)
+    err = [ln for ln in hub.lines if "ERROR" in ln]
+    assert len(err) == 1 and "136 (12 mm off)" in err[0] and "Remove it" in err[0]
+    assert job.state()["numbers"]["MOVED"] == "136 (12 mm)"
+    job._check_moved()  # said once
+    assert len([ln for ln in hub.lines if "ERROR" in ln]) == 1
+    for _ in range(MOVED_FRAMES):  # fits again
+        s.left_out, s.fit_report = [], {}
+        job._check_moved()
+    assert "MOVED" not in job.state()["numbers"]
+    for _ in range(MOVED_FRAMES):  # two pieces alone disagreeing: which one is not known
+        s.left_out, s.fit_report = ["m137"], {"moved_mm": {"m137": 30.0}, "conflict": ["b:reference", "m137"]}
+        job._check_moved()
+    assert "reference board and 137 disagree by 30 mm" in hub.lines[-1]
+    # A new origin while running: the map file follows.
+    job.edit_pieces("group", ["m136", "m137"])
+    lines = job.edit_pieces("origin", "g:136+137")
+    assert "origin now" in lines[0] and refmap.MarkerMap.load(path).extras["root"] == "g:136+137"
+    assert refmap.origin(job.session.ref_map) == "g:136+137"

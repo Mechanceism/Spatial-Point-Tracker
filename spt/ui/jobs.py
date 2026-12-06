@@ -27,7 +27,7 @@ from .. import digitize, guided, live_measure, multi, paths, probemap, refmap
 from ..boards import BOARDS, REFERENCE
 from ..detect import BoardDetector
 from ..calibration import CameraCalibration
-from ..display import Scene
+from ..display import LAYOUTS, Scene
 from ..markermap import MarkerDetector, MarkerMap, observe_boards, observe_markers
 from ..measure import PointMeasurer
 from ..pivot_session import PivotCam, PivotConfig, PivotSession
@@ -1210,6 +1210,156 @@ class CalibrateJob(Job):
             self.hub.log(f"calibrate: restoring the phone: {e}")
 
 
+SCREEN_STATES = {"placed": "captured", "sweeping": "holding", "dropped": "rejected", "rejected": "rejected",
+                 "same": "duplicate", "holding": "holding", "none": "none", "few": "few"}
+
+
+class CalibrateScreenJob(Job):
+    """Camera calibration from the board screen (spt.screencal): the camera stays
+    still on a stand; the screen is put down at several placements around its view
+    (tilted, nearer, farther), and at each the screen steps the board across itself.
+    No shake and no blur; a small screen covers the view section by section."""
+
+    name = "calibrate-screen"
+    title = "Calibrate on screen"
+    clock = staticmethod(time.perf_counter)  # frame times (tests tick it)
+    group = "Camera calibration"
+    description = ("Calibrate with the camera on a stand: put the board screen down in its view, tilted, "
+                   "and hold it still; the board steps across the screen. Then the next placement, until "
+                   "the whole view is covered. Save writes the camera's calibration file.")
+
+    @classmethod
+    def fields(cls) -> list[dict]:
+        return [
+            camera_field(any_camera=True),
+            {"name": "min_placements", "label": "placements needed", "type": "number", "default": 6, "step": 1},
+            {"name": "coverage", "label": "coverage goal (0-1)", "type": "number", "default": 0.7, "step": 0.05},
+            {"name": "max_rms", "label": "error goal (px)", "type": "number", "default": 0.6, "step": 0.05},
+            {"name": "rational", "label": "lens model", "type": "select", "default": "no",
+             "choices": [["no", "standard"], ["yes", "8-term (wide / ultrawide)"]]},
+        ]
+
+    def start(self, hub) -> None:
+        from .. import screencal
+        from ..display import list_monitors
+
+        super().start(hub)
+        o = self.options
+        self.src = pick_source(hub, o.get("camera"), any_camera=True)
+        if self.src.phone:
+            raise ValueError("Calibrate on screen is for webcams for now: calibrate the phone with Calibrate camera")
+        self.screen = getattr(hub, "board_screen", None)
+        shown = self.screen.state() if self.screen is not None else None
+        if not shown:
+            raise ValueError("show the board screen first (its monitor and pixel pitch): the job then draws on it")
+        mon = {m.index: m for m in list_monitors()}.get(shown["monitor"])
+        if mon is None:
+            raise ValueError(f"no monitor {shown['monitor']}")
+        self.before = {k: shown[k] for k in ("monitor", "layout", "pitch_mm")}
+        self.mon_size, self.pitch = (mon.width, mon.height), float(shown["pitch_mm"])
+        self.cfg = screencal.ScreenCalConfig(min_placements=_num(o, "min_placements", int),
+                                             target_coverage=_num(o, "coverage"), max_rms=_num(o, "max_rms"),
+                                             rational=o.get("rational") == "yes")
+        self.cam_name = self.src.label
+        safe = guided.safe_name(self.cam_name)
+        self.out = paths.calibration(safe)
+        self.obs_dir = Path(f"captures/calib_screen/{safe}_{time.strftime('%Y%m%d_%H%M%S')}")
+        self.cal = None  # made at the first frame (needs the image size)
+        self.on_screen = None
+        self.step = screencal.ScreenStep("none")
+        self.message, self.message_until, self.was_done = "", 0.0, False
+        hub.log(f"calibrate on screen: {self.src.label}, screen {mon.width} x {mon.height} px at "
+                f"{self.pitch:g} mm on monitor {shown['monitor']}; Save writes {self.out}"
+                + (" (the current one moves to old/)" if self.out.exists() else ""))
+
+    def process(self, source, number: int, data) -> None:
+        from .. import screencal
+
+        if source.key != self.src.key:
+            return
+        with self.lock:
+            if self.cal is None:
+                size = tuple(data.size) if hasattr(data, "boards") else (data.shape[1], data.shape[0])
+                self.cal = screencal.ScreenCalibrator(*self.mon_size, self.pitch, size, self.cfg)
+            now = self.clock()
+            if self.cal.want != self.on_screen:
+                self.screen.show_image(self.cal.image(self.cal.want))
+                self.on_screen = self.cal.want
+                self.cal.shown(now)
+            step = self.cal.update(data, now)
+            self.step = step
+            if step.state == "placed":
+                self.hub.beep(1400, 120)
+            elif step.state in ("dropped", "rejected"):
+                self.hub.beep(400, 250)
+            elif step.state == "sweeping" and self.cal.want == 0 and self.cal.shown_at is None:
+                self.hub.beep(1000, 60)  # the sweep starts
+            if step.state in ("placed", "dropped", "rejected"):
+                self.message, self.message_until = step.message, time.perf_counter() + 3.0
+                self.hub.log(f"calibrate on screen: {step.message}"
+                             + (f" (error {self.cal.rms:.2f} px)" if step.state == "placed" and self.cal.rms else ""))
+            if self.cal.done() and not self.was_done:
+                self.hub.beep(1800, 300)
+                self.was_done = True
+
+    def draw(self, source, view: np.ndarray, scale: float) -> None:
+        if source.key != self.src.key or self.cal is None:
+            return
+        with self.lock:
+            st = guided.Step(SCREEN_STATES.get(self.step.state, "none"), self.step.still)
+            guided.draw_guide(view, self.cal, self.cal.last_det, st, scale)
+
+    def state(self) -> dict:
+        with self.lock:
+            c = self.cal
+            if c is None:
+                return {"name": self.name, "title": self.title, "hint": "waiting for frames", "numbers": {}}
+            if self.step.state == "sweeping":
+                hint = "keep the screen still: the board steps across it (" + self.step.message + ")"
+            elif time.perf_counter() < self.message_until:
+                hint = self.message
+            elif self.step.state in ("moving", "holding", "none", "few", "same"):
+                hint = self.step.message + (" - next: " + c.hint() if self.step.state in ("moving", "same") else "")
+            else:
+                hint = c.hint()
+            tx, ty = c.tilt_range
+            numbers = {"placements": f"{len(c.placements)} / {c.cfg.min_placements}",
+                       "coverage": f"{c.coverage:.0%} (goal {c.cfg.target_coverage:.0%})",
+                       "tilt": f"L/R {tx:.0f}, F/B {ty:.0f} deg (need {c.cfg.min_tilt_deg:.0f})",
+                       "error": "-" if c.rms is None else f"{c.rms:.2f} px (goal {c.cfg.max_rms:g})"}
+            if c.calibration is not None:
+                numbers["focal length"] = (f"{c.calibration.camera_matrix[0, 0]:.0f} px "
+                                           f"(+/- {c.calibration.std_intrinsics.get('fx', 0):.1f})")
+            done = c.done()
+        return {"name": self.name, "title": self.title, "hint": hint, "numbers": numbers, "done": done}
+
+    def finish(self, save: bool) -> list[str]:
+        from .. import screencal
+
+        self._restore_screen()
+        if not save:
+            return ["cancelled, nothing saved"]
+        with self.lock:
+            if self.cal is None:
+                raise ValueError("no frames yet")
+            lines = screencal.save_screen_calibration(
+                self.cal, self.out, self.obs_dir,
+                guided.calibration_camera(self.src.live, self.cam_name, self.cal.image_size, False))
+        self.src.calib = CameraCalibration.load(self.out)
+        self.src.calib_path = str(self.out)
+        lines.append(f"{self.src.label} now uses the new calibration")
+        return lines
+
+    def _restore_screen(self) -> None:
+        """The board screen back to the layout it showed before."""
+        b = self.before
+        try:
+            if b["layout"] in LAYOUTS:
+                self.screen.show(b["monitor"], b["layout"], b["pitch_mm"])
+        except Exception as e:  # noqa: BLE001
+            self.hub.log(f"calibrate on screen: restoring the board screen: {e}")
+
+
 MEASURE_COLORS = {"captured": (0, 220, 0), "collecting": (0, 220, 255), "none": (0, 0, 200), "move": (255, 160, 0)}
 MEASURE_HINTS = {"none": "show both boards to the camera(s)", "moving": "hold still to capture",
                  "collecting": "hold still...", "move": "move or turn the screen for the next capture"}
@@ -1368,5 +1518,5 @@ class MeasureJob(Job):
 
 
 # In the order the page lists them (by group, in the order they are done).
-JOBS = {j.name: j for j in (CalibrateJob, MapProbeJob, PivotJob, MapReferenceJob, PreviewJob, DigitizeJob,
+JOBS = {j.name: j for j in (CalibrateJob, CalibrateScreenJob, MapProbeJob, PivotJob, MapReferenceJob, PreviewJob, DigitizeJob,
                              MeasureJob)}

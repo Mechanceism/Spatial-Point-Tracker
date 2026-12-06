@@ -70,6 +70,18 @@ class BoardScreen:
                       "scene": str(out) if self.save_scenes else None}
         return self.shown
 
+    def show_image(self, image, layout: str = "screen calibration") -> None:
+        """Show a picture of the job's own (full screen, 1:1) on the monitor showing now;
+        ``shown`` keeps its monitor and pitch, with no scene file."""
+        if self.shown is None:
+            raise ValueError("show the board screen first (its monitor and pitch)")
+        mon = {m.index: m for m in list_monitors()}.get(self.shown["monitor"])
+        if mon is None:
+            raise ValueError(f"no monitor {self.shown['monitor']}")
+        self._ensure_thread()
+        self._commands.put(("image", image, mon))
+        self.shown = dict(self.shown, layout=layout, scene=None)
+
     def hide(self) -> None:
         if self._thread is not None:
             self._commands.put(("hide",))
@@ -106,14 +118,15 @@ class BoardScreen:
                     if open_:
                         cv2.destroyWindow(WINDOW)
                         open_ = False
-                elif cmd[0] == "show":
-                    scene, mon = cmd[1], cmd[2]
+                elif cmd[0] in ("show", "image"):
+                    mon = cmd[2]
+                    picture = cmd[1].image() if cmd[0] == "show" else cmd[1]
                     if not open_:
                         cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
                         open_ = True
                     cv2.moveWindow(WINDOW, mon.x + 50, mon.y + 50)
                     cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
-                    cv2.imshow(WINDOW, scene.image())
+                    cv2.imshow(WINDOW, picture)
                     for _ in range(5):
                         cv2.waitKey(30)
                     _, _, w, h = cv2.getWindowImageRect(WINDOW)

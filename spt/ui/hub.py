@@ -116,6 +116,7 @@ class CameraHub:
         self.sources: dict[str, Source] = {}
         self.job = None  # spt.ui.jobs.Job
         self.screen_state: Callable[[], dict | None] = lambda: None  # what the board screen shows
+        self.board_screen = None  # spt.ui.screen.BoardScreen: jobs that drive it (Calibrate on screen)
         # What jobs draw on the views: the page's eyes, and how points are drawn (View menu).
         self.overlay = {"points": True, "tip": True, **POINT_STYLE}
         self.idle_job: Callable | None = None  # makes the job run when no other does (Preview)

@@ -58,6 +58,45 @@ only 18 (goal 20), so the "done" criteria weren't met; with fx already determine
 0.08 %, this is a minor gap. For comparison, the S23 photos had fx 2705 px over a 73
 degree view, so the S23 resolves about 1.8x finer detail per degree than the NexiGo.
 
+## Calibrate on screen (camera on a stand)
+
+Browser UI, **Calibrate on screen** (`spt/screencal.py`). The camera stays still on a
+stand; the board screen moves. Nothing is held while a frame is taken, so there is no
+shake or motion blur.
+
+1. Open the camera and show the board screen (its monitor and pixel pitch); start the
+   job. The screen shows the whole board.
+2. Put the screen down **in the camera's view, tilted** (20-40 degrees), and let go.
+   Once it has held still (about 1/3 s, beep) the screen **steps a board across
+   itself**: 2 sizes x 3 x 3 positions, each shown, left to settle (0.3 s) and taken
+   from a fresh frame. Every corner's place on the screen is known exactly (pixel x
+   pitch), so all the steps of one placement make **one calibration view** with
+   hundreds of points.
+3. A long beep: the placement is done. Move the screen to where the hint says (the red
+   cells: another part of the view), tilt it another way, nearer or farther, and let it
+   settle again. A placement already taken (same cells, same tilt) is not repeated.
+4. Done (long beep, Save turns green) at 6 placements, 70 % of the view covered, tilts
+   of 20 degrees both ways and an error of 0.6 px or less. Save writes
+   `output/calibrations/<camera>.calib.json` (the old one moves to `old/`) and the
+   placements' points to `captures/calib_screen/...`.
+
+A step the camera can't see (too steep, glare, off the picture) is skipped; a
+placement needs half its steps. A board seen **away from where the placement put the
+screen** means the screen moved: that placement is dropped (low beep, the log says
+why) and starts again once it holds still.
+
+**Why real placements, not animation alone:** whatever the screen draws stays on its
+glass, one plane at one distance. Calibration needs that plane seen at several real
+tilts and places: one plane alone can't separate the focal length from the distance,
+and a drawn tilt or a drawn zoom adds no information. The animation fills each
+placement's part of the view densely and without blur, so **a small screen works**: it
+covers the view section by section, one placement each. The screen must stay in focus
+(the camera's working distance) and the pitch must be right only for the extrinsics,
+not for the lens (a scale error cancels in the intrinsics).
+
+First live try (2026-12-05, NexiGo, the Kamvas at 50 degrees): a placement swept and
+kept (12 % of the view); the steepest steps were skipped.
+
 ## Live measurement test
 
 ```

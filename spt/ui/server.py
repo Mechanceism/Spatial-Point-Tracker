@@ -88,6 +88,7 @@ class UIServer:
         self.screen = screen
         if screen is not None:
             hub.screen_state = screen.state
+            hub.board_screen = screen
         self.token = token or secrets.token_urlsafe(24)
         self.webcams = webcams
         self._map_cache: dict = {}  # reference map name -> (mtime, pieces, root source)

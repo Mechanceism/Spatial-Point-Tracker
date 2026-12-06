@@ -48,7 +48,8 @@ def out(tmp_path, monkeypatch):
 
 
 def test_all_jobs_listed_with_their_fields(out):
-    assert set(JOBS) == {"preview", "pivot", "map-probe", "map-reference", "digitize", "calibrate", "measure"}
+    assert set(JOBS) == {"preview", "pivot", "map-probe", "map-reference", "digitize", "calibrate", "measure",
+                         "calibrate-screen"}
     assert [f["name"] for f in MapProbeJob.fields()][0] == "camera"
     assert [a["name"] for a in DigitizeJob.actions] == ["add", "undo"]
 
@@ -901,3 +902,68 @@ def test_markers_learned_on_the_board_screen_are_used_again_with_that_layout(out
     assert set(obs) == {"g:136+137", "m137"}  # out of the group: seen alone (grey)
     job.edit_pieces("ungroup", "g:136+137")
     assert set(job.session.ref_observer.observe(BLANK, corners)[0]) == {"m136", "m137"}
+
+
+class FakeScreen:
+    """The board screen: what it shows, by the job's request."""
+
+    def __init__(self):
+        self.shown = {"monitor": 3, "layout": "measure", "pitch_mm": 0.153, "size_ok": True, "scene": "x"}
+        self.images, self.layouts = 0, []
+
+    def state(self):
+        return self.shown
+
+    def show_image(self, image, layout="screen calibration"):
+        assert image.shape == (1080, 1920)
+        self.images += 1
+        self.shown = dict(self.shown, layout=layout, scene=None)
+
+    def show(self, monitor, layout, pitch):
+        self.layouts.append(layout)
+        self.shown = dict(self.shown, layout=layout)
+
+
+def test_calibrate_on_screen_drives_the_screen_and_saves(out, monkeypatch):
+    from test_screencal import PLACES, placement, seen
+
+    from spt import display
+    from spt.detect import Observed
+    from spt.ui.jobs import CalibrateScreenJob
+
+    monkeypatch.setattr(paths, "CALIBRATIONS", out / "calibrations")
+    monkeypatch.chdir(out)
+    monkeypatch.setattr(display, "list_monitors",
+                        lambda: [SimpleNamespace(index=3, width=1920, height=1080, name="Kamvas")])
+    src = source("cam", None)
+    src.label = "Fake Cam"
+    src.live = SimpleNamespace(name="1", fourcc="MJPG")
+    hub = FakeHub([src])
+    with pytest.raises(ValueError, match="board screen first"):
+        CalibrateScreenJob({}).start(hub)
+    hub.board_screen = FakeScreen()
+    job = CalibrateScreenJob({"min_placements": 3})
+    job.clock = _ticking(1 / 30)
+    job.start(hub)
+    rng = np.random.default_rng(3)
+    n = 0
+    for p in PLACES[:4]:
+        pose = placement(*p)
+        for _ in range(900):
+            want = job.cal.want if job.cal is not None else -1
+            job.process(src, n, seen(job.cal, want, pose, rng) if job.cal is not None
+                        else Observed({}, SIZE))
+            n += 1
+            if job.step.state == "placed":
+                break
+        assert job.step.state == "placed", job.step
+    st = job.state()
+    assert st["numbers"]["placements"] == "4 / 3" and "focal length" in st["numbers"]
+    assert hub.board_screen.images > 4 * len(job.cal.steps)  # the static board and every step, each placement
+    view = np.zeros((300, 400, 3), np.uint8)
+    job.draw(src, view, 0.25)
+    lines = job.finish(save=True)
+    assert hub.board_screen.layouts == ["measure"]  # the screen back as it was
+    new = CameraCalibration.load(out / "calibrations" / "fake_cam.calib.json")
+    assert abs(new.camera_matrix[0, 0] - K[0, 0]) / K[0, 0] < 0.01 and any("placements" in ln for ln in lines)
+    assert src.calib is not None and (job.obs_dir / "placements.json").exists()

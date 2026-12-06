@@ -43,7 +43,7 @@ board screen.
   settings say which board and size will be used. Jobs that want a particular layout
   suggest it with a button to show it (Calibrate: calib, Measure: measure).
 - **Job list:** in three groups, in the order they are done, each with a line saying
-  what it is for: **Camera calibration** (Calibrate camera), **Wand calibration** (Map
+  what it is for: **Camera calibration** (Calibrate camera, Calibrate on screen), **Wand calibration** (Map
   probe, then Pivot) and **General use** (Preview, Digitize, Measure test).
 - **Jobs:** Preview runs whenever no other job does (at start, and again after another
   job stops). It draws the markers (the wand green, others yellow, with IDs) and board corners (reference
@@ -112,6 +112,10 @@ board screen.
   to `old/`, saves the raw frames / detections under `captures/calib_live/`, and the
   open camera uses the new calibration at once. Stop on a phone lens puts its focus
   back where its old calibration holds.
+- **Calibrate on screen** (a webcam on a stand, the board screen showing): put the
+  screen down in the camera's view, tilted, and let go; the board steps across the
+  screen (no shake, no blur), then the next placement where the red cells are. The
+  board screen goes back to its layout at the end. Details: docs/CAMERAS.md.
 - **Measure (test)** uses every open calibrated camera against the exact truth of the
   board screen's `measure` scene: one camera is `measure-live`, several are
   `measure-multi` (fused; a frame group is taken when every camera has a new frame, so

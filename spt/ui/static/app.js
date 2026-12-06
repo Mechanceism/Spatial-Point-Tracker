@@ -1353,11 +1353,25 @@ function groupSelected() {
     .then((r) => log(`grouped ${names.length} point${names.length === 1 ? "" : "s"} as ${r.group} (double-click its name to rename it)`))
     .catch(() => {});
 }
-// Derived points: a midpoint (2+), circle centre (3+) or sphere centre (4+) of the selected points.
-const DERIVE = { midpoint: ["Midpoint", 2], circle: ["Circle centre", 3], sphere: ["Sphere centre", 4] };
+// Derived points from the selected points (in the list's order): tool -> [menu label, points needed].
+const DERIVE = { midpoint: ["Midpoint", 2], circle: ["Circle centre", 3], sphere: ["Sphere centre", 4],
+  "circle axis": ["Circle axis", 3], axis: ["Axis through", 2], plane: ["Plane", 3],
+  intersection: ["Intersection (2 lines)", 4], projection: ["Projection onto the plane", 2] };
+// Why the tool can't run on the selection ("" when it can).
+function deriveBlock(kind, names) {
+  const need = (DERIVE[kind] || ["", 2])[1];
+  const pts = ((state && state.project && state.project.points) || []).filter((x) => names.includes(x.name));
+  if (kind === "intersection") return names.length === 4 ? "" : "select 4 points: the first two in the list are one line, the last two the other";
+  if (kind === "projection") {
+    const planes = pts.filter((x) => x.derived && x.derived.kind === "plane").length;
+    return planes === 1 && names.length >= 2 ? "" : "select one plane point and the points to put on it";
+  }
+  return names.length >= need ? "" : `select ${need} points or more`;
+}
 function deriveSelected(kind) {
   const names = selectedInOrder();
-  return post("/api/project/derive", { kind, names })
+  const keep = $("derive-keep").checked;
+  return post("/api/project/derive", { kind, names, keep })
     .then((r) => { selected.clear(); selectionChanged(); return r; }).catch(() => {});
 }
 function selectedInOrder() {
@@ -1408,7 +1422,7 @@ function wireMove() {
   });
   $("point-group").onclick = (ev) => busy(ev.target, groupSelected);
   $("derive-btn").onclick = (ev) => busy(ev.target, () => deriveSelected($("derive-kind").value));
-  $("derive-kind").onchange = () => { tableSig = null; if (state) renderProject(state.project); };
+  $("derive-kind").onchange = $("derive-keep").onchange = () => { tableSig = null; if (state) renderProject(state.project); };
   $("point-move").onclick = () => openMove({ selected: true });
   $("point-up").onclick = () => nudgeSelected(-1);
   $("point-down").onclick = () => nudgeSelected(1);
@@ -1457,10 +1471,11 @@ function showPointMenu(name, x, y) {
     const act = (text, fn, cls) => el("button", { class: cls || "", onclick: () => { closePointMenu(); fn(); } }, text);
     menu.append(el("hr"), el("div", { class: "pm-count" }, `${n} selected`),
       act("Group selected", groupSelected), act("Move selected…", () => openMove({ selected: true })),
-      ...Object.entries(DERIVE).map(([k, [label, need]]) => {
-        const b = act(`${label} of these`, () => deriveSelected(k));
-        b.disabled = n < need;
-        if (n < need) b.title = `needs ${need} points or more`;
+      ...Object.entries(DERIVE).map(([k, [label]]) => {
+        const why = deriveBlock(k, selectedInOrder());
+        const b = act(`${label}${k === "projection" ? "" : " of these"}`, () => deriveSelected(k));
+        b.disabled = !!why;
+        if (why) b.title = why;
         return b;
       }),
       act(`Delete selected (${n})`, deleteSelected, "danger"));
@@ -1545,9 +1560,10 @@ function renderProject(p) {
       ...gnames.map((g) => el("option", { value: g }, g)));
   }
   addto.disabled = selected.size === 0 || !gnames.length;
-  const need = (DERIVE[$("derive-kind").value] || ["", 2])[1];
-  $("derive-btn").disabled = selected.size < need;
-  $("derive-btn").title = selected.size < need ? `select ${need} points or more` : "a new point that follows the selected ones";
+  const why = deriveBlock($("derive-kind").value, selectedInOrder());
+  $("derive-btn").disabled = !!why;
+  $("derive-btn").title = why || ($("derive-keep").checked ? "new points that follow the selected ones"
+    : "new points where the selected ones say; the selected ones leave the list");
   if (moveTarget && moveTarget.of && !p.points.some((x) => x.group === moveTarget.of)) closeMove();
   else if (moveTarget && !moveTarget.of) $("move-what").textContent = moveTitle();
   renderPieces(p.reference);

@@ -134,10 +134,13 @@ positions.
 
 ## Derived points
 
-A derived point (midpoint, circle centre, sphere centre) is kept in `project.json` with
-`"derived": {"kind": ..., "from": [names]}` and no captures; its xyz is worked out from
-its points whenever the project is loaded or changed (spt/fits.py), and the CSV export
-writes it like any point.
+A derived point is kept in `project.json` with `"derived": {"kind": ..., "from": [names]}`
+(kinds in spt/fits.py: midpoint, circle, sphere, plane, circle axis (`length_mm`), axis end
+(`end` 0 / 1, `extend_mm`), intersection, projection (from a point and a plane point)) and
+no captures; its xyz is worked out from its points whenever the project is loaded or
+changed, and the CSV export writes it like any point. Made without keeping the points used,
+it also has `"at"` (where it is, in the measured frame), `"info"` (the fit) and `"used"`
+(where those points were) and stays at `"at"`; moving it changes `"at"`.
 
 ## Line groups
 

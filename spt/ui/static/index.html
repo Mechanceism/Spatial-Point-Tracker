@@ -149,9 +149,15 @@
         <select id="derive-kind" aria-label="what to derive">
           <option value="midpoint">midpoint (2+ points)</option>
           <option value="circle">circle centre (3+: a hole's rim, or a point turning about a pin)</option>
-          <option value="sphere">sphere centre (4+: a ball joint)</option></select>
+          <option value="sphere">sphere centre (4+: a ball joint)</option>
+          <option value="circle axis">circle axis (3+: the pin a part turns about)</option>
+          <option value="axis">axis through points (2+: a pin's two ends)</option>
+          <option value="plane">plane (3+: its centre and normal)</option>
+          <option value="intersection">intersection of two lines (4: two points each)</option>
+          <option value="projection">projection onto a plane (a plane point + points)</option></select>
         <button id="derive-btn" disabled>Derive from selected</button>
       </div>
+      <label class="derive-keep" title="untick: the points used leave the list and the new point stays where it is made (their positions are kept inside it)"><input type="checkbox" id="derive-keep" checked> keep the points used (the new point follows them)</label>
       <div id="move-panel" hidden>
         <div class="mv-title"><b id="move-what"></b><button id="move-close" class="row-x" aria-label="close">&#10005;</button></div>
         <div class="mv-modes" role="radiogroup" aria-label="how to move">

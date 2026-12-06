@@ -34,6 +34,10 @@ import numpy as np
 from . import lines, paths
 
 FORMAT = 1
+# Derive tools -> points needed (an intersection: exactly four; a projection: a plane
+# point and one point or more). An axis tool makes a direct line group.
+DERIVE_TOOLS = {"midpoint": 2, "circle": 3, "sphere": 4, "circle axis": 3, "axis": 2, "plane": 3,
+                "intersection": 4, "projection": 2}
 UNDO_LIMIT = 200  # edits kept for Undo, per project (while the program runs)
 
 
@@ -88,8 +92,11 @@ class Point:
     nominal: list[float] | None = None  # in the project frame, mm
     captures: list[Capture] = field(default_factory=list)
     hidden: bool = False  # left out of the camera views' overlay (the eye in the list)
-    # A derived point (spt.fits): {"kind": midpoint / circle / sphere, "from": [point names]};
-    # where it is follows those points (Project.refresh_derived), it has no captures.
+    # A derived point (spt.fits): {"kind": a fits.KINDS kind, "from": [point names], its
+    # settings (length_mm, end, extend_mm)}; where it is follows those points
+    # (Project.refresh_derived), it has no captures. Made without keeping the points used,
+    # it has "at" (where it is, measured frame), "info" (the fit) and "used" (where those
+    # points were) and stays where it is.
     derived: dict | None = None
     _dxyz: np.ndarray | None = field(default=None, repr=False, compare=False)  # where it is now (measured frame)
     _dinfo: dict = field(default_factory=dict, repr=False, compare=False)  # the fit, or why it can't be made
@@ -115,7 +122,7 @@ class Point:
         d = {"name": self.name, "group": self.group, "nominal": self.nominal, "hidden": self.hidden,
              "captures": [c.to_json() for c in self.captures]}
         if self.derived is not None:
-            d["derived"] = {"kind": self.derived["kind"], "from": list(self.derived["from"])}
+            d["derived"] = json.loads(json.dumps(self.derived))
         return d
 
     @classmethod
@@ -123,7 +130,7 @@ class Point:
         der = d.get("derived")
         return cls(d["name"], d.get("group", ""), d.get("nominal"),
                    [Capture(**c) for c in d.get("captures", [])], bool(d.get("hidden", False)),
-                   {"kind": der["kind"], "from": list(der["from"])} if der else None)
+                   json.loads(json.dumps(der)) if der else None)
 
 
 def frame_from_points(origin: np.ndarray, x_point: np.ndarray, xy_point: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -378,33 +385,92 @@ class Project:
             self.save()
 
     # -- derived points ------------------------------------------------------------------------
-    def derive(self, kind: str, names: list[str], name: str | None = None) -> str:
-        """A new derived point (spt.fits: midpoint, circle or sphere centre) from these
-        points, after the last of them in the list; it follows them. Returns its name."""
-        from .fits import KINDS
+    def _free(self, prefix: str, taken_groups: bool = False) -> str:
+        names = {q.name for q in self.points} | ({q.group for q in self.points} if taken_groups else set())
+        return next(f"{prefix} {i}" for i in range(1, len(names) + 2)
+                    if f"{prefix} {i}" not in names and not any(n.startswith(f"{prefix} {i} ") for n in names))
+
+    def derive(self, tool: str, names: list[str], name: str | None = None, keep: bool = True) -> list[str]:
+        """New derived points (DERIVE_TOOLS) from these points, after the last of them in
+        the list; they follow them. An axis is a direct line group of its points.
+        ``keep`` False: the points used are taken out of the list and the new points stay
+        where they are (their positions are kept inside them). Returns the new names."""
+        from .fits import AXIS_EXTEND_MM, AXIS_LENGTH_MM
 
         names = list(dict.fromkeys(names))
-        if kind not in KINDS:
-            raise ValueError(f"derive: one of {', '.join(KINDS)}")
-        if len(names) < KINDS[kind]:
-            raise ValueError(f"a {kind} needs {KINDS[kind]} points or more (select them first)")
-        with self._edit(f"{kind} of {', '.join(names[:4])}{', ...' if len(names) > 4 else ''}"):
-            for n in names:
-                self.point(n)
-            prefix = {"midpoint": "mid", "circle": "circle", "sphere": "sphere"}[kind]
-            name = (name or "").strip() or next(f"{prefix} {i}" for i in range(1, len(self.points) + 2)
-                                                 if not any(q.name == f"{prefix} {i}" for q in self.points))
-            if any(q.name == name for q in self.points):
-                raise ValueError(f"'{name}' is taken")
-            last = max(self.points.index(self.point(n)) for n in names)
-            pt = Point(name, self.points[last].group, derived={"kind": kind, "from": names})
-            self.points.insert(last + 1, pt)
+        if tool not in DERIVE_TOOLS:
+            raise ValueError(f"derive: one of {', '.join(DERIVE_TOOLS)}")
+        pts = [self.point(n) for n in names]
+        name = (name or "").strip() or None
+        group = None
+        if tool == "projection":  # one plane point, the points to put on it
+            planes = [q for q in pts if q.derived is not None and q.derived["kind"] == "plane"]
+            if len(planes) != 1 or len(pts) < 2:
+                raise ValueError("a projection: select one plane point and the points to put on it")
+            plane = planes[0]
+            used = [q.name for q in pts if q is not plane]
+            specs = [(name if name and len(used) == 1 else f"{n} on {plane.name}",
+                      {"kind": "projection", "from": [n, plane.name]}) for n in used]
+        else:
+            need = DERIVE_TOOLS[tool]
+            if tool == "intersection" and len(names) != 4:
+                raise ValueError("an intersection needs four points: the first two in the list are one line, the last two the other")
+            if len(names) < need:
+                raise ValueError(f"a {tool} needs {need} points or more (select them first)")
+            used = names
+            if tool in ("circle axis", "axis"):
+                group = name or self._free("axis", taken_groups=True)
+                if any(q.group == group for q in self.points):
+                    raise ValueError(f"'{group}' is another group's name")
+                if tool == "circle axis":
+                    specs = [(f"{group} centre", {"kind": "circle", "from": names}),
+                             (f"{group} end", {"kind": "circle axis", "from": names, "length_mm": AXIS_LENGTH_MM})]
+                else:
+                    specs = [(f"{group} a", {"kind": "axis end", "from": names, "end": 0, "extend_mm": AXIS_EXTEND_MM}),
+                             (f"{group} mid", {"kind": "midpoint", "from": names}),
+                             (f"{group} b", {"kind": "axis end", "from": names, "end": 1, "extend_mm": AXIS_EXTEND_MM})]
+            else:
+                prefix = {"midpoint": "mid", "circle": "circle", "sphere": "sphere", "plane": "plane",
+                          "intersection": "cross"}[tool]
+                specs = [(name or self._free(prefix), {"kind": tool, "from": names})]
+        for n, _ in specs:
+            if any(q.name == n for q in self.points):
+                raise ValueError(f"'{n}' is taken")
+        if not keep:  # the points used go: nothing else may need them
+            if self.frame and set(used) & set(self.frame.values()):
+                raise ValueError(f"{', '.join(sorted(set(used) & set(self.frame.values())))} define the 3-point frame: "
+                                 "keep the points used")
+            for q in self.points:
+                if q.name not in used and q.derived is not None and "at" not in q.derived:
+                    hit = [n for n in q.derived["from"] if n in used]
+                    if hit:
+                        raise ValueError(f"{q.name} is made from {', '.join(hit)}: keep the points used")
+        label = f"{tool} of {', '.join(names[:4])}{', ...' if len(names) > 4 else ''}" + ("" if keep else " (points not kept)")
+        with self._edit(label):
+            last = max(self.points.index(q) for q in pts)
+            made = [Point(n, group if group is not None else self.points[last].group, derived=d) for n, d in specs]
+            self.points[last + 1:last + 1] = made
             self.refresh_derived()
-            if pt.xyz is None:  # not kept
-                self.points.remove(pt)
-                raise ValueError(f"no {kind} from {', '.join(names)}: {pt._dinfo.get('error', '')}")
+            bad = next((q for q in made if q.xyz is None), None)
+            if bad is not None:  # not kept
+                for q in made:
+                    self.points.remove(q)
+                self.refresh_derived()
+                raise ValueError(f"no {tool} from {', '.join(names)}: {bad._dinfo.get('error', '')}")
+            if group is not None:
+                self.groups[group] = {"line": "direct", "tangents": {}}
+                self._tidy()
+            if not keep:
+                where = {n: [round(float(v), 4) for v in self.point(n).xyz] for n in used}
+                for q in made:
+                    info = {k: v for k, v in q._dinfo.items() if k != "error"}
+                    q.derived.update({"at": [round(float(v), 4) for v in q.xyz], "info": info,
+                                      "used": {n: where[n] for n in q.derived["from"] if n in where}})
+                self.points = [q for q in self.points if q.name not in set(used)]
+                if self.current in used:
+                    self.current = None
             self.save()
-        return name
+        return [n for n, _ in specs]
 
     def refresh_derived(self) -> None:
         """Where each derived point is now, from its points (derived from derived too)."""
@@ -418,6 +484,10 @@ class Project:
                 return
             done.add(p.name)
             p._dxyz, p._dinfo = None, {}
+            if "at" in p.derived:  # its points not kept: it stays where it was made
+                p._dxyz = np.asarray(p.derived["at"], float)
+                p._dinfo = {**(p.derived.get("info") or {}), "fixed": True}
+                return
             try:
                 pts = []
                 for n in p.derived["from"]:
@@ -431,7 +501,13 @@ class Project:
                     if q.xyz is None:
                         raise ValueError(f"{n} isn't captured yet")
                     pts.append(q.xyz)
-                p._dxyz, p._dinfo = derive(p.derived["kind"], np.array(pts))
+                how = dict(p.derived)
+                if p.derived["kind"] == "projection":  # onto the plane of its second point
+                    pl = by[p.derived["from"][1]]
+                    if pl.derived is None or pl.derived["kind"] != "plane" or "normal" not in pl._dinfo:
+                        raise ValueError(f"{pl.name} isn't a plane")
+                    how["normal"] = pl._dinfo["normal"]
+                p._dxyz, p._dinfo = derive(p.derived["kind"], np.array(pts), how)
             except ValueError as e:
                 p._dinfo = {"error": str(e)}
 
@@ -715,7 +791,8 @@ class Project:
         return [p.name for p in pts]
 
     def _movable(self, names: list[str]) -> list[Point]:
-        pts = [p for p in (self.point(n) for n in dict.fromkeys(names)) if p.capture is not None]
+        pts = [p for p in (self.point(n) for n in dict.fromkeys(names))
+               if p.capture is not None or (p.derived is not None and "at" in p.derived)]
         if not pts:
             raise ValueError("none of these points is captured yet")
         if self.frame:
@@ -729,6 +806,10 @@ class Project:
         """A new capture per point at its new place (measured frame), marked moved."""
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         for p, ref in zip(pts, new_xyz):
+            if p.derived is not None:  # made without its points: it is where "at" says
+                p.derived["at"] = [round(float(v), 4) for v in ref]
+                p.derived.setdefault("info", {})["moved"] = True
+                continue
             p.captures.append(Capture(**{**p.capture.to_json(), "xyz": [round(float(v), 4) for v in ref],
                                          "time": now, "session": "moved", "pending": False}))
         self.save()
@@ -1005,14 +1086,18 @@ class Project:
                 row["waiting_xyz"] = [round(float(v), 3) for v in p.waiting.xyz]
             if p.derived is not None:
                 row["derived"] = {"kind": p.derived["kind"], "from": list(p.derived["from"]),
-                                  **{k: v for k, v in p._dinfo.items() if k != "axis"}}
+                                  **{k: v for k, v in p._dinfo.items() if k not in ("axis", "normal")}}
                 info = p._dinfo
                 detail = (f"{p.derived['kind']} of {', '.join(p.derived['from'])}"
+                          + (" (those points not kept)" if info.get("fixed") else "")
                           + (f": {info['text']}" if info.get("text") else "")
                           + (f", the points {info['rms_mm']:.2f} mm RMS off it" if "rms_mm" in info else "")
                           + (f", {info['length_mm']:.2f} mm apart" if "length_mm" in info else "")
+                          + (f", the lines {info['angle_deg']:.1f}\u00b0 apart" if "angle_deg" in info else "")
+                          + (", normal ({:.3f}, {:.3f}, {:.3f}) in the measured frame".format(*info["normal"])
+                             if "normal" in info else "")
                           + (f"; {info['error']}" if info.get("error") else "")
-                          + "; it follows those points")
+                          + ("; it stays where it was made" if info.get("fixed") else "; it follows those points"))
                 row["confidence"] = {"level": "derived" if p.xyz is not None else "low",
                                      "text": p.derived["kind"] if p.xyz is not None else "can't be made",
                                      "detail": detail}

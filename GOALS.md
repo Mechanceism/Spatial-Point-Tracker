@@ -186,6 +186,9 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
       3-point coordinate frame; capture by name in the UI's Digitize
 - [x] Derived points: midpoint, circle fit (hole rim, or a point turning about a pin), sphere fit
       (ball joints); they follow their points (spt/fits.py, docs/UI.md)
+- [x] More derive tools (user asked 2026-12-06): circle axis, axis through points, plane (3+),
+      intersection of two lines, projection onto a plane; "keep the points used" off folds them in
+- [ ] Planes as a group type (user: flat vs 3D curved surfaces; needs more thought)
 - [ ] Re-reference points (user idea, 2026-12-05): move the selected or all points by
       touching a chosen point's new location with the wand
 - [ ] Exports: CSV (done for points), OBJ (Blender), Fusion 360; explicit axes and units

@@ -118,17 +118,36 @@ board screen.
   to a hand over a point. A plain click away from the points (on a view, or an empty
   part of the panes) deselects: no point selected or current (yellow); on a view with
   nothing selected, a click shows that view alone (again: all views).
-- **Derived points:** select points, pick **midpoint** (2 or more: the middle of two, the
-  centroid of more; a pin's centre from its two ends), **circle centre** (3 or more: a
-  hole's rim, or one spot of a part turning about a pin, touched in three or more
-  positions) or **sphere centre** (4 or more: a ball joint), then **Derive from
-  selected** (or right-click a selected point). A new point ("mid 1", "circle 1",
-  "sphere 1": rename it) is added after them, in italics with a violet dot; it has no
-  captures and **follows its points**: re-capture or move one and it moves. Its
-  confidence says what it is made of, the radius (circle, sphere) and how far the points
-  are off the fit (RMS). It can't be typed in; derived points can be made from derived
-  points; a point it is made from deleted, it says so (Undo brings it back). Points in a
-  line make no circle, in a plane no sphere (refused).
+- **Derived points:** select points, pick a tool under the list, then **Derive from
+  selected** (or right-click a selected point). The points are used in the list's order.
+  - **midpoint** (2 or more: the middle of two, the centroid of more; a pin's centre from
+    its two ends);
+  - **circle centre** (3 or more: a hole's rim, or one spot of a part turning about a pin,
+    touched in three or more positions);
+  - **sphere centre** (4 or more: a ball joint);
+  - **circle axis** (3 or more, like a circle): the centre and a point 50 mm along the
+    circle's axis (the pin the part turns about; right hand, in the points' order), as a
+    direct line group "axis N";
+  - **axis through points** (2 or more: a pin's two ends; more: the best-fit line): its
+    two ends 20 mm past the first and last points and the middle, as a direct line group;
+  - **plane** (3 or more): the centre of the points; its normal (right hand, in the
+    points' order) and how far they are off it are in its confidence. (Planes as a kind of
+    group, flat or curved, are planned separately.)
+  - **intersection** (4: the first two in the list are one line, the last two the other):
+    where the lines cross; in 3D they rarely meet exactly, so it is the middle of where
+    they come closest, and it says how far apart they pass and the angle between them;
+  - **projection onto a plane** (one plane point and the points to put on it): each point
+    moved straight onto the plane, "<point> on <plane>", and how far off it was.
+
+  New points are named "mid 1", "circle 1", "axis 1 ...", "plane 1", "cross 1" (rename
+  them), in italics with a violet dot, after their points. **Keep the points used**
+  (ticked): they have no captures and **follow their points** (re-capture or move one and
+  they move); they can't be typed in; a point they are made from deleted, they say so
+  (Undo brings it back). **Unticked:** the points used leave the list and the new points
+  stay where they are made (the positions used are kept inside them, in project.json); they
+  can be moved like measured points. Refused when another point is made from the points
+  used, or they are the 3-point frame's. Points in a line make no circle or plane, in a
+  plane no sphere; parallel lines don't cross (refused).
 - **Groups of points** (for working in one area): select points (Ctrl / Shift click), then
   **Group selected** (the buttons under the list, or right-click one of them): they become
   "group 1" (2, ...), listed together under the group's row. That row is in the points'

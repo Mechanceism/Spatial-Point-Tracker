@@ -319,8 +319,8 @@ def test_derived_points_follow_their_points(tmp_path):
     for name, xyz in {"a": [0, 0, 0], "b": [10, 4, 2], **ring, "far": [1, 2, 3]}.items():
         p.add_point(name)
         p.record(name, cap(xyz))
-    assert p.derive("midpoint", ["a", "b"]) == "mid 1"
-    assert p.derive("circle", list(ring)) == "circle 1"
+    assert p.derive("midpoint", ["a", "b"]) == ["mid 1"]
+    assert p.derive("circle", list(ring)) == ["circle 1"]
     rows = {r["name"]: r for r in p.table()}
     assert rows["mid 1"]["xyz"] == pytest.approx([5, 2, 1]) and rows["mid 1"]["confidence"]["level"] == "derived"
     assert rows["circle 1"]["xyz"] == pytest.approx([50, 10, 5], abs=1e-6)
@@ -332,7 +332,7 @@ def test_derived_points_follow_their_points(tmp_path):
     assert p.point("mid 1").derived["from"] == ["a", "bee"]
     with pytest.raises(ValueError, match="derived"):
         p.set_coordinate("mid 1", "x", 3)
-    assert p.derive("midpoint", ["mid 1", "far"]) == "mid 2"  # from a derived point too
+    assert p.derive("midpoint", ["mid 1", "far"]) == ["mid 2"]  # from a derived point too
     again = Project.load(p.folder)
     assert {r["name"]: r for r in again.table()}["mid 2"]["xyz"] == pytest.approx([5.5, 2, 2])
     p.remove_point("far")

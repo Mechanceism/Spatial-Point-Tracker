@@ -31,7 +31,8 @@ Importing skips names that are already in the project.
 
 ## Capturing (browser UI)
 
-1. Project panel: pick a project or **New**. Optionally **Import CSV** a point list.
+1. **File**: New project (or Open project; the Project pane's list too). Optionally
+   **Import points (CSV)**, a point list.
 2. Run **Digitize** (one calibrated camera, the reference board fixed to the object;
    with the board screen, leave *reference board* on automatic so its real size is
    used). **Add point** records a new point (P1, P2, ...) where the wand's tip is now.
@@ -120,7 +121,7 @@ themselves.
 
 ## Export
 
-**Export CSV** writes `<name>_points_<time>.csv` in the project folder:
+**File, Export points (CSV)** writes `<name>_points_<time>.csv` in the project folder:
 
 `name, group, x, y, z, spread_mm, captures, frame, nominal_x, nominal_y, nominal_z,
 dev_x, dev_y, dev_z`

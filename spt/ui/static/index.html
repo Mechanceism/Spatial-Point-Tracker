@@ -9,44 +9,54 @@
 </head>
 <body>
 <header>
-  <div class="row">
+  <nav class="menubar" aria-label="Main menu">
     <strong class="brand">SPT</strong>
-    <span class="label">Cameras:</span>
-    <span id="chips"></span>
-    <select id="open-what" aria-label="Camera to open"></select>
-    <button id="open-btn">Open</button>
-    <button id="reopen-btn" hidden></button>
+    <div class="menu" id="menu-file">
+      <button class="menu-btn" aria-haspopup="true">File</button>
+      <div class="menu-list" role="menu">
+        <button id="file-new" role="menuitem">New project...</button>
+        <div class="menu-sub">
+          <button role="menuitem" class="sub-btn">Open project</button>
+          <div class="menu-list" id="file-open-list" role="menu"></div>
+        </div>
+        <button id="file-close" role="menuitem">Close project</button>
+        <hr>
+        <button id="file-import" role="menuitem">Import points (CSV)...</button>
+        <input id="project-file" type="file" accept=".csv,text/csv" hidden>
+        <button id="file-export" role="menuitem">Export points (CSV)</button>
+        <hr>
+        <button id="reopen-btn" role="menuitem">Reopen cameras</button>
+        <hr>
+        <button id="quit-btn" role="menuitem" class="danger">Quit SPT</button>
+      </div>
+    </div>
+    <button id="undo-btn" class="tool-btn" title="Undo (Ctrl+Z)" disabled>&#8630; Undo</button>
+    <button id="redo-btn" class="tool-btn" title="Redo (Ctrl+Y)" disabled>&#8631; Redo</button>
+    <span class="bar-sep"></span>
+    <button class="tool-btn" data-window="cameras-win">Cameras</button>
+    <button class="tool-btn" data-window="boards-win">Boards</button>
+    <button class="tool-btn" data-window="calib-win" id="calib-btn">Calibrations</button>
+    <span class="bar-sep"></span>
+    <span id="main-jobs"></span>
+    <span class="bar-sep"></span>
+    <div class="menu" id="menu-layout">
+      <button class="menu-btn" aria-haspopup="true">Layout</button>
+      <div class="menu-list" role="menu">
+        <label><input type="checkbox" data-pane="settings"> Settings</label>
+        <label><input type="checkbox" data-pane="project"> Project</label>
+        <label><input type="checkbox" data-pane="console"> Console</label>
+        <hr>
+        <button id="layout-reset" role="menuitem">Reset sizes and panes</button>
+      </div>
+    </div>
     <span class="spacer"></span>
+    <span id="cam-summary" class="muted small"></span>
     <span id="link" class="muted">connecting...</span>
-    <button id="quit-btn" class="danger">Quit</button>
-  </div>
-  <div class="row" id="phone-row">
-    <span class="label">Phone:</span>
-    <span id="phone">not open</span>
-  </div>
-  <div class="row">
-    <span class="label">Board screen:</span>
-    <select id="monitor" aria-label="Monitor"></select>
-    <select id="layout" aria-label="Layout"></select>
-    <label>pitch <input id="pitch" type="number" step="0.0001" min="0.01" max="2" size="8"> mm</label>
-    <button id="show-btn">Show</button>
-    <button id="hide-btn">Hide</button>
-    <span id="screen-state" class="muted"></span>
-  </div>
+  </nav>
 </header>
 <main>
-  <aside id="jobs-pane" class="pane">
-    <h2>Jobs</h2>
-    <div id="jobs"></div>
-  </aside>
-  <div class="splitter split-x" data-size="jobs-pane" data-axis="x" data-sign="1" title="drag to resize; double-click to reset"></div>
-  <section id="views">
-    <p id="no-views" class="muted">No camera open. Pick one above (a calibration opens its camera with it) and press Open.</p>
-  </section>
-  <div class="splitter split-x" data-size="side" data-axis="x" data-sign="-1" title="drag to resize; double-click to reset"></div>
-  <div id="side">
   <section id="job-pane" class="pane">
-    <h2 id="job-heading">Job settings</h2>
+    <h2 id="job-heading">Settings</h2>
     <div id="job-title" class="muted">no job running</div>
     <div id="job-board" class="small"></div>
     <div id="job-form" hidden></div>
@@ -79,19 +89,18 @@
       </details>
     </div>
   </section>
-  <div class="splitter split-y" data-size="job-pane" data-axis="y" data-sign="1" title="drag to resize; double-click to reset"></div>
+  <div class="splitter split-x" data-size="job-pane" data-pane="settings" data-axis="x" data-sign="1" title="drag to resize; double-click to reset"></div>
+  <section id="views">
+    <p id="no-views" class="muted">No camera open. Cameras (top bar) opens one; a calibration opens its camera with it.</p>
+  </section>
+  <div class="splitter split-x" data-size="project-pane" data-pane="project" data-axis="x" data-sign="-1" title="drag to resize; double-click to reset"></div>
   <section id="project-pane" class="pane">
     <h2>Project</h2>
     <div class="buttons">
       <select id="project-pick" aria-label="Project"></select>
-      <button id="project-new">New</button>
     </div>
+    <p id="project-none" class="muted small">No project open: File, New project (or pick one above).</p>
     <div id="project-body" hidden>
-      <div class="buttons">
-        <button id="project-import">Import CSV</button>
-        <input id="project-file" type="file" accept=".csv,text/csv" hidden>
-        <button id="project-export">Export CSV</button>
-      </div>
       <div id="project-capturing" class="warn"></div>
       <div id="project-frame" class="muted"></div>
       <details id="ref-pieces" open>
@@ -127,12 +136,50 @@
         coordinate to change it. Click a point to capture it next (auto-capture). Tick points to delete several.</div>
     </div>
   </section>
-  </div>
 </main>
-<div class="splitter split-y" data-size="log" data-axis="y" data-sign="-1" title="drag to resize; double-click to reset"></div>
+<div class="splitter split-y" data-size="log" data-pane="console" data-axis="y" data-sign="-1" title="drag to resize; double-click to reset"></div>
 <footer>
   <div id="hint">&nbsp;</div>
-  <div id="log"></div>
+  <div id="log" data-pane="console"></div>
 </footer>
+
+<dialog id="cameras-win" class="win">
+  <div class="win-title"><span>Cameras</span><button class="win-x" aria-label="close">&#10005;</button></div>
+  <div class="win-body">
+    <table id="cam-table"><tbody></tbody></table>
+    <p id="cam-none" class="muted">No camera open.</p>
+    <div class="buttons">
+      <select id="open-what" aria-label="Camera to open"></select>
+      <button id="open-btn">Open</button>
+    </div>
+    <div class="muted small">A calibration opens its camera with it (webcam or phone lens), for measuring.
+      Without a calibration a camera only previews. A phone lens takes a few seconds (the app's Live screen
+      open); one phone lens at a time.</div>
+  </div>
+</dialog>
+<dialog id="boards-win" class="win">
+  <div class="win-title"><span>Boards</span><button class="win-x" aria-label="close">&#10005;</button></div>
+  <div class="win-body">
+    <h3>Board screen</h3>
+    <div class="form-grid">
+      <label><span>monitor</span><select id="monitor" aria-label="Monitor"></select></label>
+      <label><span>layout</span><select id="layout" aria-label="Layout"></select></label>
+      <label><span>pixel pitch (mm)</span><input id="pitch" type="number" step="0.0001" min="0.01" max="2"></label>
+    </div>
+    <div class="buttons">
+      <button id="show-btn">Show</button>
+      <button id="hide-btn">Hide</button>
+    </div>
+    <div id="screen-state" class="muted small"></div>
+    <div id="boards-more"></div>
+  </div>
+</dialog>
+<dialog id="calib-win" class="win">
+  <div class="win-title"><span>Calibrations</span><button class="win-x" aria-label="close">&#10005;</button></div>
+  <div class="win-body">
+    <div id="jobs"></div>
+    <div class="muted small">Pick one: its settings open in the Settings pane, with Start.</div>
+  </div>
+</dialog>
 </body>
 </html>

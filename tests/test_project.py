@@ -177,3 +177,30 @@ def test_waiting_captures_join_with_the_board_pose(tmp_path):
     pend2.frame, pend2.pending = "camera: test", True
     p.record("x", pend2)
     assert p.drop_waiting() == ["x"] and p.point("x").captures == []
+
+
+def test_undo_and_redo_the_point_list(tmp_path):
+    p = Project.create("Undo", tmp_path)
+    assert p.undo() is None and p.undo_label() is None
+    p.add_point()
+    p.add_point()
+    p.record("P1", cap([1, 2, 3]))
+    p.rename_point("P2", "corner")
+    with pytest.raises(ValueError):
+        p.rename_point("P1", "corner")  # refused: not an undo step
+    assert p.undo_label() == "rename P2 to corner"
+    assert p.undo() == "rename P2 to corner" and [x.name for x in p.points] == ["P1", "P2"]
+    assert p.undo() == "capture P1" and p.point("P1").xyz is None
+    assert Project.load(p.folder).point("P1").xyz is None  # saved
+    assert p.redo_label() == "capture P1"
+    assert p.redo() == "capture P1" and np.allclose(p.point("P1").xyz, [1, 2, 3])
+    p.remove_points(["P1"])  # a new edit: nothing to redo
+    assert p.redo_label() is None and p.redo() is None
+    assert p.undo() == "remove P1" and np.allclose(p.point("P1").xyz, [1, 2, 3])
+    with p.quietly():
+        p.set_coordinate("P1", "x", 9.0)  # part of a bigger change: no step of its own
+    assert p.undo_label() == "capture P1"
+    with pytest.raises(ValueError, match="undo it in the UI"):  # a piece change needs the UI server
+        p.remember_piece_edit("remove 136", ("remove", "m136"), ("restore", "m136"))
+        p.undo()
+    assert p.undo_label() == "remove 136"

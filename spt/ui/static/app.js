@@ -64,7 +64,9 @@ async function loadOptions() {
   if (options.calibrations.length) what.append(calGroup);
   const camGroup = el("optgroup", { label: "Without calibration (preview only)" });
   for (const c of options.webcams) camGroup.append(el("option", { value: JSON.stringify({ camera: c.name }) }, c.name));
-  for (const p of options.phone_lenses) camGroup.append(el("option", { value: JSON.stringify({ camera: p }) }, p));
+  for (const p of options.phone_lenses) {
+    camGroup.append(el("option", { value: JSON.stringify({ camera: p }) }, `Phone, ${p.split(":")[1]} lens`));
+  }
   what.append(camGroup);
 
   const mon = $("monitor");
@@ -85,29 +87,46 @@ async function loadOptions() {
   if (keep.layout) lay.value = keep.layout;
   if (keep.what) what.value = keep.what;
 
-  // Jobs by group (camera calibration, wand calibration, general use), each with what it is for.
+  // The main jobs (General use: Preview, Digitize) on the top bar; the calibrations, by
+  // group (camera, wand, reference map), in the Calibrations window, each with what it is for.
+  const bar = $("main-jobs");
+  bar.replaceChildren();
   const jobs = $("jobs");
   jobs.replaceChildren();
   for (const group of options.job_groups || []) {
-    const members = options.jobs.filter((j) => j.group === group);
+    const members = options.jobs.filter((j) => j.group === group && j.ready);
     if (!members.length) continue;
+    if (group === MAIN_GROUP) {
+      for (const j of members) {
+        bar.append(el("button", { class: "tool-btn", "data-job": j.name, title: j.description,
+          onclick: () => chooseJob(j.name) }, j.title));
+      }
+      continue;
+    }
     jobs.append(el("h3", {}, group));
     for (const j of members) {
-      const input = el("input", { type: "radio", name: "job", value: j.name, disabled: !j.ready, checked: j.name === chosenJob });
-      input.addEventListener("change", () => { chosenJob = j.name; renderJobForm(); if (state) render(state); });
-      jobs.append(el("label", { class: j.ready ? "" : "coming", "data-job": j.name }, input, " " + j.title
-        + (j.ready ? "" : "  (coming)"), el("span", { class: "running-badge", hidden: true }, "running")));
-      if (j.description) jobs.append(el("div", { class: "job-desc" }, j.description));
+      jobs.append(el("button", { class: "job-pick", "data-job": j.name, onclick: () => { chooseJob(j.name); closeWindow("calib-win"); } },
+        el("strong", {}, j.title), el("span", { class: "running-badge", hidden: true }, "running"),
+        el("span", { class: "job-desc" }, j.description || "")));
     }
   }
   renderJobForm();
+}
+
+const MAIN_GROUP = "General use";
+
+function chooseJob(name) {
+  chosenJob = name;
+  renderJobForm();
+  showPane("settings", true);
+  if (state) render(state);
 }
 
 // The chosen job's options, from its field list (values kept per job while the page is open).
 const jobValues = {};
 function renderJobForm() {
   const chosen = options.jobs.find((j) => j.name === chosenJob);
-  $("job-heading").textContent = chosen ? `${chosen.title}: settings` : "Job settings";
+  $("job-heading").textContent = chosen ? `${chosen.title}: settings` : "Settings";
   const job = options.jobs.find((j) => j.name === chosenJob);
   const form = $("job-form");
   form.replaceChildren();
@@ -169,42 +188,13 @@ function fmt(x, digits = 1) { return x === null || x === undefined ? "-" : Numbe
 
 function render(s) {
   state = s;
-  // Camera chips
-  const chips = $("chips");
-  chips.replaceChildren();
-  for (const src of s.sources) {
-    const text = `${src.label}  ${fmt(src.fps)} fps` + (src.calib ? "" : "  (no calibration)");
-    const close = el("button", { title: "close " + src.label, onclick: (ev) => busy(ev.target, () => post("/api/camera/close", { key: src.key })) }, "x");
-    chips.append(el("span", { class: "chip" + (src.error ? " bad" : "") , title: src.error || "" }, text, close));
-  }
-
-  // Phone line
-  const p = s.phone;
-  if (!p) {
-    $("phone").textContent = "not open";
-    $("phone").className = "muted";
-  } else {
-    const t = p.thermal || {};
-    const parts = [`app ${p.version || "?"}`, `lens ${p.lens}`];
-    if (t.battery_c !== undefined) parts.push(`${fmt(t.battery_c)} C`);
-    if (t.status) parts.push(`thermal ${t.status}`);
-    if (t.headroom !== undefined && t.headroom !== null) parts.push(`headroom ${fmt(t.headroom, 2)}`);
-    if (t.level_pct !== undefined && t.level_pct !== null) parts.push(`battery ${t.level_pct} %`);
-    if (t.current_ma !== undefined && t.current_ma !== null && t.voltage_mv) {
-      parts.push(`${(-t.current_ma * t.voltage_mv / 1e6).toFixed(2)} W from battery`);
-    }
-    if (t.charging) parts.push("plugged in");
-    if (p.camera_fps) parts.push(`camera ${fmt(p.camera_fps)} fps`);
-    $("phone").textContent = parts.join(",  ");
-    const hot = ["severe", "critical", "emergency", "shutdown"].includes(t.status);
-    $("phone").className = hot ? "bad" : t.status === "moderate" || t.status === "light" ? "warn" : "";
-  }
+  renderCameras(s);
 
   // Board screen
   const sc = s.screen;
   $("screen-state").textContent = !sc ? "hidden" :
     `showing ${sc.layout} on monitor ${sc.monitor}` + (sc.size_ok === false ? "  - " + sc.error : sc.size_ok ? ", size ok" : "");
-  $("screen-state").className = sc && sc.size_ok === false ? "bad" : "muted";
+  $("screen-state").className = "small " + (sc && sc.size_ok === false ? "bad" : "muted");
 
   // Live views: one per open camera
   const keys = new Set(s.sources.map((x) => x.key));
@@ -222,13 +212,20 @@ function render(s) {
         ev.stopPropagation();
         localStorage.setItem(mirrorKey, img.classList.toggle("mirrored") ? "1" : "0");
       });
-      const view = el("div", { class: "view" }, img, el("span", { class: "caption" }, src.label, " ", mirror));
+      const view = el("div", { class: "view" }, img,
+        el("span", { class: "caption" }, el("span", { class: "cap-text" }, src.label), " ", mirror));
       view.addEventListener("click", () => { bigView = bigView === src.key ? null : src.key; fitViews(); });
       img.addEventListener("load", fitViews, { once: true });
       $("views").append(view);
       openViews.set(src.key, view);
     }
-    openViews.get(src.key).dataset.aspect = src.size && src.size[1] ? src.size[0] / src.size[1] : "";
+    const view = openViews.get(src.key);
+    view.dataset.aspect = src.size && src.size[1] ? src.size[0] / src.size[1] : "";
+    const cap = view.querySelector(".cap-text");
+    const phone = src.phone ? phoneText(s.phone, true) : null;
+    const capText = `${src.label}  ${fmt(src.fps)} fps` + (src.calib ? "" : "  (no calibration)") + (phone ? "  " + phone.text : "");
+    if (cap.textContent !== capText) cap.textContent = capText;
+    cap.className = "cap-text " + (src.error ? "bad" : phone ? phone.cls : "");
   }
   $("no-views").hidden = s.sources.length > 0;
   fitViews();
@@ -241,9 +238,21 @@ function render(s) {
   // naming the job it starts.
   const job = s.job;
   const chosen = options && options.jobs.find((j) => j.name === chosenJob);
-  for (const label of document.querySelectorAll("#jobs label[data-job]")) {
-    label.querySelector(".running-badge").hidden = !job || label.dataset.job !== job.name;
+  for (const b of document.querySelectorAll("#jobs .job-pick")) {
+    b.querySelector(".running-badge").hidden = !job || b.dataset.job !== job.name;
+    b.classList.toggle("on", b.dataset.job === chosenJob);
   }
+  for (const b of document.querySelectorAll("#main-jobs .tool-btn")) {
+    b.classList.toggle("on", b.dataset.job === chosenJob);
+    const runs = !!job && b.dataset.job === job.name;
+    if (!!b.querySelector(".dot") !== runs) {
+      if (runs) b.append(el("span", { class: "dot", title: "running" })); else b.querySelector(".dot").remove();
+    }
+  }
+  const calibChosen = chosen && chosen.group !== MAIN_GROUP;
+  const calibRuns = job && (options.jobs.find((j) => j.name === job.name) || {}).group !== MAIN_GROUP;
+  $("calib-btn").classList.toggle("on", !!calibChosen);
+  $("calib-btn").textContent = calibRuns ? `Calibrations: ${job.title} running` : "Calibrations";
   const same = job && chosen && job.name === chosen.name;
   let status = "no job running";
   if (job && same) status = `${job.title} is running`;
@@ -285,12 +294,223 @@ function render(s) {
 
   renderProject(s.project);
   renderOverlay(s.overlay);
+  renderUndo(s.project);
 
   // Camera pickers follow the open cameras.
   const camSig = s.sources.map((x) => x.key + (x.calib ? "+" : "")).join(",");
   if (camSig !== lastCamSig) { lastCamSig = camSig; if (options) renderJobForm(); }
 }
 let lastCamSig = null;
+
+// The phone's status (it is one of the cameras): temperature first, coloured when hot.
+function phoneText(p, short) {
+  if (!p) return null;
+  const t = p.thermal || {};
+  const parts = short ? [] : [`app ${p.version || "?"}`];
+  if (t.battery_c !== undefined) parts.push(`${fmt(t.battery_c)} C`);
+  if (t.status) parts.push(`thermal ${t.status}`);
+  if (!short) {
+    if (t.headroom !== undefined && t.headroom !== null) parts.push(`headroom ${fmt(t.headroom, 2)}`);
+    if (t.level_pct !== undefined && t.level_pct !== null) parts.push(`battery ${t.level_pct} %`);
+    if (t.current_ma !== undefined && t.current_ma !== null && t.voltage_mv) {
+      parts.push(`${(-t.current_ma * t.voltage_mv / 1e6).toFixed(2)} W from battery`);
+    }
+    if (t.charging) parts.push("plugged in");
+    if (p.camera_fps) parts.push(`camera ${fmt(p.camera_fps)} fps`);
+  }
+  const hot = ["severe", "critical", "emergency", "shutdown"].includes(t.status);
+  return { text: parts.join(",  "), cls: hot ? "bad" : t.status === "moderate" || t.status === "light" ? "warn" : "" };
+}
+
+let camTableSig = null;
+function renderCameras(s) {
+  const n = s.sources.length;
+  $("cam-summary").textContent = n ? `${n} camera${n > 1 ? "s" : ""} open` : "no camera open";
+  const ph = phoneText(s.phone, false);
+  const sig = JSON.stringify([s.sources.map((x) => [x.key, x.label, x.calib, x.error, Math.round(x.fps)]), ph]);
+  if (sig === camTableSig) return;
+  camTableSig = sig;
+  $("cam-none").hidden = n > 0;
+  $("cam-table").querySelector("tbody").replaceChildren(...s.sources.map((src) => {
+    const close = el("button", { class: "row-x", title: "close " + src.label,
+      onclick: (ev) => busy(ev.target, () => post("/api/camera/close", { key: src.key })) }, "\u2715");
+    const what = [src.calib ? "calibrated" : "no calibration (preview only)", `${fmt(src.fps)} fps`];
+    const detail = el("div", { class: "muted small" }, what.join(",  "));
+    const rows = [el("div", { class: src.error ? "bad" : "" }, src.label), detail];
+    if (src.error) rows.push(el("div", { class: "bad small" }, src.error));
+    if (src.phone && ph) rows.push(el("div", { class: "small " + ph.cls }, "phone: " + ph.text));
+    return el("tr", {}, el("td", {}, ...rows), el("td", { class: "x-cell" }, close));
+  }));
+}
+
+// -- menus and windows ------------------------------------------------------------------------
+function closeMenus(except) {
+  for (const m of document.querySelectorAll(".menu.open")) if (m !== except) m.classList.remove("open");
+}
+
+function wireMenus() {
+  for (const m of document.querySelectorAll(".menu")) {
+    m.querySelector(".menu-btn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeMenus(m);
+      m.classList.toggle("open");
+      if (m.id === "menu-file") fillOpenList();
+    });
+    // A command closes its menu; a tick box (Layout) leaves it open.
+    m.querySelector(".menu-list").addEventListener("click", (ev) => {
+      if (ev.target.closest("button:not(.sub-btn)")) m.classList.remove("open");
+      ev.stopPropagation();
+    });
+  }
+  document.addEventListener("click", () => closeMenus());
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeMenus(); });
+}
+
+const WIN_KEY = "spt-windows";
+function openWindow(id) {
+  const win = $(id);
+  if (win.open) { closeWindow(id); return; }
+  win.show();  // not modal: the views and panes stay usable
+  let pos = {};
+  try { pos = JSON.parse(localStorage.getItem(WIN_KEY) || "{}")[id] || {}; } catch (e) { pos = {}; }
+  const r = win.getBoundingClientRect();
+  const x = pos.x ?? (window.innerWidth - r.width) / 2, y = pos.y ?? 70;
+  placeWindow(win, x, y);
+  for (const b of document.querySelectorAll(`[data-window="${id}"]`)) b.classList.add("on");
+}
+
+function placeWindow(win, x, y) {
+  const r = win.getBoundingClientRect();
+  win.style.left = Math.max(0, Math.min(window.innerWidth - Math.min(r.width, 120), x)) + "px";
+  win.style.top = Math.max(0, Math.min(window.innerHeight - 40, y)) + "px";
+}
+
+function closeWindow(id) {
+  const win = $(id);
+  if (!win.open) return;
+  win.close();
+  for (const b of document.querySelectorAll(`[data-window="${id}"]`)) b.classList.remove("on");
+}
+
+function wireWindows() {
+  for (const b of document.querySelectorAll("[data-window]")) b.addEventListener("click", () => openWindow(b.dataset.window));
+  for (const win of document.querySelectorAll("dialog.win")) {
+    win.querySelector(".win-x").addEventListener("click", () => closeWindow(win.id));
+    win.addEventListener("cancel", (ev) => { ev.preventDefault(); closeWindow(win.id); });
+    const bar = win.querySelector(".win-title");
+    bar.addEventListener("pointerdown", (ev) => {
+      if (ev.target.closest("button")) return;
+      const r = win.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top;
+      bar.setPointerCapture(ev.pointerId);
+      const move = (e) => placeWindow(win, e.clientX - dx, e.clientY - dy);
+      const up = () => {
+        bar.removeEventListener("pointermove", move);
+        let all = {};
+        try { all = JSON.parse(localStorage.getItem(WIN_KEY) || "{}"); } catch (e) { all = {}; }
+        const q = win.getBoundingClientRect();
+        all[win.id] = { x: Math.round(q.left), y: Math.round(q.top) };
+        localStorage.setItem(WIN_KEY, JSON.stringify(all));
+      };
+      bar.addEventListener("pointermove", move);
+      bar.addEventListener("pointerup", up, { once: true });
+    });
+    // A window clicked comes to the front.
+    win.addEventListener("pointerdown", () => {
+      for (const w of document.querySelectorAll("dialog.win")) w.style.zIndex = w === win ? 41 : 40;
+    });
+  }
+}
+
+// -- Undo / Redo: the open project's edits (points, frame, reference pieces) ------------------
+function renderUndo(p) {
+  for (const [id, what, key] of [["undo-btn", "Undo", "undo"], ["redo-btn", "Redo", "redo"]]) {
+    const b = $(id);
+    const label = p && p[key];
+    b.disabled = !label;
+    b.title = label ? `${what}: ${label} (Ctrl+${key === "undo" ? "Z" : "Y"})` : `nothing to ${key}`;
+  }
+}
+
+function undoRedo(which) {
+  if (!state || !state.project || !state.project[which]) return;
+  post(`/api/project/${which}`).catch(() => {});
+}
+
+function wireUndo() {
+  $("undo-btn").onclick = () => undoRedo("undo");
+  $("redo-btn").onclick = () => undoRedo("redo");
+  document.addEventListener("keydown", (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+    const t = ev.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return; // the field's own undo
+    const k = ev.key.toLowerCase();
+    if (k === "z" && !ev.shiftKey) { ev.preventDefault(); undoRedo("undo"); }
+    else if (k === "y" || (k === "z" && ev.shiftKey)) { ev.preventDefault(); undoRedo("redo"); }
+  });
+}
+
+// -- File menu ----------------------------------------------------------------------------
+function fillOpenList() {
+  const list = $("file-open-list");
+  const current = state && state.project ? state.project.name : null;
+  const names = (options && options.projects) || [];
+  list.replaceChildren(...(names.length ? names.map((n) => el("button", { role: "menuitem", class: n === current ? "current" : "",
+    onclick: () => { closeMenus(); post("/api/project/open", { name: n }).catch(() => {}); } }, n))
+    : [el("button", { disabled: true }, "(no projects yet)")]));
+  $("file-close").disabled = !current;
+  $("file-export").disabled = !current;
+  $("file-import").disabled = !current;
+}
+
+function wireFile() {
+  $("file-new").onclick = () => {
+    const name = prompt("New project name:");
+    if (name) post("/api/project/new", { name }).then(() => { projectSig = null; return loadOptions(); }).catch(() => {});
+  };
+  $("file-close").onclick = () => post("/api/project/close").catch(() => {});
+  $("file-import").onclick = () => $("project-file").click();
+  $("project-file").onchange = async (ev) => {
+    const file = ev.target.files[0];
+    ev.target.value = "";
+    if (file) await post("/api/project/import", { csv: await file.text() }).catch(() => {});
+  };
+  $("file-export").onclick = () => post("/api/project/export").then((r) => log("exported " + r.path)).catch(() => {});
+}
+
+// -- Layout: which panes show (kept in the browser) -------------------------------------------
+const PANES_KEY = "spt-panes";
+const PANES = { settings: "job-pane", project: "project-pane", console: "log" };
+function panesShown() {
+  let v = {};
+  try { v = JSON.parse(localStorage.getItem(PANES_KEY) || "{}"); } catch (e) { v = {}; }
+  return Object.fromEntries(Object.keys(PANES).map((k) => [k, v[k] !== false]));
+}
+
+function showPane(name, on) {
+  const shown = panesShown();
+  if (on !== undefined) { shown[name] = on; localStorage.setItem(PANES_KEY, JSON.stringify(shown)); }
+  for (const [k, id] of Object.entries(PANES)) {
+    $(id).classList.toggle("pane-off", !shown[k]);
+    for (const bar of document.querySelectorAll(`.splitter[data-pane="${k}"]`)) bar.classList.toggle("pane-off", !shown[k]);
+    const box = document.querySelector(`#menu-layout input[data-pane="${k}"]`);
+    if (box) box.checked = shown[k];
+  }
+  fitViews();
+}
+
+function wireLayout() {
+  for (const box of document.querySelectorAll("#menu-layout input[data-pane]")) {
+    box.addEventListener("change", () => showPane(box.dataset.pane, box.checked));
+  }
+  $("layout-reset").onclick = () => {
+    localStorage.removeItem(PANES_KEY);
+    localStorage.removeItem(LAYOUT_KEY);
+    localStorage.removeItem(WIN_KEY);
+    for (const id of Object.values(PANES)) $(id).style.width = $(id).style.height = "";
+    showPane();
+  };
+  showPane();
+}
 let lastSourceCount = 0;
 
 function connect() {
@@ -325,8 +545,8 @@ function wire() {
   $("start-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/start", { name: chosenJob, options: jobOptions() }));
   $("save-btn").onclick = (ev) => busy(ev.target, async () => { await post("/api/job/stop", { save: true }); await loadOptions(); });
   $("stop-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/stop", { save: false }));
-  $("quit-btn").onclick = (ev) => {
-    if (confirm("Quit SPT? Cameras and the board screen close.")) busy(ev.target, () => post("/api/shutdown"));
+  $("quit-btn").onclick = () => {
+    if (confirm("Quit SPT? Cameras and the board screen close.")) post("/api/shutdown").catch(() => {});
   };
 }
 
@@ -345,7 +565,6 @@ function applySettings() {
   for (const [name, opts] of Object.entries(settings.jobs || {})) {
     jobValues[name] = Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, v === null ? "" : String(v)]));
   }
-  for (const input of document.querySelectorAll('input[name="job"]')) input.checked = input.value === chosenJob;
   renderJobForm();
   // Board screen: monitor, layout and pitch last shown.
   const sc = settings.screen;
@@ -364,8 +583,8 @@ function cameraName(spec) {
 function renderReopen(sources) {
   const btn = $("reopen-btn");
   const cams = (settings && settings.cameras) || [];
-  btn.hidden = sources.length > 0 || cams.length === 0;
-  btn.textContent = "Reopen " + cams.map(cameraName).join(" + ");
+  btn.disabled = sources.length > 0 || cams.length === 0;
+  btn.textContent = cams.length ? "Reopen " + cams.map(cameraName).join(" + ") : "Reopen cameras";
 }
 
 async function reopen(ev) {
@@ -418,7 +637,7 @@ function fitViews() {
 
 // -- resizable panes ------------------------------------------------------------------------
 const LAYOUT_KEY = "spt-layout";
-const PANE_LIMITS = { "jobs-pane": [140, 0.4], side: [240, 0.6], "job-pane": [80, 0.85], log: [30, 0.6] };
+const PANE_LIMITS = { "job-pane": [180, 0.4], "project-pane": [240, 0.6], log: [30, 0.6] };
 
 function paneEl(name) {
   return name === "log" ? $("log") : $(name);
@@ -430,7 +649,8 @@ function applyLayout() {
   for (const [name, px] of Object.entries(saved)) {
     const pane = paneEl(name);
     if (!pane || typeof px !== "number") continue;
-    if (name === "job-pane" || name === "log") pane.style.height = px + "px";
+    if (!PANE_LIMITS[name]) continue;
+    if (name === "log") pane.style.height = px + "px";
     else pane.style.width = px + "px";
   }
 }
@@ -445,7 +665,7 @@ function wireSplitters() {
       const start = vertical ? ev.clientY : ev.clientX;
       const size0 = vertical ? pane.getBoundingClientRect().height : pane.getBoundingClientRect().width;
       const [min, maxFrac] = PANE_LIMITS[name];
-      const room = vertical ? (name === "log" ? window.innerHeight : $("side").clientHeight) : window.innerWidth;
+      const room = vertical ? window.innerHeight : window.innerWidth;
       bar.setPointerCapture(ev.pointerId);
       bar.classList.add("dragging");
       document.body.classList.add("resizing");
@@ -588,6 +808,7 @@ function renderProject(p) {
   const sig = p ? p.name : "";
   if (sig !== projectSig) { projectSig = sig; fillProjectPick(p && p.name); }
   $("project-body").hidden = !p;
+  $("project-none").hidden = !!p;
   if (!p) return;
   $("project-frame").textContent = "frame: " + p.frame_text + (p.frame_error ? "  - " + p.frame_error : "");
   $("project-frame").className = p.frame_error ? "warn" : "muted";
@@ -811,20 +1032,6 @@ function wireProject() {
     const name = ev.target.value;
     try { await post(name ? "/api/project/open" : "/api/project/close", { name }); } catch (e) { projectSig = null; }
   };
-  $("project-new").onclick = (ev) => {
-    const name = prompt("New project name:");
-    if (name) busy(ev.target, async () => { await post("/api/project/new", { name }); await loadOptions(); projectSig = null; });
-  };
-  $("project-import").onclick = () => $("project-file").click();
-  $("project-file").onchange = async (ev) => {
-    const file = ev.target.files[0];
-    ev.target.value = "";
-    if (file) await post("/api/project/import", { csv: await file.text() }).catch(() => {});
-  };
-  $("project-export").onclick = (ev) => busy(ev.target, async () => {
-    const r = await post("/api/project/export");
-    log("exported " + r.path);
-  });
   $("frame-set").onclick = (ev) => busy(ev.target, () => post("/api/project/frame", {
     origin: $("frame-origin").value, x: $("frame-x").value, xy: $("frame-xy").value }));
   $("frame-ref").onclick = (ev) => busy(ev.target, () => post("/api/project/frame", { origin: null }));
@@ -849,6 +1056,11 @@ function wireProject() {
 
 window.addEventListener("DOMContentLoaded", async () => {
   wireSplitters();
+  wireMenus();
+  wireWindows();
+  wireFile();
+  wireUndo();
+  wireLayout();
   wireProject();
   wire();
   await loadOptions();

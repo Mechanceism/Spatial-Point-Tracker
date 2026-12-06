@@ -6,7 +6,52 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
 body { display: flex; flex-direction: column; }
-header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 6px 10px; }
+header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 3px 8px; }
+/* Menu bar: File, Undo / Redo, the windows, the main jobs, Layout. */
+.menubar { display: flex; align-items: center; gap: 4px; min-height: 32px; flex-wrap: wrap; }
+.tool-btn, .menu-btn { background: none; border: 1px solid transparent; padding: 4px 10px; }
+.tool-btn:hover:not(:disabled), .menu-btn:hover { background: #2a2e36; border-color: var(--line); }
+.tool-btn.on { border-color: var(--accent); background: #23384f; }
+.tool-btn .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok);
+  margin-left: 6px; vertical-align: middle; }
+.bar-sep { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--line); }
+.menu { position: relative; }
+.menu > .menu-list, .menu-sub > .menu-list { display: none; position: absolute; left: 0; top: 100%; z-index: 50;
+  min-width: 220px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
+.menu.open > .menu-btn { background: #2a2e36; border-color: var(--accent); }
+.menu.open > .menu-list { display: grid; }
+.menu-list button, .menu-list label { display: block; width: 100%; text-align: left; background: none; border: none;
+  padding: 5px 10px; border-radius: 4px; white-space: nowrap; }
+.menu-list button:hover:not(:disabled), .menu-list label:hover { background: #23384f; cursor: pointer; }
+.menu-list hr { border: none; border-top: 1px solid var(--line); margin: 4px 2px; }
+.menu-list .current { color: var(--accent); }
+.menu-sub { position: relative; }
+.menu-sub > .sub-btn::after { content: " \25B8"; float: right; }
+.menu-sub > .menu-list { left: 100%; top: 0; }
+.menu-sub:hover > .menu-list, .menu-sub:focus-within > .menu-list { display: grid; }
+/* Windows: floating, not modal (the views stay live behind them); drag by the title. */
+dialog.win { position: fixed; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  width: 560px; max-width: 95vw; max-height: 85vh; z-index: 40; }
+dialog.win[open] { display: flex; flex-direction: column; }
+.win-title { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px;
+  border-bottom: 1px solid var(--line); cursor: move; user-select: none; font-weight: 600; }
+.win-x { background: none; border: none; color: var(--muted); padding: 0 6px; }
+.win-x:hover { color: var(--bad); }
+.win-body { padding: 8px 14px 12px; overflow: auto; }
+.win-body h3 { font-size: 13px; margin: 10px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.form-grid { display: grid; gap: 5px; }
+.form-grid label { display: grid; grid-template-columns: 1fr 1.6fr; align-items: center; gap: 8px; }
+.form-grid label > span { color: var(--muted); }
+#cam-table { width: 100%; border-collapse: collapse; margin: 4px 0 8px; }
+#cam-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+#cam-table .row-x { background: none; border: none; color: var(--muted); }
+#cam-table .row-x:hover { color: var(--bad); }
+#open-what { flex: 1; min-width: 0; }
+#jobs .job-pick { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 6px 10px; }
+#jobs .job-pick.on { border-color: var(--accent); background: #23384f; }
+#jobs .job-pick .job-desc { margin: 2px 0 0; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 30px; }
 .brand { font-size: 16px; margin-right: 6px; }
 .label { color: var(--muted); min-width: 92px; }
@@ -31,10 +76,9 @@ button.danger:hover { border-color: var(--bad); }
 main { flex: 1; display: flex; min-height: 0; }
 /* Panes: each scrolls on its own; the splitters between them resize them (sizes kept). */
 .pane { background: var(--panel); padding: 8px 12px; overflow: auto; min-height: 0; }
-#jobs-pane { width: 250px; flex: none; }
-#side { width: 380px; flex: none; display: flex; flex-direction: column; min-height: 0; }
-#job-pane { height: 50%; flex: none; }
-#project-pane { flex: 1; }
+#job-pane { width: 300px; flex: none; }
+#project-pane { width: 400px; flex: none; }
+.pane-off { display: none !important; }
 .splitter { flex: none; background: var(--line); }
 .splitter.split-x { width: 5px; cursor: col-resize; }
 .splitter.split-y { height: 5px; cursor: row-resize; }
@@ -55,8 +99,7 @@ body.resizing img { pointer-events: none; }
 }
 .view.big { cursor: zoom-out; }
 .pane h2 { font-size: 15px; margin: 4px 0 8px; }
-#jobs label { display: block; padding: 2px 0; }
-#jobs label.coming { color: var(--muted); }
+
 .buttons { display: flex; gap: 6px; margin: 10px 0; }
 #numbers dt { color: var(--muted); margin-top: 6px; }
 #numbers dd { margin: 2px 0 0 0; font-family: Consolas, monospace; font-size: 13px; }
@@ -89,7 +132,7 @@ button.ready { border-color: var(--ok); background: #1f3a2c; }
 .small { font-size: 12px; margin-top: 4px; }
 #points input.rename { width: 100%; padding: 1px 4px; }
 #jobs h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 10px 0 2px; }
-#jobs .job-desc { color: var(--muted); font-size: 12px; margin: 0 0 6px 22px; }
+#jobs .job-desc { display: block; color: var(--muted); font-size: 12px; }
 .eye-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; }
 .eye-btn.bare { background: none; border: none; padding: 0 2px; color: var(--text); }
 .eye-btn.off { color: var(--muted); }
@@ -123,7 +166,7 @@ svg.eye { width: 16px; height: 16px; display: block; }
 #view-menu > summary { cursor: pointer; padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; list-style: none; }
 #view-menu > summary::after { content: " \25BE"; }
 #view-menu[open] > summary { border-color: var(--accent); }
-#view-menu .view-panel { position: absolute; right: 0; z-index: 20; margin-top: 4px; padding: 10px; width: 300px;
+#view-menu .view-panel { position: absolute; left: 0; z-index: 20; margin-top: 4px; padding: 10px; width: 300px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
   display: grid; gap: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
 #view-menu .view-panel label { display: grid; grid-template-columns: 1fr 1.1fr; align-items: center; gap: 6px; }

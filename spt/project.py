@@ -25,6 +25,7 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -33,6 +34,7 @@ import numpy as np
 from . import paths
 
 FORMAT = 1
+UNDO_LIMIT = 200  # edits kept for Undo, per project (while the program runs)
 
 
 @dataclass
@@ -142,6 +144,12 @@ class Project:
         self.current: str | None = None  # the point to capture next
         self.ref_map: str | None = None  # the reference map the project measures from (file name)
         self.lock = threading.RLock()
+        # Undo / Redo (Edit menu): each entry is an edit of the point list (the state
+        # before it) or a change of the reference pieces (the change, undone by its
+        # opposite, which the UI server runs). Kept while the program runs.
+        self.history: list[dict] = []
+        self.future: list[dict] = []
+        self._quiet = 0
 
     # -- files ---------------------------------------------------------------------------------
     @property
@@ -179,6 +187,86 @@ class Project:
             tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
             os.replace(tmp, self.file)
 
+    # -- undo / redo ---------------------------------------------------------------------------
+    def _state(self) -> dict:
+        return {"frame": dict(self.frame) if self.frame else None, "current": self.current,
+                "points": [p.to_json() for p in self.points]}
+
+    def _set_state(self, st: dict) -> None:
+        self.frame = dict(st["frame"]) if st["frame"] else None
+        self.current = st["current"]
+        self.points = [Point.from_json(x) for x in st["points"]]
+
+    @contextmanager
+    def _edit(self, label: str):
+        """An undoable edit of the point list: kept only if it succeeds. Yields a dict
+        whose "label" can be set once known."""
+        with self.lock:
+            entry = {"label": label, "kind": "points", "state": None if self._quiet else self._state()}
+            yield entry
+            if entry["state"] is not None:
+                self._push(entry)
+
+    def _push(self, entry: dict) -> None:
+        self.history.append(entry)
+        del self.history[:-UNDO_LIMIT]
+        self.future.clear()
+
+    @contextmanager
+    def quietly(self):
+        """Edits in here are not undo steps of their own (part of a bigger one, or an undo)."""
+        with self.lock:
+            self._quiet += 1
+            try:
+                yield
+            finally:
+                self._quiet -= 1
+
+    def remember_piece_edit(self, label: str, do: tuple, undo: tuple) -> None:
+        """A change of the reference pieces as an undo step: ``do`` / ``undo`` are
+        (op, arg) for the UI server's piece edit."""
+        with self.lock:
+            if not self._quiet:
+                self._push({"label": label, "kind": "pieces", "do": do, "undo": undo})
+
+    def undo_label(self) -> str | None:
+        with self.lock:
+            return self.history[-1]["label"] if self.history else None
+
+    def redo_label(self) -> str | None:
+        with self.lock:
+            return self.future[-1]["label"] if self.future else None
+
+    def undo(self, run_piece_edit=None) -> str | None:
+        """Undo the last edit; returns its label (None: nothing to undo).
+        ``run_piece_edit(op, arg)`` makes a reference piece change (the UI server's)."""
+        return self._step(self.history, self.future, "undo", run_piece_edit)
+
+    def redo(self, run_piece_edit=None) -> str | None:
+        return self._step(self.future, self.history, "do", run_piece_edit)
+
+    def _step(self, src: list, dst: list, which: str, run_piece_edit) -> str | None:
+        with self.lock:
+            if not src:
+                return None
+            entry = src.pop()
+            try:
+                if entry["kind"] == "points":
+                    now = self._state()
+                    self._set_state(entry["state"])
+                    self.save()
+                    entry = {**entry, "state": now}
+                else:
+                    if run_piece_edit is None:
+                        raise ValueError("a reference piece change: undo it in the UI")
+                    with self.quietly():
+                        run_piece_edit(*entry[which])
+            except Exception:
+                src.append(entry)
+                raise
+            dst.append(entry)
+            return entry["label"]
+
     # -- the point list -------------------------------------------------------------------------
     def point(self, name: str) -> Point:
         for p in self.points:
@@ -196,8 +284,9 @@ class Project:
 
     def add_point(self, name: str | None = None, group: str = "", nominal: list[float] | None = None) -> Point:
         """A point to capture; without a name it is called P1, P2, ... (rename it later)."""
-        with self.lock:
+        with self._edit("add a point") as e:
             name = (name or "").strip() or self.new_name()
+            e["label"] = f"add {name}"
             if any(p.name == name for p in self.points):
                 raise ValueError(f"there is a point {name} already")
             p = Point(name, group.strip(), nominal)
@@ -212,7 +301,7 @@ class Project:
 
     def remove_points(self, names: list[str]) -> None:
         """Remove points (all or none: a point of the 3-point frame stops it)."""
-        with self.lock:
+        with self._edit("remove " + ", ".join(names[:4]) + (", ..." if len(names) > 4 else "")):
             gone = [self.point(n) for n in names]
             for n in names:
                 if self.frame and n in self.frame.values():
@@ -231,7 +320,7 @@ class Project:
         value = float(value)
         if not np.isfinite(value):
             raise ValueError("not a number")
-        with self.lock:
+        with self._edit(f"set {name} {axis}"):
             p = self.point(name)
             tf = self.transform()  # typing in a 3-point frame needs its points captured
             q = np.zeros(3) if p.xyz is None else (p.xyz if tf is None else tf[0] @ (p.xyz - tf[1]))
@@ -243,7 +332,7 @@ class Project:
 
     def rename_point(self, name: str, new: str) -> None:
         new = new.strip()
-        with self.lock:
+        with self._edit(f"rename {name} to {new}"):
             if not new or any(p.name == new for p in self.points):
                 raise ValueError(f"'{new}' is empty or taken")
             self.point(name).name = new
@@ -294,7 +383,7 @@ class Project:
         if not rows or "name" not in {k.strip().lower() for k in rows[0]}:
             raise ValueError("the CSV needs a header with a 'name' column (and optionally group, x, y, z)")
         added = []
-        with self.lock:
+        with self._edit("import points") as e:
             have = {p.name for p in self.points}
             for row in rows:
                 row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
@@ -312,6 +401,7 @@ class Project:
                 added.append(name)
             if self.current is None:
                 self.current = self.next_point()
+            e["label"] = f"import {len(added)} point(s)"
             self.save()
         return added
 
@@ -343,7 +433,7 @@ class Project:
         capture measured from something else than the project's other captures."""
         if not np.all(np.isfinite(capture.xyz)):
             raise ValueError("not recorded: the position is not a number (a bad frame)")
-        with self.lock:
+        with self._edit(f"capture {name}"):
             base = self.base_frame()
             if base is not None and capture.frame != base and not capture.pending:
                 raise ValueError(f"not recorded: this project's points are measured from {describe_base(base)}, "
@@ -362,7 +452,7 @@ class Project:
         """Bring the waiting captures into the board's frame with the board's pose now
         (X_cam = R X_board + t), assuming the camera has not moved since they were taken."""
         names = []
-        with self.lock:
+        with self._edit("join the waiting points"):
             for p in self.points:
                 for c in p.captures:
                     if c.pending:
@@ -378,7 +468,7 @@ class Project:
         Captures in camera coordinates (waiting, or a camera-frame project) don't change.
         Returns how many moved."""
         n = 0
-        with self.lock:
+        with self._edit("move the points into a new frame"):
             for p in self.points:
                 for c in p.captures:
                     if c.frame == "reference" and not c.pending and np.all(np.isfinite(c.xyz)):
@@ -389,7 +479,7 @@ class Project:
 
     def drop_waiting(self) -> list[str]:
         """Throw away the captures waiting for the board."""
-        with self.lock:
+        with self._edit("discard the waiting points"):
             names = [p.name for p in self.points if any(c.pending for c in p.captures)]
             for p in self.points:
                 p.captures = [c for c in p.captures if not c.pending]
@@ -397,7 +487,7 @@ class Project:
         return names
 
     def drop_last_capture(self, name: str) -> None:
-        with self.lock:
+        with self._edit(f"drop the last capture of {name}"):
             p = self.point(name)
             if p.captures:
                 p.captures.pop()
@@ -407,7 +497,7 @@ class Project:
     # -- the frame -----------------------------------------------------------------------------
     def set_frame(self, origin: str | None, x: str | None = None, xy: str | None = None) -> None:
         """The 3-point frame, or the reference board's (origin None)."""
-        with self.lock:
+        with self._edit("change the frame"):
             if origin is None:
                 self.frame = None
             else:

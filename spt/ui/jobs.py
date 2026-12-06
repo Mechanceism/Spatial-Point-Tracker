@@ -1433,6 +1433,7 @@ class MeasureJob(Job):
 
     name = "measure"
     title = "Measure (test)"
+    group = "Wand calibration"  # the check after Map probe and Pivot
     screen_layout = "measure"
     description = ("Accuracy test: measures the board screen's target corner and compares it with "
                    "the exact truth of the 'measure' layout.")

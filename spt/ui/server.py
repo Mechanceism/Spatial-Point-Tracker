@@ -165,6 +165,7 @@ class UIServer:
             return {"name": p.name, "folder": str(p.folder), "frame": p.frame, "frame_text": p.frame_text(),
                     "frame_error": frame_error, "current": p.current, "capturing": capturing,
                     "auto_capture": auto, "reference": reference,
+                    "undo": p.undo_label(), "redo": p.redo_label(),
                     "points": p.table()}
 
     def reference_state(self, p, capturing: bool) -> dict | None:
@@ -312,6 +313,64 @@ class UIServer:
             return {}
         raise ApiError(404, f"no command {path}")
 
+    def piece_edit(self, p: Project, op: str, arg, remember: bool = False) -> list[str]:
+        """Change the project's reference pieces (``refmap.edit_reference``): in the
+        running Digitize, else in the map file. A new origin moves the project's points
+        with it. ``remember``: an undo step (its opposite worked out first)."""
+        from .. import refmap
+
+        hub = self.hub
+        job = hub.job
+        live = (getattr(job, "project", None) is p and hasattr(job, "edit_pieces")
+                and getattr(job.session, "ref_map", None) is not None)
+        name = p.reference_map()
+        try:
+            if not live and not name:
+                raise ApiError(400, "the project has no reference map")
+            path = Path(paths.REFERENCE_MAPS) / str(name)
+            m = job.session.ref_map if live else refmap.MarkerMap.load(path)
+            undo = self._opposite(m, op, arg) if remember else None
+            shift = refmap.origin_transform(m, arg) if op == "origin" else None
+            lines = job.edit_pieces(op, arg) if live else refmap.edit_map_file(path, op, arg)
+        except ValueError as e:
+            raise ApiError(400, str(e)) from e
+        if shift is not None:  # the project's points move into the new frame with the map
+            with p.quietly():
+                n = p.reframe(*shift)
+            lines.append(f"{n} measured point position(s) of {p.name} moved into the new frame "
+                         "(they stay where they are)")
+        if not live:  # (a running job logs its own lines)
+            for ln in lines:
+                hub.log(f"project {p.name} ({name}): {ln}")
+        elif shift is not None:
+            hub.log(f"project {p.name}: {lines[-1]}")
+        if undo is not None:
+            label = {"remove": "remove {}", "restore": "add back {}", "group": "group {}", "ungroup": "ungroup {}",
+                     "origin": "make {} the origin"}[op].format(
+                ", ".join(refmap.piece_name(k) for k in arg) if op == "group" else refmap.piece_name(arg))
+            p.remember_piece_edit(label, (op, arg), undo)
+        return lines
+
+    @staticmethod
+    def _opposite(m, op: str, arg) -> tuple:
+        """The piece change that undoes ``op`` on the map ``m`` (as it is before it)."""
+        from .. import refmap
+
+        if op == "remove":
+            return ("restore", arg)
+        if op == "restore":
+            return ("remove", arg)
+        if op == "origin":
+            return ("origin", refmap.origin(m))
+        if op == "group":
+            return ("ungroup", refmap.group_key([int(k[1:]) for k in arg]))
+        if op == "ungroup":
+            e = m.elements.get(arg)
+            if e is None or e.kind != "group":
+                raise ValueError(f"{refmap.piece_name(arg)} is not a group in the reference")
+            return ("group", [f"m{i}" for i in e.group["ids"] if i not in e.group.get("out", [])])
+        raise ValueError(f"no such change: {op}")
+
     def project_command(self, what: str, body: dict) -> dict:
         """/api/project/<what>: new, open, close, import, add, remove, rename, select, frame, export."""
         hub = self.hub
@@ -375,8 +434,6 @@ class UIServer:
             p.select(body.get("name") or None)
             return {}
         if what in ("piece_remove", "piece_restore", "piece_group", "piece_ungroup", "piece_origin"):
-            from .. import refmap
-
             op = {"piece_remove": "remove", "piece_restore": "restore", "piece_group": "group",
                   "piece_ungroup": "ungroup", "piece_origin": "origin"}[what]
             if op == "group":
@@ -385,29 +442,16 @@ class UIServer:
                     raise ApiError(400, "keys: a list of piece keys")
             else:
                 arg = _text_arg(body, "key")
-            job = hub.job
-            live = getattr(job, "project", None) is p and hasattr(job, "edit_pieces") and                 getattr(job.session, "ref_map", None) is not None
-            name = p.reference_map()
+            return {"lines": self.piece_edit(p, op, arg, remember=True)}
+        if what in ("undo", "redo"):
             try:
-                if not live and not name:
-                    raise ApiError(400, "the project has no reference map")
-                path = Path(paths.REFERENCE_MAPS) / str(name)
-                shift = None
-                if op == "origin":  # the project's points move into the new frame with the map
-                    shift = refmap.origin_transform(job.session.ref_map if live else refmap.MarkerMap.load(path), arg)
-                lines = job.edit_pieces(op, arg) if live else refmap.edit_map_file(path, op, arg)
+                label = (p.undo if what == "undo" else p.redo)(lambda op, arg: self.piece_edit(p, op, arg))
             except ValueError as e:
-                raise ApiError(400, str(e)) from e
-            if shift is not None:
-                n = p.reframe(*shift)
-                lines.append(f"{n} measured point position(s) of {p.name} moved into the new frame "
-                             "(they stay where they are)")
-            if not live:  # (a running job logs its own lines)
-                for ln in lines:
-                    hub.log(f"project {p.name} ({name}): {ln}")
-            elif shift is not None:
-                hub.log(f"project {p.name}: {lines[-1]}")
-            return {"lines": lines}
+                raise ApiError(400, f"can't {what}: {e}") from e
+            if label is None:
+                raise ApiError(400, f"nothing to {what}")
+            hub.log(f"project {p.name}: {what} {label}")
+            return {"label": label}
         if what == "frame":
             if body.get("origin"):
                 p.set_frame(_text_arg(body, "origin"), _text_arg(body, "x"), _text_arg(body, "xy"))

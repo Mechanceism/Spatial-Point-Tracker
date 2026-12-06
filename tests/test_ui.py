@@ -242,6 +242,8 @@ def test_open_camera_run_preview_and_watch(server):
     assert all(j["group"] in opts["job_groups"] and len(j["description"]) > 40 for j in jobs.values())
     assert jobs["calibrate"]["group"] == "Camera calibration" and jobs["pivot"]["group"] == "Wand calibration"
     assert jobs["digitize"]["group"] == "General use"
+    assert jobs["measure"]["group"] == "Wand calibration"  # the wand's check: in Calibrations
+    assert [j for j in jobs if jobs[j]["group"] == "General use"] == ["preview", "digitize"]  # the top bar
     assert isinstance(opts["scenes"], dict)  # each scene's layout and board size, for the page
     assert jobs["calibrate"]["screen_layout"] == "calib" and jobs["measure"]["screen_layout"] == "measure"
 
@@ -576,3 +578,23 @@ def test_project_reference_pieces_listed_and_removed(server, tmp_path, monkeypat
     assert request(server, "POST", "/api/project/piece_origin", {"key": "m136"})[0] == 400  # a marker can't be
     assert request(server, "POST", "/api/project/piece_origin", {"key": "b:reference"})[0] == 200  # back
     assert np.allclose(project.point("P1").xyz, [260.0, 10.0, 0.0])
+    # Undo / Redo (Edit menu): the last edits, newest first, pieces and points alike.
+    state = lambda: json.loads(request(server, "GET", "/api/state")[2])["project"]
+    assert state()["undo"] == "make reference board the origin" and state()["redo"] is None
+    assert request(server, "POST", "/api/project/undo")[0] == 200  # the target board the origin again
+    assert np.allclose(project.point("P1").xyz, [10.0, 10.0, 0.0]) and state()["redo"] == "make reference board the origin"
+    assert request(server, "POST", "/api/project/undo")[0] == 200  # (the origin change before it)
+    assert np.allclose(project.point("P1").xyz, [260.0, 10.0, 0.0])
+    assert request(server, "POST", "/api/project/undo")[0] == 200  # the capture of P1
+    assert project.point("P1").xyz is None and state()["undo"] == "add P1"
+    assert request(server, "POST", "/api/project/redo")[0] == 200
+    assert np.allclose(project.point("P1").xyz, [260.0, 10.0, 0.0])
+    for _ in range(3):  # back past the capture, adding P1 and the ungroup: the group again
+        assert request(server, "POST", "/api/project/undo")[0] == 200
+    names = lambda: [x["name"] for x in state()["reference"]["pieces"]]
+    assert names() == ["reference board", "target board", "group 136+137"] and not project.points
+    assert request(server, "POST", "/api/project/redo")[0] == 200  # ungrouped again
+    assert names() == ["reference board", "target board", "136", "137"]
+    assert request(server, "POST", "/api/project/undo")[0] == 200
+    assert request(server, "POST", "/api/project/piece_remove", {"key": "m136"})[0] == 200
+    assert state()["redo"] is None  # a new edit drops what could be redone

@@ -15,36 +15,61 @@ it into a cookie and drops it from the address bar. A new run makes a new key: o
 the new link. Quit on the page (or Ctrl+C in the terminal) closes the cameras and the
 board screen.
 
-- **Open a camera:** pick a calibration (opens its camera with it: webcam or phone
-  lens) or a camera without calibration (preview only), then Open. A phone lens takes
-  a few seconds (the app's Live screen must be open, `adb forward` as in
-  [PHONE.md](PHONE.md)); one phone lens at a time for now. The x on a camera's chip
-  closes it.
-- **Board screen:** monitor, layout and pixel pitch (filled in from the last scene shown
-  on that monitor), Show / Hide. The window stays open while the layout changes; each
-  layout shown is saved as `output/scenes/scene_<layout>.json` like `show`. If Windows
-  scales the window, the line turns red: the boards are not the size the scene file says.
-- **Layout:** the job list on the left, the camera views in the middle, the chosen
-  job's settings (Start / Save / Stop, numbers) above the project on the right, the hint
-  and log at the bottom. Drag the bars between them to resize (double-click a bar to
-  reset); the sizes are kept in the browser. The camera views always fit their area
-  (no scrolling): the number of columns is picked so the pictures are as large as
-  possible; click a view to show it alone, again to go back.
-- **Which job runs** is always shown: a green "running" badge in the list and a line at
-  the top of the settings ("Digitize is running", or "Preview is running (the live
-  view). Start runs Digitize instead."). Start names the job it starts; Save and Stop
-  name the job they end (Digitize's Save is **Finish**: its points are saved as they
-  come). Preview can't be stopped: it is what runs when nothing else does. While a job
-  runs its settings form is hidden, so its numbers (tip x y z, points) show.
+- **The menu bar** (top, like other programs): **File** (New project, Open project,
+  Close project, Import / Export points (CSV), Reopen cameras, Quit), **Undo / Redo**,
+  the windows **Cameras**, **Boards** and **Calibrations**, the main jobs **Preview** and
+  **Digitize**, and **Layout**.
+- **Panes:** the Settings pane on the left (the chosen job's settings, Start / Save /
+  Stop, its numbers, what is drawn on the views), the camera views in the middle, the
+  Project pane on the right (full height), the console (log) at the bottom with the
+  hint line above it. **Layout** shows or hides Settings, Project and Console (the hint
+  line always shows); *Reset sizes and panes* puts everything back. Drag the bars
+  between panes to resize (double-click a bar to reset); sizes, panes and window places
+  are kept in the browser. The camera views always fit their area (no scrolling): the
+  number of columns is picked so the pictures are as large as possible; click a view to
+  show it alone, again to go back.
+- **Windows** (Cameras, Boards, Calibrations) float over the page without stopping it:
+  the views stay live behind them. Drag one by its title; the button or the x closes it.
+- **Cameras:** the open cameras (calibrated or preview only, fps, x closes one) and
+  **Open**: pick a calibration (opens its camera with it: webcam or phone lens) or a
+  camera without calibration (preview only). The **phone is one of the cameras**
+  ("Phone, main lens" etc.): it takes a few seconds (the app's Live screen must be
+  open, `adb forward` as in [PHONE.md](PHONE.md)); one phone lens at a time for now.
+  Its status (app version, temperature, thermal state, battery) shows in its row, and
+  its temperature and thermal state on its view's caption (orange / red when hot).
+- **Boards:** the board screen: monitor, layout and pixel pitch (filled in from the
+  last scene shown on that monitor), Show / Hide. The window stays open while the
+  layout changes; each layout shown is saved as `output/scenes/scene_<layout>.json`
+  like `show`. If Windows scales the window, the line turns red: the boards are not the
+  size the scene file says.
+- **Calibrations:** the jobs done now and then, in groups, each with what it is for:
+  **Camera calibration** (Calibrate camera, Calibrate on screen), **Wand calibration**
+  (Map probe, Pivot, then Measure (test), the check), **Reference map** (Map
+  reference). Picking one opens its settings in the Settings pane, with Start.
+- **Preview / Digitize** on the menu bar pick those jobs the same way (a green dot: it
+  is running).
+- **Which job runs** is always shown: the dot on the menu bar (or "Calibrations: <job>
+  running"), a "running" badge in the Calibrations window and a line at the top of the
+  settings ("Digitize is running", or "Preview is running (the live view). Start runs
+  Digitize instead."). Start names the job it starts; Save and Stop name the job they
+  end (Digitize's Save is **Finish**: its points are saved as they come). Preview can't
+  be stopped: it is what runs when nothing else does. While a job runs its settings
+  form is hidden, so its numbers (tip x y z, points) show.
+- **Undo / Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z; not while typing in a field): the open
+  project's edits, newest first: points added, captured (also by Digitize), removed,
+  renamed or typed, imports, the 3-point frame, joining or discarding waiting points,
+  and the reference pieces (remove / add back, group / ungroup, make origin: undone by
+  the opposite change, so an undone group or ungroup is formed again from where the
+  pieces are now). The buttons' tooltips say what they would undo / redo. A new edit
+  drops what could be redone. The history lasts while the program runs (up to 200
+  steps per project); showing or hiding a point and picking the next point are not
+  steps.
 - **Colours:** the wand's markers are green in every job (outlined, with their IDs),
   the reference board blue, other markers yellow.
 - **Reference board per job:** Digitize, Calibrate camera and Measure take the board
   screen's board automatically when it is showing (its real square size), and the
   settings say which board and size will be used. Jobs that want a particular layout
   suggest it with a button to show it (Calibrate: calib, Measure: measure).
-- **Job list:** in three groups, in the order they are done, each with a line saying
-  what it is for: **Camera calibration** (Calibrate camera, Calibrate on screen), **Wand calibration** (Map
-  probe, then Pivot) and **General use** (Preview, Digitize, Measure test).
 - **Jobs:** Preview runs whenever no other job does (at start, and again after another
   job stops). It draws the markers (the wand green, others yellow, with IDs) and board corners (reference
   blue, target orange, probe magenta) on each view, with the detection time and
@@ -225,31 +250,28 @@ drive it. The commands stay for scripting and tests.
 
 ```
 +------------------------------------------------------------------------------+
-| SPT   Cameras: [x] NexiGo 16 fps  [x] Phone main 10/s  [ ] UC40M   [+ add]    |
-|       Phone: 0.12, 34.1 C, headroom 0.62, battery 81 % -0.4 W, PC mode       |
-|       Board screen: Kamvas (monitor 3)  layout [touch v]   [show] [hide]      |
-+---------------------------------------+--------------------------------------+
-|                                       |  Job: ( ) Preview                    |
-|     live view, camera 1               |       ( ) Calibrate camera           |
-|     (detections, tip, pivot drawn)    |       ( ) Map probe                  |
-|                                       |       (o) Pivot                      |
-+---------------------------------------+       ( ) Digitize                   |
-|                                       |       ( ) Measure (test)             |
-|     live view, camera 2               |  -----------------------------------  |
-|                                       |  Pivot: hex30.map.json  [Start]      |
-|                                       |  samples 412/60  tilt 27/25 deg      |
-+---------------------------------------+  residual 0.79 mm   BALL LIFTED      |
-| > keep tilting around the tip: left, right, forward, back                    |
-| log: 14:02 pivot saved: tip (-0.16, -0.63, 80.01) mm ...                     |
+| SPT  File  Undo Redo | Cameras  Boards  Calibrations | Preview* Digitize | Layout |
++----------------+-----------------------------------------+-------------------+
+| Digitize:      |                                         | Project: Test 1   |
+|  settings      |   live view, camera 1                   |  frame, reference |
+|  [Start]       |   (detections, tip, points drawn)       |  pieces, points   |
+|  tip x y z     |                                         |  P1 461.4 ...     |
+|  On the view   |   live view, camera 2                   |  P2 481.8 ...     |
++----------------+-----------------------------------------+-------------------+
+| > hold the tip still on the point                                            |
+| log: 14:02 digitize: P3 captured ...                                         |
 +------------------------------------------------------------------------------+
+     Cameras, Boards and Calibrations open as floating windows over the page.
 ```
 
-- **Top bar:** which cameras are open (and their real frame rate), the phone's
-  temperature, headroom, battery and power, and the board screen.
+- **Menu bar:** File, Undo / Redo, the windows, the main jobs (Preview, Digitize) and
+  Layout (which panes show).
 - **Live views:** one per open camera, with the current job's drawings on top (what the
-  OpenCV windows draw now). Click a view to make it large.
-- **Job panel:** pick a job, set its options (the same ones the commands take), start,
+  OpenCV windows draw now); the caption says the camera's frame rate (and the phone's
+  temperature). Click a view to make it large.
+- **Settings pane:** the chosen job's options (the same ones the commands take), start,
   watch its numbers, save or cancel. The hint line says what to do next; beeps stay.
+- **Project pane:** the project's points, frame and reference pieces.
 - **Log:** results and file paths, as the commands print them now.
 
 ## How it is built

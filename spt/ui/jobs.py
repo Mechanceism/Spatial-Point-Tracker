@@ -845,6 +845,15 @@ class DigitizeJob(Job):
                 numbers["measured from"] = "the camera (keep it still)"
             if self.session.filled_frames:
                 numbers["frames kept across flickers"] = str(self.session.filled_frames)
+            ref = self.session.last_ref
+            if self.session.ref_map is not None and ref is not None and not self.camera_frame:
+                numbers["reference fit"] = f"{ref.rms_px:.2f} px (limit {self.session.max_rms_px:g})"
+            if self.session.left_out:
+                off = ", ".join(refmap.piece_name(k) for k in self.session.left_out)
+                numbers["left out (off from the others)"] = off
+                if time.perf_counter() >= self.message_until:
+                    hint = (f"{off} (red) is not where the reference says: left out. Moved, or learned wrong? "
+                            "Remove it (Reference pieces, ✕); placed somewhere new, it is learned again")
             if self.learner is not None:
                 mapped = sorted(self.learner.map.elements)
                 numbers["reference pieces"] = ", ".join(refmap.piece_name(k) for k in mapped)

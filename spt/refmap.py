@@ -173,10 +173,43 @@ def enough(mmap: MarkerMap, obs: Observation) -> bool:
     return len(seen) >= 2 and sum(n for _, n in seen) >= MIN_POINTS
 
 
-def locate_map(mmap: MarkerMap, obs: Observation, calib) -> Pose | None:
-    """The map's pose (map -> camera) from the mapped pieces in view, if enough."""
+def piece_rms(mmap: MarkerMap, obs: Observation, pose: Pose, calib) -> dict[str, float]:
+    """Each piece's fit (RMS px) to a map pose: how far its corners in the picture are
+    from where the map puts them."""
+    out = {}
+    for k, (idx, px) in obs.items():
+        proj, _ = cv2.projectPoints(mmap.elements[k].points(idx), cv2.Rodrigues(pose.R)[0], pose.t,
+                                    calib.camera_matrix, calib.dist_coeffs)
+        out[k] = float(np.sqrt(np.mean(np.sum((proj.reshape(-1, 2) - px) ** 2, axis=1))))
+    return out
+
+
+def locate_map(mmap: MarkerMap, obs: Observation, calib, left_out: list | None = None,
+               max_px: float = 3.0) -> Pose | None:
+    """The map's pose (map -> camera) from the mapped pieces in view, if enough.
+
+    One PnP over every piece in view: a piece whose place in the map is off (learned
+    wrong, or moved since) would pull the pose, and how much depends on which others are
+    in view, so covering one piece would move every point. A piece that disagrees with
+    the rest (its fit, with the pose from the others alone, worse than ``max_px`` and 3x
+    their own fit) is left out; its key goes into ``left_out``."""
     obs = {k: v for k, v in obs.items() if k in mmap.elements}
-    return locate(mmap, obs, calib) if enough(mmap, obs) else None
+    if not enough(mmap, obs):
+        return None
+    pose = locate(mmap, obs, calib)
+    while pose is not None and len(obs) > 1:
+        res = piece_rms(mmap, obs, pose, calib)
+        worst = max(res, key=res.get)
+        if res[worst] <= max_px:
+            break
+        rest = {k: v for k, v in obs.items() if k != worst}
+        alt = locate(mmap, rest, calib) if enough(mmap, rest) else None
+        if alt is None or piece_rms(mmap, {worst: obs[worst]}, alt, calib)[worst] <= max(max_px, 3 * alt.rms_px):
+            break  # the rest can't place the camera alone, or it agrees with them
+        if left_out is not None:
+            left_out.append(worst)
+        obs, pose = rest, alt
+    return pose
 
 
 class RefObserver:

@@ -35,7 +35,8 @@ from .refmap import RefObserver, locate_map
 
 CAMERA = Pose(np.eye(3), np.zeros(3))
 NEW_PIECE_COLOR = (0, 160, 255)  # BGR orange: a printed piece seen, not in the reference (yet)
-REMOVED_COLOR = (150, 150, 150)  # grey: a piece removed from the reference  # the camera's own frame (camera-frame mode)
+REMOVED_COLOR = (150, 150, 150)  # grey: a piece removed from the reference
+LEFT_OUT_COLOR = (40, 40, 230)  # red: in the reference but disagreeing with the others in view (left out)
 
 
 @dataclass
@@ -131,6 +132,7 @@ class DigitizeSession:
         self._last_full: tuple[float, Pose] | None = None  # time and board pose of the last frame with both
         self._gap: list[tuple[str, float, Pose | None]] = []  # frames since then: (name, time, wand pose or None)
         self.filled_frames = 0  # frames kept by filling a gap in
+        self.left_out: list[str] = []  # reference pieces in view that disagreed with the others (last frame)
 
     def _observe(self, gray: np.ndarray) -> tuple[Pose | None, Pose | None, str]:
         """The board's and the wand's poses in a frame (None when not found or fitted
@@ -140,7 +142,8 @@ class DigitizeSession:
             obs, ref_det = self.ref_observer.observe(gray, markers)
             self.last_obs = obs
             probe_det = self.tracker.detect(gray, markers)
-            ref = locate_map(self.ref_map, obs, self.calib)
+            self.left_out = []
+            ref = locate_map(self.ref_map, obs, self.calib, self.left_out)
         else:
             ref_det = None if self.camera_frame else self.ref_detector.detect(gray)
             probe_det = self.tracker.detect(gray)
@@ -451,7 +454,8 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
     if isinstance(ref_det, dict) and session.ref_map is not None:  # a reference map: pieces by status
         removed = session.ref_map.extras.get("removed", {})
         for k, d in ref_det.items():
-            color = (REFERENCE_COLOR if k in session.ref_map.elements else
+            color = (LEFT_OUT_COLOR if k in session.left_out else
+                     REFERENCE_COLOR if k in session.ref_map.elements else
                      REMOVED_COLOR if k in removed else NEW_PIECE_COLOR)
             draw_detection(image, d, color, scale)
     else:

@@ -118,6 +118,20 @@ two or more markers (8+ corners): one small marker alone can flip, so it is not 
 The pieces in view are outlined in blue. Each capture records the map it was measured
 with (`ref_map` in project.json), and Preview places a project's points with that map.
 
+**Pieces that disagree.** The camera is placed from every mapped piece in view at
+once, so a piece whose place in the map is off (learned with its tilt flipped, or
+moved since) pulls the result, and by how much depends on which other pieces are in
+view: covering one piece would then move every point. So each frame, a piece that
+doesn't fit where the others put the camera (worse than 3 px, and 3x their own fit) is
+**left out**: outlined **red**, listed under "left out (off from the others)", with a
+hint. If it stays red, remove it (✕); placed somewhere new, it is learned again.
+"reference fit" shows how well the pieces used agree (px).
+
+A piece learned from one camera position can be several mm off **along the line of
+sight** and still fit perfectly from that position (it shows only once the camera
+moves). A printed sheet kept whole is better used as one piece (a group), and
+Map reference from a few angles measures single pieces properly.
+
 ## Code
 
 `spt/refmap.py`: the printed catalogue, `RefObserver` (boards + loose markers in a

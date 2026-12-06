@@ -8,7 +8,7 @@ import pytest
 from synth import K, SIZE, look_at, rot
 
 from spt import refmap
-from spt.markermap import MarkerMap
+from spt.markermap import MarkerMap, locate
 from spt.pose import Pose
 from spt.refmap import ROOT, RefMapSession, build_map, catalog, enough, locate_map
 
@@ -209,3 +209,24 @@ def test_a_removed_piece_measured_a_few_mm_off_is_still_known_at_its_old_place()
     assert s._at_removed_place("m116", obs["m116"], pose)  # but measured: still where it was
     run(s, real, rng, n=12)
     assert "m116" not in s.map.elements and "m116" not in s.coverage()[1]
+
+
+def test_a_piece_off_from_the_others_is_left_out_instead_of_pulling_the_pose():
+    """One piece's place in the map ~15 mm off (learned with its tilt flipped, or moved):
+    the pose comes from the others, so covering pieces doesn't move every point."""
+    real = truth()
+    cam = cameras(np.random.default_rng(9), 12)[5]
+    obs = seen(real, cam, np.random.default_rng(1))
+    assert {"m107", "m116", "b:target"} <= set(obs)
+    left: list[str] = []
+    good = locate_map(real, obs, CALIB, left)
+    X = np.array([200.0, 150.0, -20.0])  # a point measured among the pieces
+    moved = lambda pose: np.linalg.norm(pose.inverse().apply(cam.apply(X)) - X)  # noqa: E731
+    assert not left and moved(good) < 0.3
+    off = truth()
+    off.elements["m107"].R = rot(25, 0, 0) @ off.elements["m107"].R  # tilted the wrong way...
+    off.elements["m107"].t = off.elements["m107"].t + np.array([0.0, 5.0, 12.0])  # ...and off in depth
+    pulled = locate(off, {k: v for k, v in obs.items() if k in off.elements}, CALIB)
+    assert moved(pulled) > 1.0  # one PnP over everything: the point moves
+    pose = locate_map(off, obs, CALIB, left)
+    assert left == ["m107"] and moved(pose) < 0.3

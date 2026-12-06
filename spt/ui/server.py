@@ -92,7 +92,7 @@ class UIServer:
         self.token = token or secrets.token_urlsafe(24)
         self.webcams = webcams
         self._map_cache: dict = {}  # reference map name -> (mtime, pieces, root source)
-        self._bend: dict | None = None  # the board screen's boards on a curved monitor (Boards window)
+        self._bend: dict[int, dict] = {}  # monitor -> its board screen's boards bent on a curved monitor
         self.stopping = threading.Event()
         self.httpd = _bind(host, port)
         self.httpd.app = self
@@ -146,25 +146,32 @@ class UIServer:
     # -- what the page reads ------------------------------------------------------------
     def state(self) -> dict:
         s = self.hub.state()
-        s["screen"] = self.screen.state() if self.screen is not None else None
-        sc, bend = s["screen"], self._bend
-        if sc and bend and bend["monitor"] == sc.get("monitor") and bend["layout"] == sc.get("layout"):
-            s["screen"] = dict(sc, curve_mm=bend["radius_mm"], bend=bend["boards"])
+        s["screen"] = self._with_bend(self.screen.state() if self.screen is not None else None)
+        states = getattr(self.screen, "states", None)
+        s["screens"] = [self._with_bend(x) for x in states()] if states is not None else (
+            [s["screen"]] if s["screen"] else [])
         s["project"] = self.project_state()
         return s
+
+    def _with_bend(self, sc: dict | None) -> dict | None:
+        """A screen's state, with how its boards bend if its monitor is curved."""
+        bend = self._bend.get(sc.get("monitor")) if sc else None
+        if bend and bend["layout"] == sc.get("layout"):
+            return dict(sc, curve_mm=bend["radius_mm"], bend=bend["boards"])
+        return sc
 
     def _check_bend(self, monitor: int, layout: str, pitch_mm: float, log: bool = False) -> None:
         """On a curved monitor, how far each board shown bends out of flat (boards are
         measured as flat): kept for the page, and a warning in the log."""
         from ..display import FLAT_ENOUGH_MM, flat_width_mm, make_scene, scene_bend
 
-        self._bend = None
+        self._bend.pop(monitor, None)
         mon = next((m for m in self.screen.monitors() if m["index"] == monitor), None)
         radius = self.settings.monitor_curve(mon.get("name", "")) if mon is not None else 0.0
         if mon is None or radius <= 0 or layout not in LAYOUTS:
             return
         boards = scene_bend(make_scene(mon["width"], mon["height"], pitch_mm, layout), radius)
-        self._bend = {"monitor": monitor, "layout": layout, "radius_mm": radius, "boards": boards}
+        self._bend[monitor] = {"layout": layout, "radius_mm": radius, "boards": boards}
         if log and any(b["level"] != "ok" for b in boards):
             self.hub.log("WARNING: the board screen is curved (radius {:g} mm): ".format(radius)
                          + ", ".join(f"{b['board']} {b['width_mm']:g} mm wide bends {b['sag_mm']:.2f} mm" for b in boards)
@@ -318,8 +325,10 @@ class UIServer:
                 raise ApiError(404, f"no monitor {monitor}")
             self.settings.set_monitor_curve(mon.get("name", ""), radius)
             hub.log(f"monitor {monitor}: " + (f"curved, radius {radius:g} mm" if radius else "flat"))
-            sc = self.screen.state()
-            if sc and sc.get("monitor") == monitor:
+            states = getattr(self.screen, "states", lambda: [self.screen.state()] if self.screen.state() else [])
+            sc = next((x for x in states() if x.get("monitor") == monitor), None)
+            self._bend.pop(monitor, None)
+            if sc:
                 self._check_bend(monitor, sc["layout"], sc["pitch_mm"], log=True)
             return {}
         if path in ("/api/prints/board", "/api/prints/markers"):
@@ -349,9 +358,19 @@ class UIServer:
             self.settings.overlay_set(hub.overlay)
             return {"overlay": dict(hub.overlay)}
         if path == "/api/screen/hide":
+            # One screen (monitor given) or all of them.
             if self.screen is not None:
-                self.screen.hide()
-                hub.log("board screen hidden")
+                monitor = body.get("monitor")
+                if monitor is None:
+                    self.screen.hide()
+                    hub.log("board screens hidden")
+                else:
+                    try:
+                        monitor = int(monitor)
+                    except (TypeError, ValueError):
+                        raise ApiError(400, "monitor: a number") from None
+                    self.screen.hide(monitor)
+                    hub.log(f"board screen on monitor {monitor} hidden")
             return {}
         if path == "/api/job/start":
             cls = JOBS.get(str(body.get("name")))

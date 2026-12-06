@@ -53,24 +53,36 @@ def fake_opener(spec: SourceSpec, log):
 
 class FakeScreen:
     def __init__(self):
-        self.shown = None
+        self.screens = {}
         self.stopped = False
 
     def monitors(self):
-        return [{"index": 3, "name": r"\\.\DISPLAY3", "width": 1920, "height": 1080, "primary": False, "pitch_mm": 0.3}]
+        return [{"index": 3, "name": r"\\.\DISPLAY3", "width": 1920, "height": 1080, "primary": False, "pitch_mm": 0.3},
+                {"index": 1, "name": r"\\.\DISPLAY1", "width": 2560, "height": 1080, "primary": True, "pitch_mm": None}]
 
     def show(self, monitor, layout, pitch_mm):
-        self.shown = {"monitor": monitor, "layout": layout, "pitch_mm": pitch_mm, "size_ok": True, "scene": None}
-        return self.shown
+        self.screens[monitor] = {"monitor": monitor, "layout": layout, "pitch_mm": pitch_mm, "size_ok": True,
+                                 "scene": None, "order": len(self.screens) + 1}
+        return self.screens[monitor]
 
-    def hide(self):
-        self.shown = None
+    def hide(self, monitor=None):
+        if monitor is None:
+            self.screens.clear()
+        else:
+            self.screens.pop(monitor, None)
 
     def stop(self):
         self.stopped = True
 
+    def states(self):
+        return [self.screens[m] for m in sorted(self.screens)]
+
     def state(self):
-        return self.shown
+        return max(self.screens.values(), key=lambda x: x["order"]) if self.screens else None
+
+    @property
+    def shown(self):
+        return self.state()
 
 
 def wait_for(cond, timeout=10.0):
@@ -631,3 +643,37 @@ def test_boards_window_downloads_makes_prints_and_knows_a_curved_monitor(server,
     assert any("curved" in x["text"] for x in server.hub.log_since(0))
     assert request(server, "POST", "/api/screen/curve", {"monitor": 3, "radius_mm": 0})[0] == 200  # flat again
     assert "bend" not in json.loads(request(server, "GET", "/api/state")[2])["screen"]
+
+
+def test_board_screens_one_per_monitor_never_the_same_board(monkeypatch):
+    from spt.display import Monitor
+    from spt.ui import screen as scr
+
+    monkeypatch.setattr(scr, "list_monitors", lambda: [Monitor(1, "A", 0, 0, 2560, 1080, True),
+                                                       Monitor(3, "B", 2560, 0, 1920, 1080, False)])
+    bs = scr.BoardScreen(save_scenes=False)
+    monkeypatch.setattr(bs, "_ensure_thread", lambda: None)  # no windows here
+    bs.show(3, "reference", 0.153)
+    bs.show(1, "target", 0.2)
+    assert [(x["monitor"], x["layout"]) for x in bs.states()] == [(1, "target"), (3, "reference")]
+    assert bs.state()["monitor"] == 3  # the jobs' screen: the one with the reference board
+    with pytest.raises(ValueError, match="same markers"):
+        bs.show(1, "measure", 0.2)  # its reference board is on monitor 3 already
+    bs.show(3, "calib", 0.153)  # another layout on the same monitor replaces its own
+    bs.hide(3)
+    assert bs.state()["monitor"] == 1 and len(bs.states()) == 1
+    bs.show(1, "measure", 0.2)
+    bs.hide()
+    assert bs.states() == [] and bs.state() is None
+
+
+def test_several_board_screens_over_the_api(server):
+    assert request(server, "POST", "/api/screen/show", {"monitor": 3, "layout": "reference", "pitch_mm": 0.153})[0] == 200
+    assert request(server, "POST", "/api/screen/show", {"monitor": 1, "layout": "target", "pitch_mm": 0.2})[0] == 200
+    st = json.loads(request(server, "GET", "/api/state")[2])
+    assert [x["monitor"] for x in st["screens"]] == [1, 3] and st["screen"]["monitor"] == 1  # (the fake: the latest)
+    assert request(server, "POST", "/api/screen/hide", {"monitor": 1})[0] == 200
+    st = json.loads(request(server, "GET", "/api/state")[2])
+    assert [x["monitor"] for x in st["screens"]] == [3]
+    assert request(server, "POST", "/api/screen/hide", {})[0] == 200
+    assert json.loads(request(server, "GET", "/api/state")[2])["screens"] == []

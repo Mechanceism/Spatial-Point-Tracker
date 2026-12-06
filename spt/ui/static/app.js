@@ -193,20 +193,45 @@ function fillCurve() {
 
 // -- Boards window: the board screen's bend on a curved monitor, prints to download / make --------
 const FLAT_ENOUGH_MM = 0.05;
-function renderBend(sc) {
-  const box = $("screen-bend");
-  const m = options && options.monitors.find((x) => String(x.index) === $("monitor").value);
-  const r = (sc && sc.curve_mm) || (m && m.curve_mm) || 0;
-  let text = "", cls = "muted";
-  if (sc && sc.bend) {
-    text = sc.bend.map((b) => `${b.board} ${b.width_mm} mm wide: bends ${b.sag_mm.toFixed(2)} mm`).join(";  ");
-    cls = sc.bend.some((b) => b.level === "bad") ? "bad" : sc.bend.some((b) => b.level === "warn") ? "warn" : "good";
-    text += cls === "good" ? "  (flat enough)" : "  - boards are measured as flat: use a flat screen for measuring";
-  } else if (r > 0) {
-    const w = 2 * r * Math.acos(1 - FLAT_ENOUGH_MM / r);
-    text = `curved, radius ${r} mm: a board stays flat enough (${FLAT_ENOUGH_MM} mm) up to ${w.toFixed(0)} mm wide`;
+function bendLine(sc) {
+  if (!sc || !sc.bend) return null;
+  const level = sc.bend.some((b) => b.level === "bad") ? "bad" : sc.bend.some((b) => b.level === "warn") ? "warn" : "good";
+  return { cls: level, text: `curved (radius ${sc.curve_mm} mm): `
+    + sc.bend.map((b) => `${b.board} ${b.width_mm} mm wide bends ${b.sag_mm.toFixed(2)} mm`).join(";  ")
+    + (level === "good" ? "  (flat enough)" : "  - boards are measured as flat: use a flat screen for measuring") };
+}
+
+// The screens showing (one per monitor), each with its own Hide; and, for the monitor
+// picked, how wide a board stays flat on its curve.
+let screensSig = null;
+function renderScreens(screens, main) {
+  const sig = JSON.stringify([screens, main && main.monitor]);
+  if (sig !== screensSig) {
+    screensSig = sig;
+    const rows = screens.map((sc) => {
+      const mon = (options.monitors || []).find((m) => m.index === sc.monitor);
+      const size = mon ? ` (${mon.width} x ${mon.height})` : "";
+      const isMain = main && main.monitor === sc.monitor && screens.length > 1;
+      const hide = el("button", { class: "small", title: `hide the board screen on monitor ${sc.monitor}`,
+        onclick: (ev) => busy(ev.target, () => post("/api/screen/hide", { monitor: sc.monitor })) }, "Hide");
+      const lines = [el("div", {}, `monitor ${sc.monitor}${size}: ${sc.layout}`
+        + (sc.boards && sc.boards.length ? ` (${sc.boards.join(" + ")} board${sc.boards.length > 1 ? "s" : ""})` : "")
+        + (isMain ? "  - the jobs' board screen" : ""))];
+      if (sc.size_ok === false) lines.push(el("div", { class: "bad small" }, sc.error || "the window is the wrong size"));
+      else if (sc.size_ok) lines.push(el("div", { class: "muted small" }, "size ok"));
+      const bend = bendLine(sc);
+      if (bend) lines.push(el("div", { class: "small " + bend.cls }, bend.text));
+      return el("tr", {}, el("td", {}, ...lines), el("td", { class: "x-cell" }, hide));
+    });
+    $("screen-list").querySelector("tbody").replaceChildren(...rows);
+    $("screen-none").hidden = screens.length > 0;
+    $("hide-btn").disabled = screens.length === 0;
   }
-  if (box.textContent !== text) { box.textContent = text; box.className = "small " + cls; }
+  const m = options && options.monitors.find((x) => String(x.index) === $("monitor").value);
+  const r = (m && m.curve_mm) || 0;
+  const text = r > 0 ? `monitor ${m.index} is curved, radius ${r} mm: a board stays flat enough (${FLAT_ENOUGH_MM} mm) `
+    + `up to ${(2 * r * Math.acos(1 - FLAT_ENOUGH_MM / r)).toFixed(0)} mm wide` : "";
+  if ($("screen-bend").textContent !== text) { $("screen-bend").textContent = text; $("screen-bend").className = "small warn"; }
 }
 
 function kb(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " kB"; }
@@ -264,12 +289,9 @@ function render(s) {
   state = s;
   renderCameras(s);
 
-  // Board screen
+  // Board screens
   const sc = s.screen;
-  $("screen-state").textContent = !sc ? "hidden" :
-    `showing ${sc.layout} on monitor ${sc.monitor}` + (sc.size_ok === false ? "  - " + sc.error : sc.size_ok ? ", size ok" : "");
-  $("screen-state").className = "small " + (sc && sc.size_ok === false ? "bad" : "muted");
-  renderBend(sc);
+  if (options) renderScreens(s.screens || (sc ? [sc] : []), sc);
 
   // Live views: one per open camera
   const keys = new Set(s.sources.map((x) => x.key));
@@ -634,7 +656,7 @@ function wire() {
   $("show-btn").onclick = (ev) => busy(ev.target, () => post("/api/screen/show", {
     monitor: Number($("monitor").value), layout: $("layout").value, pitch_mm: Number($("pitch").value),
   }));
-  $("hide-btn").onclick = (ev) => busy(ev.target, () => post("/api/screen/hide"));
+  $("hide-btn").onclick = (ev) => busy(ev.target, () => post("/api/screen/hide"));  // all of them
   $("start-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/start", { name: chosenJob, options: jobOptions() }));
   $("save-btn").onclick = (ev) => busy(ev.target, async () => { await post("/api/job/stop", { save: true }); await loadOptions(); });
   $("stop-btn").onclick = (ev) => busy(ev.target, () => post("/api/job/stop", { save: false }));

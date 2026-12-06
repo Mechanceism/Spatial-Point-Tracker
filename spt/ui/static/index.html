@@ -169,11 +169,15 @@
         <span class="inline"><input id="curve" type="number" step="100" min="0" max="100000"><button id="curve-set">Set</button></span></label>
     </div>
     <div class="buttons">
-      <button id="show-btn">Show</button>
-      <button id="hide-btn">Hide</button>
+      <button id="show-btn" title="show the layout on this monitor (another layout there is replaced; other monitors keep theirs)">Show on this monitor</button>
+      <button id="hide-btn" title="hide every board screen">Hide all</button>
     </div>
-    <div id="screen-state" class="muted small"></div>
     <div id="screen-bend" class="small"></div>
+    <table id="screen-list"><tbody></tbody></table>
+    <p id="screen-none" class="muted small">No board screen showing.</p>
+    <div class="muted small">One board screen per monitor, several at once. Two screens can't show the same
+      board (the same markers seen twice): e.g. the reference layout on one, the target layout on another. The jobs
+      use the screen showing the reference board.</div>
     <div class="muted small">Layouts: measure (reference + target, the accuracy test), calib (one big board, for
       Calibrate camera), reference, target, touch (crosshairs). Boards are measured as flat: a curved monitor
       bends them (set its radius to see by how much).</div>

@@ -195,11 +195,12 @@ class UIServer:
             capturing = getattr(self.hub.job, "project", None) is p
             auto = bool(getattr(getattr(self.hub.job, "session", None), "auto_capture", False)) if capturing else False
             reference = self.reference_state(p, capturing)
+            rows = p.table()
             return {"name": p.name, "folder": str(p.folder), "frame": p.frame, "frame_text": p.frame_text(),
                     "frame_error": frame_error, "current": p.current, "capturing": capturing,
                     "auto_capture": auto, "reference": reference,
                     "undo": p.undo_label(), "redo": p.redo_label(),
-                    "groups": p.line_info(), "points": p.table()}
+                    "groups": p.group_info(rows), "points": rows}
 
     def reference_state(self, p, capturing: bool) -> dict | None:
         """The project's reference pieces: live from a running Digitize, else its map file."""
@@ -623,7 +624,11 @@ class UIServer:
             p.rename_point(_text_arg(body, "name"), _text_arg(body, "new"))
             return {}
         if what == "visible":
-            p.set_hidden(_text_arg(body, "name"), not body.get("visible", True))
+            names = body.get("names")
+            if isinstance(names, list) and names and all(isinstance(n, str) for n in names):
+                p.set_hidden(names, not body.get("visible", True))  # a group's eye
+            else:
+                p.set_hidden(_text_arg(body, "name"), not body.get("visible", True))
             return {}
         if what == "select":
             p.select(body.get("name") or None)

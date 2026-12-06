@@ -129,7 +129,6 @@ button.ready { border-color: var(--ok); background: #1f3a2c; }
 #points .group .g-acts { float: right; }
 #points .group .g-acts button { margin-left: 4px; }
 #points .group.sel td { background: #3a2a3e; }
-#points .group.loose td { padding-top: 6px; font-size: 12px; }
 #points tr.in-group td.name-cell { padding-left: 14px; }
 #move-panel { margin-top: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; }
 #move-panel .mv-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
@@ -275,11 +274,16 @@ button.fold:hover { color: var(--text); }
 #points.dragging tr.drop-end { display: table-row; }
 #points tr.drop-end td { color: var(--muted); font-size: 12px; text-align: center; border: 1px dashed var(--line); padding: 4px; font-family: inherit; }
 #points tr.dragged td { opacity: 0.4; }
-#points .group .g-acts button.updown { padding: 0 5px; }
 .order-row select { max-width: 50%; }
 
 /* Line groups: the kind on the group's row, a tangent size on a spline's points */
-#points .group .g-acts select.g-kind { padding: 0 2px; font-size: 12px; margin-left: 4px; }
+#points .group-acts td { padding: 0 4px 3px; text-align: right; font-family: inherit; }
+#points .group-acts select.g-kind { padding: 0 2px; font-size: 12px; }
+#points .group-acts button { margin-left: 4px; }
+#points tr.after-group td { border-top: 1px solid var(--line); }
+#points .group td.g-cell .g-count { display: block; margin-left: 18px; }
+#points .group td.coord { font-family: Consolas, monospace; }
+#points .group-acts td { text-align: left !important; padding-left: 58px !important; }
 #points .group.line .g-name { color: #ffb070; }
 #points td.name-cell.has-tan { white-space: nowrap; }
 #points td.name-cell input.tan { width: 42px; padding: 0 2px; font-size: 11px; margin-left: 6px; vertical-align: middle; }

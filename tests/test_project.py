@@ -250,6 +250,27 @@ def test_groups_of_points_are_listed_together_renamed_and_moved_as_one(tmp_path)
     assert {q.name for q in p.points if q.group == "left arm"} == {"a", "c", "d"}
 
 
+def test_group_rows_show_the_centre_and_average_confidence(tmp_path):
+    p = Project.create("group rows", root=tmp_path)
+    for name, xyz, spread in (("a", (0, 0, 0), 0.2), ("b", (10, 0, 0), 0.6), ("c", None, 0)):
+        p.add_point(name)
+        if xyz is not None:
+            p.record(name, cap(xyz, spread))
+    p.set_group(["a", "b", "c"], "g")
+    info = p.group_info()["g"]
+    assert info["xyz"] == pytest.approx([5, 0, 0]) and info["placed"] == 2 and info["count"] == 3
+    assert info["confidence"]["level"] == "high" and "0.40" in info["confidence"]["text"]  # (0.2 + 0.6) / 2
+    assert info["line"] is None and info["hidden"] is False
+    p.add_point("t")
+    p.set_coordinate("t", "x", 3.0)  # typed: no scatter to average
+    p.set_group(["t"], "g")
+    assert "0.40" in p.group_info()["g"]["confidence"]["text"]
+    p.set_group(["a", "b"], "")
+    assert p.group_info()["g"]["confidence"]["level"] == "typed"
+    p.set_hidden(["c", "t"], True)  # the group's eye
+    assert p.group_info()["g"]["hidden"] is True
+
+
 def test_list_order_drag_and_up_down(tmp_path):
     p = Project.create("order", root=tmp_path)
     for name in "abcdefg":

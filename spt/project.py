@@ -757,11 +757,43 @@ class Project:
                 self.sets = list(names)
                 self.save()
 
-    def set_hidden(self, name: str, hidden: bool) -> None:
-        """Show or hide a point in the camera views' overlay."""
+    def set_hidden(self, name: str | list[str], hidden: bool) -> None:
+        """Show or hide points (a name or a list) in the camera views' overlay."""
         with self.lock:
-            self.point(name).hidden = bool(hidden)
+            for n in [name] if isinstance(name, str) else name:
+                self.point(n).hidden = bool(hidden)
             self.save()
+
+    def group_info(self, rows: list[dict] | None = None) -> dict[str, dict]:
+        """Each group's row in the list: its points' centre (the project's frame; the
+        average of those with a place), their average confidence, whether all are hidden,
+        and what line it is (line_info). ``rows``: the table, if made already."""
+        rows = self.table() if rows is None else rows
+        lines_ = self.line_info()
+        out = {}
+        for g in dict.fromkeys(r["group"] for r in rows if r["group"]):
+            mem = [r for r in rows if r["group"] == g]
+            have = [r["xyz"] for r in mem if r["xyz"] is not None]
+            spreads = [r["spread_mm"] for r in mem if r["spread_mm"] is not None and r["confidence"]
+                       and r["confidence"]["level"] in ("high", "medium", "low")]  # measured, not typed
+            levels = [r["confidence"]["level"] for r in mem if r["confidence"]]
+            conf = None
+            if spreads:
+                avg = float(np.mean(spreads))
+                level = "high" if avg <= 0.5 else "medium" if avg <= 1.5 else "low"
+                low = [r["name"] for r in mem if r["confidence"] and r["confidence"]["level"] == "low"]
+                conf = {"level": level, "text": f"±{avg:.2f} mm avg",
+                        "detail": f"average tip scatter of its {len(spreads)} measured point{'s' if len(spreads) != 1 else ''}"
+                                  f" (worst ±{max(spreads):.2f} mm)" + (f"; low: {', '.join(low)}" if low else "")}
+            elif levels:
+                kind = levels[0] if len(set(levels)) == 1 else "typed"
+                conf = {"level": kind, "text": kind if len(set(levels)) == 1 else " / ".join(sorted(set(levels))),
+                        "detail": "no measured points: " + ", ".join(sorted(set(levels)))}
+            out[g] = {"line": None, "tangents": {}, "length_mm": None, "missing": [], **lines_.get(g, {}),
+                      "count": len(mem), "placed": len(have),
+                      "xyz": [round(float(v), 3) for v in np.mean(have, axis=0)] if have else None,
+                      "confidence": conf, "hidden": all(r["hidden"] for r in mem)}
+        return out
 
     def overlay_points(self) -> list[tuple[str, np.ndarray, bool]]:
         """The captured, visible points for the overlay: (name, reference-frame xyz,

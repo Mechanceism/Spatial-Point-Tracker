@@ -1127,61 +1127,79 @@ function selectionChanged() {
 
 function closePointMenu() { $("pt-menu").hidden = true; }
 
-// A group's header row in the point list: click selects its points (Ctrl: adds them),
-// double-click its name renames it; move / ungroup. "" heads the points in no group.
-function groupRow(name, points, first) {
-  if (!name) {
-    const tr = el("tr", { class: "group loose" }, el("td", { colspan: "8" }, "not in a group"));
-    wireDrop(tr, { first });
-    return tr;
-  }
+// A group's row in the point list, in the points' columns: its tick box (all its points),
+// eye (all its points), name (fold arrow; double-click renames), the centre of its points,
+// their average confidence. Click selects its points (Ctrl: adds them); drag it to move the
+// whole group; drop points on it to add them.
+function groupRow(name, points) {
   const members = points.filter((x) => x.group === name).map((x) => x.name);
   const all = members.length > 0 && members.every((n) => selected.has(n));
+  const some = members.some((n) => selected.has(n));
+  const info = ((state && state.project && state.project.groups) || {})[name] || {};
   const nameEl = el("span", { class: "g-name", title: "double-click to rename the group" }, name);
   nameEl.addEventListener("dblclick", (ev) => {
     ev.stopPropagation();
     startEdit(nameEl, name, (v) => post("/api/project/rename_group", { group: name, new: v }));
   });
-  const move = el("button", { class: "small", title: `move or turn ${name}'s points as one piece` }, "move");
-  move.addEventListener("click", (ev) => { ev.stopPropagation(); openMove({ of: name }); });
-  const ungroup = el("button", { class: "small", title: "take the points out of this group (they stay where they are)" },
-    "ungroup");
-  ungroup.addEventListener("click", (ev) => {
+  const box = el("input", { type: "checkbox", "aria-label": "select the points of " + name });
+  box.checked = all;
+  box.indeterminate = some && !all;
+  box.addEventListener("click", (ev) => ev.stopPropagation());
+  box.addEventListener("change", () => {
+    for (const n of members) if (box.checked) selected.add(n); else selected.delete(n);
+    anchor = members[0] || null;
+    selectionChanged();
+  });
+  const eye = el("button", { class: "eye-btn bare" });
+  setEye(eye, !info.hidden, `${name}'s points`);
+  eye.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    post("/api/project/group", { of: name, group: "" }).catch(() => {});
+    post("/api/project/visible", { names: members, visible: !!info.hidden }).catch(() => {});
   });
-  const updown = [[-1, "▲", "up"], [1, "▼", "down"]].map(([step, sign, word]) => {
-    const btn = el("button", { class: "small updown", title: `the whole group ${word} one place` }, sign);
-    btn.addEventListener("click", (ev) => { ev.stopPropagation(); post("/api/project/order", { groups: [name], step }).catch(() => {}); });
-    return btn;
-  });
-  // A plain group, or a line through its points in the list's order (direct / spline).
-  const info = ((state && state.project && state.project.groups) || {})[name];
-  const kind = el("select", { class: "g-kind", "aria-label": `what ${name} is`,
-    title: "a plain group, or a line joining its points in the list's order: straight (direct) or a smooth spline" },
-    el("option", { value: "" }, "group"), el("option", { value: "direct" }, "line: direct"),
-    el("option", { value: "spline" }, "line: spline"));
-  kind.value = info ? info.line : "";
-  for (const t of ["click", "mousedown", "dblclick"]) kind.addEventListener(t, (ev) => ev.stopPropagation());
-  kind.addEventListener("change", () => post("/api/project/line", { group: name, line: kind.value || null }).catch(() => {}));
   let lineText = "";
-  if (info) {
-    lineText = info.length_mm !== null ? ` · ${info.length_mm.toFixed(1)} mm` : " · needs 2 captured points";
-    if (info.missing.length) lineText += ` (leaves out ${info.missing.join(", ")}: not captured)`;
+  if (info.line) {
+    lineText = info.length_mm !== null ? ` · ${info.line} line ${info.length_mm.toFixed(1)} mm` : ` · ${info.line} line: needs 2 placed points`;
+    if (info.missing && info.missing.length) lineText += ` (leaves out ${info.missing.join(", ")}: not captured)`;
   }
-  const tr = el("tr", { class: "group" + (all ? " sel" : "") + (info ? " line" : ""), draggable: "true",
+  const xyz = info.xyz || [null, null, null];
+  const where = `the centre of its ${info.placed || 0} point${info.placed === 1 ? "" : "s"} with a place`;
+  const c = info.confidence;
+  const tr = el("tr", { class: "group" + (all ? " sel" : "") + (info.line ? " line" : ""), draggable: "true",
     title: "click to select this group's points; drag it to move the group in the list; drop points on it to add them" },
-    el("td", { colspan: "8" }, foldArrow("points", name), nameEl,
-      el("span", { class: "g-count" }, `${members.length} point${members.length === 1 ? "" : "s"}${lineText}`),
-      el("span", { class: "g-acts" }, kind, ...updown, move, ungroup)));
-  wireDrag(tr, { group: name });
-  wireDrop(tr, { group: name });
+    el("td", { class: "sel-cell" }, box), el("td", { class: "eye-cell" }, eye),
+    el("td", { class: "name-cell g-cell" }, foldArrow("points", name), nameEl,
+      el("span", { class: "g-count" }, `${members.length} point${members.length === 1 ? "" : "s"}${lineText}`)),
+    ...xyz.map((v) => el("td", { class: "coord", title: where }, v === null ? "" : v.toFixed(1))),
+    el("td", { class: "conf " + (c ? "lvl-" + c.level : ""), title: c ? c.detail : "" },
+      c ? el("span", { class: "dot" }) : "", c ? " " + c.text : ""),
+    el("td", { class: "x-cell" }));
   tr.addEventListener("click", (ev) => {
     if (!(ev.ctrlKey || ev.metaKey)) selected.clear();
     for (const n of members) if (all && (ev.ctrlKey || ev.metaKey)) selected.delete(n); else selected.add(n);
     anchor = members[0] || null;
     selectionChanged();
   });
+  wireDrag(tr, { group: name });
+  wireDrop(tr, { group: name });
+  return tr;
+}
+
+// Under an open group's row: what it is (a plain group or a line), move, ungroup.
+function groupActsRow(name) {
+  const info = ((state && state.project && state.project.groups) || {})[name] || {};
+  const kind = el("select", { class: "g-kind", "aria-label": `what ${name} is`,
+    title: "a plain group, or a line joining its points in the list's order: straight (direct) or a smooth spline" },
+    el("option", { value: "" }, "group"), el("option", { value: "direct" }, "line: direct"),
+    el("option", { value: "spline" }, "line: spline"));
+  kind.value = info.line || "";
+  kind.addEventListener("change", () => post("/api/project/line", { group: name, line: kind.value || null }).catch(() => {}));
+  const move = el("button", { class: "small", title: `move or turn ${name}'s points as one piece` }, "move");
+  move.addEventListener("click", () => openMove({ of: name }));
+  const ungroup = el("button", { class: "small", title: "take the points out of this group (they stay where they are)" },
+    "ungroup");
+  ungroup.addEventListener("click", () => post("/api/project/group", { of: name, group: "" }).catch(() => {}));
+  const tr = el("tr", { class: "group-acts" }, el("td", { colspan: "8" }, el("span", { class: "g-acts" }, kind, move, ungroup)));
+  wireDrop(tr, { group: name });
   return tr;
 }
 
@@ -1251,9 +1269,9 @@ function closeMove() {
 }
 
 // Reordering the list by dragging: point rows (the selection, when the row is in it), or a
-// group's header (the whole group). Dropped on a point row: before / after it (upper / lower
-// half), in its group; on a group's header: points join that group (at its end), a group
-// goes before / after it; on "not in a group": out of their groups; on the end row: last.
+// group's row (the whole group). Dropped on a point row: before / after it (upper / lower
+// half), in its group (out of theirs if it is in none); on a group's row: points join that
+// group (at its end), a group goes before / after it; on the end row: last, in no group.
 let drag = null; // { names: [...] } or { group }
 function clearDropMarks() {
   for (const x of document.querySelectorAll("#points .drop-before, #points .drop-after, #points .drop-into"))
@@ -1282,7 +1300,7 @@ function wireDrag(tr, what) {
   });
   tr.addEventListener("dragend", endDrag);
 }
-function wireDrop(tr, at) { // at: { name } a point row, { group } a header, { first } "not in a group", { end: true }
+function wireDrop(tr, at) { // at: { name } a point row, { group } a group's rows, { end: true }
   const lower = (ev) => { const r = tr.getBoundingClientRect(); return ev.clientY > r.top + r.height / 2; };
   tr.addEventListener("dragover", (ev) => {
     if (!drag) return;
@@ -1290,7 +1308,7 @@ function wireDrop(tr, at) { // at: { name } a point row, { group } a header, { f
     ev.dataTransfer.dropEffect = "move";
     clearDropMarks();
     if (at.group && drag.names) tr.classList.add("drop-into");
-    else if (at.end || at.first) tr.classList.add("drop-into");
+    else if (at.end) tr.classList.add("drop-into");
     else tr.classList.add(lower(ev) ? "drop-after" : "drop-before");
   });
   tr.addEventListener("dragleave", () => tr.classList.remove("drop-before", "drop-after", "drop-into"));
@@ -1303,21 +1321,21 @@ function wireDrop(tr, at) { // at: { name } a point row, { group } a header, { f
     if (d.names) {
       if (at.name) body = { names: d.names, to: at.name, after };
       else if (at.group) body = { names: d.names, group: at.group };
-      else if (at.first) body = { names: d.names, to: at.first, group: "" };
       else body = { names: d.names, group: "" };
     } else {
       if (at.name) body = { of: d.group, to: at.name, after };
       else if (at.group) body = { of: d.group, to_group: at.group, after };
-      else if (at.first) body = { of: d.group, to: at.first };
       else body = { of: d.group };
     }
     post("/api/project/order", body).catch(() => {});
   });
 }
-function nudgeSelected(step) {
-  const names = selectedInOrder();
-  if (!names.length) return Promise.resolve();
-  return post("/api/project/order", { names, step }).catch(() => {});
+function nudgeSelected(step) {  // a group with all its points selected moves as one row
+  const pts = (state && state.project && state.project.points) || [];
+  const groups = groupNames().filter((g) => pts.filter((x) => x.group === g).every((x) => selected.has(x.name)));
+  const names = pts.filter((x) => selected.has(x.name) && !groups.includes(x.group)).map((x) => x.name);
+  if (!names.length && !groups.length) return Promise.resolve();
+  return post("/api/project/order", { names, groups, step }).catch(() => {});
 }
 function addToGroup(names, group) {
   if (!names.length || !group) return Promise.resolve();
@@ -1540,9 +1558,14 @@ function renderProject(p) {
   const rows = [];
   let group = "";
   for (const pt of p.points) {
+    let after = false;  // the first point in no group after a group: a line between them
     if ((pt.group || "") !== group) {
+      after = !!group && !pt.group;
       group = pt.group || "";
-      rows.push(groupRow(group, p.points, pt.name));
+      if (group) {
+        rows.push(groupRow(group, p.points));
+        if (!isFolded("points", group)) rows.push(groupActsRow(group));
+      }
     }
     if (group && isFolded("points", group)) continue;
     const waiting = !pt.xyz && pt.waiting_xyz;
@@ -1607,7 +1630,7 @@ function renderProject(p) {
     });
     const tr = el("tr", { "data-name": pt.name, draggable: "true", class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "")
                           + (pt.hidden || !allOn ? " hidden-pt" : "") + (selected.has(pt.name) ? " sel" : "")
-                          + (pt.group ? " in-group" : "") },
+                          + (pt.group ? " in-group" : "") + (after ? " after-group" : "") },
       el("td", { class: "sel-cell" }, box), el("td", { class: "eye-cell" }, eye), nameCell, ...coordCells, confCell,
       el("td", { class: "x-cell" }, del));
     tr.addEventListener("click", (ev) => clickPoint(pt.name, ev, false));

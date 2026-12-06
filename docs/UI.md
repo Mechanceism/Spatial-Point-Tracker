@@ -131,10 +131,15 @@ board screen.
   line make no circle, in a plane no sphere (refused).
 - **Groups of points** (for working in one area): select points (Ctrl / Shift click), then
   **Group selected** (the buttons under the list, or right-click one of them): they become
-  "group 1" (2, ...), listed together under a heading row; its **arrow** folds the group
-  shut or open (kept in the browser; a point clicked on a view opens its group). **Double-click the group's
-  name** to rename it; **click its row** to select its points (Ctrl+click adds them to
-  the selection); **ungroup** takes them out (they stay where they are). Each point in a
+  "group 1" (2, ...), listed together under the group's row. That row is in the points'
+  columns: its **tick box** and **eye** act on all its points, x / y / z are the **centre**
+  of its points (those with a place), the confidence is their **average** tip scatter
+  (measured points only; typed / derived when it has none). Its **arrow** folds the group
+  shut or open (kept in the browser; a point clicked on a view opens its group); a line
+  separates the group from points in no group after it. **Double-click the group's name**
+  to rename it; **click its row** to select its points (Ctrl+click adds them to the
+  selection). While it is open, the row under it has what the group is (group / line),
+  **move** and **ungroup** (takes them out; they stay where they are). Each point in a
   group is still edited on its own (rename, type a coordinate, re-capture, delete).
   **move** (on the group's row; or **Move selected** for any selection) moves the points
   as one piece, three ways:
@@ -152,7 +157,7 @@ board screen.
   can't be moved (that would move the frame).
 - **Lines** are groups whose points are joined one by one, in the list's order: pick
   **line: direct** (straight from point to point) or **line: spline** (a smooth curve
-  through every point) on the group's row (**group** makes it a plain group again). The
+  through every point) under the open group's row (**group** makes it a plain group again). The
   line is drawn on the views (orange, under the points) in Preview and Digitize, also
   while its points are grabbed with the wand; the group's row says its length (mm) and
   which points it leaves out (not captured yet). In a spline each point has a **tangent
@@ -162,14 +167,14 @@ board screen.
 - **The order of the list** (it is also the order a line joins its points):
   - **drag a point's row** (the selected rows, if it is one of them) onto another row: it
     goes before or after it (upper / lower half; a line shows where) and into that row's
-    group, or out of its group if that row is in none. Onto a **group's heading row**: it
-    joins that group, at its end; onto **"not in a group"**: out of its group; onto **"drop
-    here: the end of the list"** (shown while dragging): last, in no group.
+    group, or out of its group if that row is in none. Onto a **group's row**: it joins
+    that group, at its end; onto **"drop here: the end of the list"** (shown while
+    dragging): last, in no group.
   - **drag a group's heading row**: the whole group goes before or after the row (a group
     is passed whole).
   - **▲ up / ▼ down** under the list (or **Alt+Up / Alt+Down**): the selected points one
-    place, within their group (a point in no group passes a whole group); the **▲ ▼ on a
-    group's row** move the whole group.
+    place, within their group (a point in no group passes a whole group). A group with
+    all its points selected (click its row) moves as one row, like a point.
   - **Add to group…** under the list (or right-click a point: "add to" a group, "out of
     its group") puts the selected points in a group there is, at its end.
   All of these are undoable.

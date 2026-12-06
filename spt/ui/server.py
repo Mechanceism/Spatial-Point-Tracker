@@ -528,6 +528,12 @@ class UIServer:
         if what == "select":
             p.select(body.get("name") or None)
             return {}
+        if what == "selection":  # the points selected on the page (Ctrl / Shift click): drawn pink, not saved
+            names = body.get("names") or []
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+                raise ApiError(400, "names: a list of point names")
+            hub.selected_points = frozenset(names)
+            return {}
         if what in ("piece_remove", "piece_restore", "piece_group", "piece_ungroup", "piece_origin"):
             op = {"piece_remove": "remove", "piece_restore": "restore", "piece_group": "group",
                   "piece_ungroup": "ungroup", "piece_origin": "origin"}[what]

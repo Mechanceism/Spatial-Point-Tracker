@@ -421,6 +421,10 @@ def test_project_commands(server, tmp_path, monkeypatch):
     assert status == 400 and b"start Digitize" in body
     request(server, "POST", "/api/project/rename", {"name": "hp", "new": "fl_upper"})
     request(server, "POST", "/api/project/select", {"name": "fl_upper"})
+    # Ctrl / Shift click on the page: the selected points, drawn pink on the views (not saved).
+    assert request(server, "POST", "/api/project/selection", {"names": ["origin", "front"]})[0] == 200
+    assert server.hub.selected_points == {"origin", "front"}
+    assert request(server, "POST", "/api/project/selection", {"names": "origin"})[0] == 400
     assert request(server, "POST", "/api/project/visible", {"name": "front", "visible": False})[0] == 200
     assert request(server, "POST", "/api/project/frame", {"origin": "origin", "x": "front", "xy": "left"})[0] == 200
     state = json.loads(request(server, "GET", "/api/state")[2])["project"]

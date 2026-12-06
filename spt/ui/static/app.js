@@ -376,11 +376,11 @@ function render(s) {
       });
       const view = el("div", { class: "view" }, img,
         el("span", { class: "caption" }, el("span", { class: "cap-text" }, src.label), " ", mirror));
-      // A point clicked is picked (its row lit in the list); right-click: its menu.
+      // A point clicked acts like its row clicked (Ctrl / Shift: select several); right-click: its menu.
       // Anywhere else, a click shows the view alone (again: back).
       view.addEventListener("click", (ev) => {
         const hit = pointAt(src.key, img, ev);
-        if (hit) { pickPoint(hit, true); return; }
+        if (hit) { clickPoint(hit, ev, true); return; }
         bigView = bigView === src.key ? null : src.key;
         fitViews();
       });
@@ -388,7 +388,6 @@ function render(s) {
         const hit = pointAt(src.key, img, ev);
         if (!hit) return;
         ev.preventDefault();
-        pickPoint(hit, true);
         showPointMenu(hit, ev.clientX, ev.clientY);
       });
       view.addEventListener("mousemove", (ev) => {
@@ -970,8 +969,6 @@ function renderBoardLine(s) {
 }
 
 // -- points on the camera views: click to pick, right-click for a menu ------------------------
-let picked = null; // the point picked on a view (its row is lit)
-
 // The project point drawn under the mouse on a camera view, if any.
 function pointAt(key, img, ev) {
   const src = state && state.sources.find((x) => x.key === key);
@@ -991,13 +988,38 @@ function pointAt(key, img, ev) {
   return best;
 }
 
-function pickPoint(name, scroll) {
-  picked = name;
-  tableSig = null;
-  if (state) renderProject(state.project);
+// A point clicked (its row, or the point on a view): plain click makes it the current
+// point (yellow on the views, its row lit) and clears the selection; Ctrl+click adds it to
+// the selection or takes it out; Shift+click selects the rows from the last one clicked.
+let anchor = null;
+function clickPoint(name, ev, scroll) {
+  const names = ((state && state.project && state.project.points) || []).map((x) => x.name);
+  if (ev.ctrlKey || ev.metaKey) {
+    if (selected.has(name)) selected.delete(name); else selected.add(name);
+    anchor = name;
+  } else if (ev.shiftKey && anchor && names.includes(anchor)) {
+    const [i, j] = [names.indexOf(anchor), names.indexOf(name)].sort((x, y) => x - y);
+    for (const n of names.slice(i, j + 1)) selected.add(n);
+  } else {
+    selected.clear();
+    anchor = name;
+    post("/api/project/select", { name }).catch(() => {});
+  }
+  selectionChanged();
   if (scroll) {
     const row = document.querySelector(`#points tr[data-name="${CSS.escape(name)}"]`);
     if (row) row.scrollIntoView({ block: "nearest" });
+  }
+}
+
+let sentSelection = "";
+function selectionChanged() {
+  tableSig = null;
+  if (state) renderProject(state.project);
+  const sig = JSON.stringify([...selected].sort());
+  if (sig !== sentSelection) {
+    sentSelection = sig;
+    post("/api/project/selection", { names: [...selected] }).catch(() => {});
   }
 }
 
@@ -1084,12 +1106,14 @@ function renderProject(p) {
   }
   setEye(allEye, allOn, "all points");
   const have = new Set(p.points.map((x) => x.name));
+  const before = selected.size;
   for (const n of [...selected]) if (!have.has(n)) selected.delete(n);
+  if (selected.size !== before) setTimeout(selectionChanged, 0);
   $("sel-all").checked = selected.size > 0 && selected.size === have.size;
   $("point-delete").disabled = selected.size === 0;
   $("point-delete").textContent = selected.size ? `Delete selected (${selected.size})` : "Delete selected";
   renderPieces(p.reference);
-  const tsig = JSON.stringify([p.points, p.current, allOn, [...selected], picked]);
+  const tsig = JSON.stringify([p.points, p.current, allOn, [...selected]]);
   if (tsig === tableSig) return;
   tableSig = tsig;
   const body = $("points").querySelector("tbody");
@@ -1130,7 +1154,8 @@ function renderProject(p) {
     box.addEventListener("click", (ev) => ev.stopPropagation());
     box.addEventListener("change", () => {
       if (box.checked) selected.add(pt.name); else selected.delete(pt.name);
-      if (state) renderProject(state.project);
+      anchor = pt.name;
+      selectionChanged();
     });
     const del = el("button", { class: "row-x", title: "remove " + pt.name }, "\u2715");
     del.addEventListener("click", (ev) => {
@@ -1144,10 +1169,10 @@ function renderProject(p) {
       post("/api/project/visible", { name: pt.name, visible: !!pt.hidden }).catch(() => {});
     });
     const tr = el("tr", { "data-name": pt.name, class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "")
-                          + (pt.hidden || !allOn ? " hidden-pt" : "") + (pt.name === picked ? " picked" : "") },
+                          + (pt.hidden || !allOn ? " hidden-pt" : "") + (selected.has(pt.name) ? " sel" : "") },
       el("td", { class: "sel-cell" }, box), el("td", { class: "eye-cell" }, eye), nameCell, ...coordCells, confCell,
       el("td", { class: "x-cell" }, del));
-    tr.addEventListener("click", () => post("/api/project/select", { name: pt.name }).catch(() => {}));
+    tr.addEventListener("click", (ev) => clickPoint(pt.name, ev, false));
     rows.push(tr);
   }
   body.replaceChildren(...rows);
@@ -1287,13 +1312,13 @@ function wireProject() {
   $("point-delete").onclick = (ev) => {
     const names = [...selected];
     if (!names.length) return;
-    busy(ev.target, async () => { await post("/api/project/remove", { names }); selected.clear(); });
+    busy(ev.target, async () => { await post("/api/project/remove", { names }); selected.clear(); selectionChanged(); });
   };
   $("sel-all").addEventListener("change", (ev) => {
     const pts = (state && state.project && state.project.points) || [];
     selected.clear();
     if (ev.target.checked) for (const x of pts) selected.add(x.name);
-    if (state) renderProject(state.project);
+    selectionChanged();
   });
 }
 

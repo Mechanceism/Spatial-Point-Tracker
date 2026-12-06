@@ -371,6 +371,7 @@ def status_lines(session: DigitizeSession, step: DigitizeStep) -> list[str]:
 
 POINT_COLOR = (255, 255, 0)  # BGR cyan: captured points
 CURRENT_COLOR = (0, 220, 255)  # yellow: the point being captured again
+SELECTED_COLOR = (255, 90, 255)  # pink: points selected in the list (Ctrl / Shift click)
 TIP_COLOR = (0, 0, 255)  # red: the wand's tip
 
 
@@ -427,7 +428,7 @@ def clean_style(values: dict, base: dict | None = None) -> dict:
 
 def draw_points(image: np.ndarray, calib: CameraCalibration, ref: Pose,
                 points: list[tuple[str, np.ndarray, bool]], scale: float = 1.0,
-                style: dict | None = None) -> list[tuple[str, float, float, float]]:
+                style: dict | None = None, selected=()) -> list[tuple[str, float, float, float]]:
     """The points (name, reference-frame xyz, current) where they are in space: cyan
     balls (yellow: the point being captured again) with their names. ``style`` (the View
     menu, POINT_STYLE keys): in perspective each is a ball of ball_mm at its real distance
@@ -445,7 +446,7 @@ def draw_points(image: np.ndarray, calib: CameraCalibration, ref: Pose,
         r_cam = (point_radius_px(calib, depth, st["ball_mm"]) if st["size_mode"] == "perspective"
                  else st["fixed_px"])
         r = max(1, int(round(min(max(r_cam, st["min_px"]), st["max_px"]) * scale)))
-        color = CURRENT_COLOR if current else POINT_COLOR
+        color = CURRENT_COLOR if current else SELECTED_COLOR if name in selected else POINT_COLOR
         cv2.circle(image, at, r + 1, (0, 0, 0), -1, cv2.LINE_AA)
         cv2.circle(image, at, r, color, -1, cv2.LINE_AA)
         if st["labels"]:
@@ -462,7 +463,7 @@ def _label(image: np.ndarray, text: str, at: tuple[int, int], color: tuple, size
 def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale: float = 1.0,
          points: list[tuple[str, np.ndarray, bool]] | None = None, show_points: bool = True,
          show_tip: bool = True, ref_pose: Pose | None = None, probe_pose: Pose | None = None,
-         style: dict | None = None) -> list[tuple[str, float, float, float]]:
+         style: dict | None = None, selected=()) -> list[tuple[str, float, float, float]]:
     """Draw on the camera picture (in place; `scale` = picture pixels per camera pixel):
     reference board (blue) and wand (green) markers, targets (magenta crosses, should sit on
     the screen's crosshairs), the overlay - the captured points where they are in space
@@ -496,7 +497,7 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
     if ref is not None and show_points:
         if points is None:
             points = [(p.name, p.xyz, False) for p in session.points]
-        drawn = draw_points(image, calib, ref, points, scale, style)
+        drawn = draw_points(image, calib, ref, points, scale, style, selected)
     probe = probe_pose or (step.sample.probe if step.sample is not None else session.last_probe)
     if probe is not None and show_tip:
         q = _project_cam(calib, [probe.apply(session.tip_offset)])[0]

@@ -196,7 +196,8 @@ svg.eye { width: 16px; height: 16px; display: block; }
 #boards-win { width: 620px; }
 /* Points on the views: picked (its row lit) and the right-click menu. */
 .view.over-point { cursor: pointer; }
-#points tr.picked td { background: #3a3220; outline: 1px solid var(--warn); }
+#points tr.sel td { background: #3a2a3e; }
+#points tr.sel.current td { background: #34385a; }
 .ctx-menu { position: fixed; z-index: 60; min-width: 220px; padding: 6px; background: var(--panel);
   border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); display: grid; gap: 2px; }
 .ctx-menu[hidden] { display: none; }

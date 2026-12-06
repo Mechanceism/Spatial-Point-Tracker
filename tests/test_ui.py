@@ -634,6 +634,7 @@ def test_boards_window_downloads_makes_prints_and_knows_a_curved_monitor(server,
     from spt import prints
 
     root = tmp_path / "print"
+    monkeypatch.setattr(paths, "PROBES", tmp_path / "probes")  # no phone pictures
     monkeypatch.setattr(prints, "_included", [])
     monkeypatch.setattr(paths, "PRINT", root)
     monkeypatch.setattr(paths, "MARKERS_PRINT", root / "markers")

@@ -260,7 +260,7 @@ function kb(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Ma
 
 function renderPrints() {
   const groups = { all: "Preset: all in one file", boards: "Preset boards", markers: "Preset loose markers (IDs 100-177)",
-    templates: "Preset wand templates", custom: "Made here: boards of another size (new boards and markers: sets, above)" };
+    templates: "Preset wand templates", phone: "Phone screens: the S23's wand board (for its screen, not to print)", custom: "Made here: boards of another size (new boards and markers: sets, above)" };
   const rows = [];
   for (const [g, title] of Object.entries(groups)) {
     const files = (options.prints || []).filter((f) => f.group === g && !f.set);
@@ -336,7 +336,9 @@ function wireSets() {
 
 // The make-a-board form: the grid is the board's own unless it is a new board; the size
 // line says how big it is, its markers, and whether it fits the paper (as the server checks).
-const GRIDS = { reference: [7, 5], target: [5, 4] };
+const GRIDS = { reference: [7, 5], target: [5, 4], probe: [4, 8] };
+const PRESET = { reference: { square: 30, marker: 22 / 30, ids: "IDs 0-16" }, target: { square: 25, marker: 0.72, ids: "IDs 20-29" },
+  probe: { square: 15, marker: 10.5 / 15, ids: "IDs 40-55" } };
 function boardFits(w, h, paper) {
   const p = ((options && options.paper_mm) || {})[paper];
   if (!p) return true;
@@ -366,13 +368,13 @@ function boardForm() {
   $("mk-board-cols").disabled = $("mk-board-rows").disabled = $("mk-board-marker").disabled = !isNew;
   const cols = Number($("mk-board-cols").value), rows = Number($("mk-board-rows").value);
   const sq = Number($("mk-board-square").value);
-  const marker = isNew ? Number($("mk-board-marker").value) || 0.72 * sq : sq * (lay === "target" ? 0.72 : 22 / 30);
+  const marker = isNew ? Number($("mk-board-marker").value) || 0.72 * sq : sq * PRESET[lay].marker;
   if (!isNew) $("mk-board-marker").value = "";
   $("mk-board-marker").placeholder = isNew ? "72 % of the square" : `${marker.toFixed(1)} (as printed)`;
   const w = cols * sq, h = rows * sq, n = Math.floor(cols * rows / 2);
   const fits = cols >= 3 && rows >= 3 && sq > 0 && boardFits(w, h, $("mk-board-paper").value);
   const first = options ? options.next_marker_id : "?";
-  const ids = isNew ? `IDs ${first}-${first + n - 1}` : lay === "target" ? "IDs 20-29" : "IDs 0-16";
+  const ids = isNew ? `IDs ${first}-${first + n - 1}` : PRESET[lay].ids;
   const line = $("mk-board-size");
   line.textContent = `${w.toFixed(0)} x ${h.toFixed(0)} mm, ${n} markers of ${marker.toFixed(1)} mm, ${ids}: `
     + (fits ? `fits on ${$("mk-board-paper").value}` : `too big for ${$("mk-board-paper").value} paper (with its scale bars). `
@@ -393,7 +395,7 @@ function wireBoards() {
   });
   $("mk-board-layout").onchange = () => {
     const lay = $("mk-board-layout").value;
-    if (lay !== "new") $("mk-board-square").value = lay === "target" ? 25 : 30;
+    if (lay !== "new") $("mk-board-square").value = PRESET[lay].square;
     boardForm();
   };
   for (const id of ["mk-board-cols", "mk-board-rows", "mk-board-square", "mk-board-marker", "mk-board-paper"]) {

@@ -193,9 +193,8 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
 - [ ] Paused requests (user, 2026-12-06):
   - [ ] A flat plane: an optional bounding box set by points, so it is constrained
   - [ ] Undo / redo tree: jump to a past point in the history
-  - [ ] The S23 phone board is missing from the Boards window's board options: likely add
-        PROBE (4 x 8, IDs 40-55) to prints.BOARD_LAYOUTS + the make-board select + GRIDS in
-        app.js + the board help, and list output/probes/probe_s23.png as a download
+  - [x] The S23 phone board in the Boards window: make a board (4 x 8, IDs 40-55), help, and
+        its phone-screen picture (output/probes/*.png) as a download
 - [ ] Re-reference points (user idea, 2026-12-05): move the selected or all points by
       touching a chosen point's new location with the wand
 - [ ] Exports: CSV (done for points), OBJ (Blender), Fusion 360; explicit axes and units

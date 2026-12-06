@@ -28,13 +28,14 @@ from pathlib import Path
 import cv2
 
 from . import paths
-from .boards import REFERENCE, TARGET, BoardSpec
+from .boards import PROBE, REFERENCE, TARGET, BoardSpec
 from .markermap import FIRST_LOOSE_ID, MARKER_DICTIONARY_NAME
 from .pdf import write_pdf
 
 # Paper, mm (width, height): portrait for marker sheets; boards are printed landscape.
 PAPERS = {"letter": (215.9, 279.4), "a4": (210.0, 297.0), "tabloid": (279.4, 431.8), "a3": (297.0, 420.0)}
-BOARD_LAYOUTS = {"reference": REFERENCE, "target": TARGET}
+BOARD_LAYOUTS = {"reference": REFERENCE, "target": TARGET, "probe": PROBE}  # probe: the S23 phone's wand board
+PHONE = "phone/"  # downloads from output/probes: the wand board pictures made for a phone's screen
 NEW_BOARD = "new"  # make_board's layout for a board of its own grid and IDs
 MARKER_RATIO = 0.72  # a new board's marker side / square side (as the printed boards)
 SET_SUFFIX = ".set.json"
@@ -72,6 +73,10 @@ def list_prints() -> list[dict]:
     if not root.is_dir():
         return []
     out = []
+    for p in sorted(Path(paths.PROBES).glob("*.png")) if Path(paths.PROBES).is_dir() else []:
+        out.append({"path": PHONE + p.name, "name": p.name, "group": "phone", "bytes": p.stat().st_size,
+                    "about": "the wand board for a phone's screen, at its pixels: show it full screen on the phone "
+                             "(made by probe-image; its size is in the .probe.json beside it)"})
     for p in sorted(root.rglob("*")):
         if not p.is_file() or p.suffix.lower() not in DOWNLOAD_SUFFIXES:
             continue
@@ -93,6 +98,10 @@ def list_prints() -> list[dict]:
 def download_path(rel: str) -> Path:
     """The file a download asks for: only a listed file under output/print."""
     root = print_root().resolve()
+    if rel.startswith(PHONE):  # a phone-screen wand board picture
+        root, rel = Path(paths.PROBES).resolve(), rel[len(PHONE):]
+        if not rel.lower().endswith(".png"):
+            raise FileNotFoundError(rel)
     p = (root / rel).resolve()
     if not p.is_relative_to(root) or not p.is_file() or p.suffix.lower() not in DOWNLOAD_SUFFIXES:
         raise FileNotFoundError(rel)
@@ -134,7 +143,8 @@ def _fit_hint(spec: BoardSpec, paper: str) -> str:
 
 def make_board(layout: str, square_mm: float, paper: str = "letter", columns: int | None = None,
                rows: int | None = None, marker_mm: float | None = None) -> tuple[Path, list[str]]:
-    """A board to print. ``layout`` reference / target: that board with another square
+    """A board to print. ``layout`` reference / target / probe (the S23 phone's wand
+    board, 4 x 8, IDs 40-55): that board with another square
     size (its grid, IDs and marker-in-square as printed). ``new``: a board of its own,
     ``columns`` x ``rows`` squares, marker ``marker_mm`` (default 72 % of the square),
     new IDs, recorded so maps and Digitize know it. Refused if it doesn't fit the paper.

@@ -286,6 +286,10 @@
         <dt>Target board</dt>
         <dd>The second board, 5 x 4 squares, IDs 20-29. In the measure layout it is the known point the accuracy
           test (Measure) measures; in a reference map it is one more piece.</dd>
+        <dt>S23 phone wand board</dt>
+        <dd>The wand's board, 4 x 8 squares, IDs 40-55, first shown on the S23's screen (its picture for the
+          phone is under Print: download, "phone"). It can be printed too (a wand of paper or card): use one of
+          them at a time, and the wand's file (its .probe.json) gives the square size it was calibrated with.</dd>
         <dt>New boards</dt>
         <dd>Boards of your own grid with new IDs: more pieces for reference maps, learned like the target.</dd>
       </dl>
@@ -314,6 +318,7 @@
       <label><span>board</span><select id="mk-board-layout">
         <option value="reference">reference (7 x 5 squares, IDs 0-16)</option>
         <option value="target">target (5 x 4 squares, IDs 20-29)</option>
+        <option value="probe">S23 phone wand board (4 x 8 squares, IDs 40-55)</option>
         <option value="new">new board: your own columns x rows (new IDs)</option></select></label>
       <label><span>columns x rows (squares)</span><span class="inline">
         <input id="mk-board-cols" type="number" step="1" min="3" max="40" value="7" aria-label="columns">

@@ -15,6 +15,7 @@ def printdir(tmp_path, monkeypatch):
     monkeypatch.setattr(prints, "_included", [])  # a fresh start: no set included
     monkeypatch.setattr(paths, "PRINT", root)
     monkeypatch.setattr(paths, "MARKERS_PRINT", root / "markers")
+    monkeypatch.setattr(paths, "PROBES", tmp_path / "probes")
     (root / "markers").mkdir(parents=True)
     sizes = {str(i): 50.0 for i in range(100, 110)}
     (root / "markers" / "loose_markers.json").write_text(json.dumps({"format": 1, "sizes_mm": sizes}))
@@ -41,8 +42,23 @@ def test_a_board_of_another_size_and_one_too_big_for_the_paper(printdir):
     with pytest.raises(ValueError, match="too big for letter paper.*squares up to 32 mm"):
         prints.make_board("reference", 40, "letter")
     assert prints.make_board("reference", 40, "tabloid")[0].exists()  # larger paper
+    out, lines = prints.make_board("probe", 15)  # the S23 phone's wand board, printed
+    assert out.name == "probe_15mm_letter.pdf" and "IDs 40-55" in lines[0]
     with pytest.raises(ValueError):
-        prints.make_board("probe", 20)
+        prints.make_board("nope", 20)
+
+
+def test_the_phone_wand_board_picture_is_a_download(printdir, tmp_path):
+    (tmp_path / "probes").mkdir()
+    (tmp_path / "probes" / "probe_s23.png").write_bytes(b"PNG test")
+    (tmp_path / "probes" / "probe_s23.probe.json").write_text("{}")
+    listed = {f["path"]: f for f in prints.list_prints()}
+    assert listed["phone/probe_s23.png"]["group"] == "phone" and "phone" in listed["phone/probe_s23.png"]["about"]
+    assert "phone/probe_s23.probe.json" not in listed
+    assert prints.download_path("phone/probe_s23.png").name == "probe_s23.png"
+    for bad in ("phone/probe_s23.probe.json", "phone/../print/markers/loose_markers.pdf", "phone/none.png"):
+        with pytest.raises((FileNotFoundError, ValueError)):
+            prints.download_path(bad)
 
 
 def test_new_loose_markers_get_new_ids_and_maps_know_their_size(printdir):

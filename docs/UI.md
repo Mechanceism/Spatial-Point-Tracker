@@ -78,8 +78,9 @@ board screen.
     **renumber** makes a set again on IDs free now (print it again). **Import set...**
     (or **File, Import board / marker set (JSON)**) brings a kept `.set.json` back and
     includes it if its IDs are free. Details: REFERENCE_MAP.md, Sets.
-  - **Print: make a board:** the reference (7 x 5, IDs 0-16) or target (5 x 4, IDs
-    20-29) board with another square size, or a **new board** of your own **columns x
+  - **Print: make a board:** the reference (7 x 5, IDs 0-16), target (5 x 4, IDs
+    20-29) or **S23 phone wand board** (4 x 8, IDs 40-55; its picture for the phone's
+    screen is under **Print: download**, "Phone screens") with another square size, or a **new board** of your own **columns x
     rows** of squares, square size and marker size (default 72 % of the square; half to
     85 %), on letter, A4, tabloid or A3. A line says its size, its markers and IDs, and
     whether it fits the paper with its scale bars; too big, it says what fits (the

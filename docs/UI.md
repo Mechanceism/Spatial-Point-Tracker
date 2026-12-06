@@ -148,6 +148,12 @@ board screen.
   can be moved like measured points. Refused when another point is made from the points
   used, or they are the 3-point frame's. Points in a line make no circle or plane, in a
   plane no sphere; parallel lines don't cross (refused).
+  **Touch with the wand…** (Digitize running, the reference board in view; any tool but
+  projection): pick the tool, press it, then touch the spots one by one (Add point, or
+  hold still with auto-capture). Each touch shows as a point ("circle touch 1", ...); the
+  panel counts them, **Undo touch** drops the last, **Make point** makes the derived
+  point and the touches leave the list (as with "keep the points used" unticked),
+  **Cancel** drops them. Stopping Digitize first leaves the touches as plain points.
 - **Groups of points** (for working in one area): select points (Ctrl / Shift click), then
   **Group selected** (the buttons under the list, or right-click one of them): they become
   "group 1" (2, ...), listed together under the group's row. That row is in the points'

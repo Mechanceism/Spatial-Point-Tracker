@@ -1422,6 +1422,11 @@ function wireMove() {
   });
   $("point-group").onclick = (ev) => busy(ev.target, groupSelected);
   $("derive-btn").onclick = (ev) => busy(ev.target, () => deriveSelected($("derive-kind").value));
+  const touch = (op, extra) => post("/api/project/touch", { op, ...(extra || {}) }).catch(() => {});
+  $("derive-touch").onclick = () => touch("start", { kind: $("derive-kind").value });
+  $("touch-make").onclick = () => touch("make");
+  $("touch-undo").onclick = () => touch("undo");
+  $("touch-cancel").onclick = () => touch("cancel");
   $("derive-kind").onchange = $("derive-keep").onchange = () => { tableSig = null; if (state) renderProject(state.project); };
   $("point-move").onclick = () => openMove({ selected: true });
   $("point-up").onclick = () => nudgeSelected(-1);
@@ -1560,6 +1565,18 @@ function renderProject(p) {
       ...gnames.map((g) => el("option", { value: g }, g)));
   }
   addto.disabled = selected.size === 0 || !gnames.length;
+  // The tool fed by touches (Digitize): only its point is kept.
+  const t = p.touch, kindNow = $("derive-kind").value;
+  $("derive-touch").disabled = !p.capturing || !!t || kindNow === "projection";
+  $("derive-touch").title = !p.capturing ? "start Digitize, then touch the spots with the wand"
+    : kindNow === "projection" ? "a projection needs a plane point: select it with the points and Derive"
+      : `touch the spots for a ${kindNow} with the wand; only the ${kindNow} point is kept`;
+  $("touch-panel").hidden = !t;
+  if (t) {
+    $("touch-text").textContent = `Touching for a ${t.kind}: ${t.text}. Touch each spot (Add point, or hold still with auto-capture).`;
+    $("touch-make").disabled = !t.ready;
+    $("touch-undo").disabled = !t.names.length;
+  }
   const why = deriveBlock($("derive-kind").value, selectedInOrder());
   $("derive-btn").disabled = !!why;
   $("derive-btn").title = why || ($("derive-keep").checked ? "new points that follow the selected ones"

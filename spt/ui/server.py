@@ -200,7 +200,8 @@ class UIServer:
                     "frame_error": frame_error, "current": p.current, "capturing": capturing,
                     "auto_capture": auto, "reference": reference,
                     "undo": p.undo_label(), "redo": p.redo_label(),
-                    "groups": p.group_info(rows), "points": rows}
+                    "groups": p.group_info(rows), "points": rows,
+                    "touch": self.hub.job.touch_state() if capturing and hasattr(self.hub.job, "touch_state") else None}
 
     def reference_state(self, p, capturing: bool) -> dict | None:
         """The project's reference pieces: live from a running Digitize, else its map file."""
@@ -670,6 +671,14 @@ class UIServer:
                                   or not all(isinstance(n, str) for n in names)):
                 raise ApiError(400, "names: the points (select them first)")
             lines = job.grab(op, names, bool(body.get("rotate", True)), bool(body.get("translate", True)))
+            for ln in lines:
+                hub.log(f"digitize: {ln}")
+            return {"lines": lines}
+        if what == "touch":  # a derive tool fed by touches with the wand (Digitize)
+            job = hub.job
+            if job is None or not hasattr(job, "touch_tool") or getattr(job, "project", None) is not p:
+                raise ApiError(400, "start Digitize: the tool is fed by touching the spots with the wand")
+            lines = job.touch_tool(str(body.get("op") or ""), body.get("kind") if isinstance(body.get("kind"), str) else None)
             for ln in lines:
                 hub.log(f"digitize: {ln}")
             return {"lines": lines}

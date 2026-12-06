@@ -158,6 +158,17 @@
         <button id="derive-btn" disabled>Derive from selected</button>
       </div>
       <label class="derive-keep" title="untick: the points used leave the list and the new point stays where it is made (their positions are kept inside it)"><input type="checkbox" id="derive-keep" checked> keep the points used (the new point follows them)</label>
+      <div class="buttons touch-row">
+        <button id="derive-touch" disabled>Touch with the wand…</button>
+      </div>
+      <div id="touch-panel" class="touch-panel" hidden>
+        <div id="touch-text"></div>
+        <div class="buttons">
+          <button id="touch-make" disabled title="make the derived point; the touches leave the list">Make point</button>
+          <button id="touch-undo" disabled title="drop the last touch">Undo touch</button>
+          <button id="touch-cancel" title="stop; the touches leave the list">Cancel</button>
+        </div>
+      </div>
       <div id="move-panel" hidden>
         <div class="mv-title"><b id="move-what"></b><button id="move-close" class="row-x" aria-label="close">&#10005;</button></div>
         <div class="mv-modes" role="radiogroup" aria-label="how to move">

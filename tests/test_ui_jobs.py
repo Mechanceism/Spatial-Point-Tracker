@@ -1070,3 +1070,44 @@ def test_points_move_with_the_wand_turned_moved_or_both(out):
     assert "c" in job.state()["numbers"]["moving with the wand"]
     job.grab("cancel")
     assert job.grabbed is None and project.table()[2]["xyz"] == [0, 50, 0]
+
+
+def test_derive_tool_fed_by_touches_keeps_only_its_point(out):
+    from spt.project import Project
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    project = Project.create("touch", out / "projects")
+    project.import_csv("name\nlisted\n")
+    hub.project = project
+    job = DigitizeJob({"auto_capture": "off", "probe": str(probe_file), "frames": 15})
+    job.start(hub)
+    targets = list(SCENE.target_points().values())[:3]
+    with pytest.raises(ValueError, match="no derive tool"):
+        job.touch_tool("make")
+    with pytest.raises(ValueError, match="touch for"):
+        job.touch_tool("start", "projection")
+    job.touch_tool("start", "circle")
+    assert job.touch_state() == {"kind": "circle", "names": [], "text": "0 touches (3 or more)", "ready": False}
+    for i, target in enumerate(targets + targets[:1]):
+        for n in range(3):
+            job.process(hub.sources["cam"], 10 * i + n, photo_touching(target))
+        job.action("add")
+    assert job.touch_state()["names"] == ["circle touch 1", "circle touch 2", "circle touch 3", "circle touch 4"]
+    job.message_until = 0  # past the "captured ..." message
+    assert job.state()["hint"].startswith("circle: 4 touches (3 or more)")
+    job.touch_tool("undo")  # the fourth: one too many
+    assert job.touch_state()["ready"] and "circle touch 4" not in {q.name for q in project.points}
+    made = job.touch_tool("make")
+    assert made[0].startswith("circle 1: circle of circle touch 1") and job.touch_state() is None
+    assert [q.name for q in project.points] == ["listed", "circle 1"]  # the touches are gone
+    c = project.point("circle 1")
+    assert c.derived["at"] and len(c.derived["used"]) == 3 and project.current == "listed"
+    # Cancel drops the touches.
+    job.touch_tool("start", "midpoint")
+    for n in range(3):
+        job.process(hub.sources["cam"], 100 + n, photo_touching(targets[0]))
+    job.action("add")
+    job.touch_tool("cancel")
+    assert [q.name for q in project.points] == ["listed", "circle 1"] and job.touch_state() is None

@@ -691,6 +691,8 @@ class DigitizeJob(Job):
         self.moved_text = ""
         # Points moved with the wand: {"names", "rotate", "translate", "R0", "tip0", "centre"} while grabbed.
         self.grabbed: dict | None = None
+        # A derive tool fed by touches (touch_tool): {"kind", "names" (the touch points), "current"}.
+        self.touch: dict | None = None
         self.small = None  # the latest picture, small (to check the camera stayed put)
         self.wait_since = None  # (small picture, board pose) when the first waiting point was taken
         self.base = f"camera: {self.src.label}" if self.camera_frame else "reference"
@@ -886,7 +888,11 @@ class DigitizeJob(Job):
         p = self.project
         if p is None:
             return
-        if p.current is None:
+        if self.touch is not None:  # a touch for the derive tool: a point of its own
+            name = p._free(f"{self.touch['kind']} touch")
+            p.select(p.add_point(name).name)
+            self.touch["names"].append(name)
+        elif p.current is None:
             p.select(p.add_point().name)
         point.label = p.current
         p.record(p.current, Capture([round(float(v), 4) for v in point.xyz], round(point.spread, 4),
@@ -931,6 +937,9 @@ class DigitizeJob(Job):
             if p is not None and waiting and time.perf_counter() >= self.message_until:
                 hint = (f"touch {p.current} and hold still" if p.current
                         else f"touch a new point and hold still (it becomes {p.new_name()})")
+            if self.touch is not None and time.perf_counter() >= self.message_until:
+                hint = f"{self.touch['kind']}: " + self.touch_text() + (
+                    " - touch the next spot and hold still" if self.session.auto_capture else " - touch the next spot, Add point")
             tip_line, points_line = digitize.status_lines(self.session, step)
             numbers = {"tip": tip_line.removeprefix("tip").strip(" :"), "points": points_line.removeprefix("points ")}
             if step.sample is not None and self.ref_s is not None and self.probe_s is not None:
@@ -1066,6 +1075,72 @@ class DigitizeJob(Job):
             self._say(text, 4.0)
         return [text]
 
+    # -- a derive tool fed by touches -------------------------------------------------------
+    def touch_text(self) -> str:
+        from ..project import DERIVE_TOOLS
+
+        t = self.touch
+        need = DERIVE_TOOLS[t["kind"]]
+        n = len(t["names"])
+        return (f"{n} of 4 touches (two per line)" if t["kind"] == "intersection"
+                else f"{n} touch{'es' if n != 1 else ''} ({need} or more)")
+
+    def touch_state(self) -> dict | None:
+        """For the page: the tool being fed by touches, its touches, and whether it can
+        make its point."""
+        from ..project import DERIVE_TOOLS
+
+        with self.lock:
+            t = self.touch
+            if t is None:
+                return None
+            n, need = len(t["names"]), DERIVE_TOOLS[t["kind"]]
+            return {"kind": t["kind"], "names": list(t["names"]), "text": self.touch_text(),
+                    "ready": n == 4 if t["kind"] == "intersection" else n >= need}
+
+    def touch_tool(self, op: str, kind: str | None = None) -> list[str]:
+        """Derive a point from touches that aren't kept: "start" (kind), then each capture
+        (auto-capture or Add point) is a touch, "undo" drops the last, "make" makes the
+        derived point (the touches leave the list), "cancel" drops them all."""
+        from ..project import DERIVE_TOOLS
+
+        p = self.project
+        if p is None:
+            raise ValueError("open a project first")
+        with self.lock:
+            if op == "start":
+                if kind not in DERIVE_TOOLS or kind == "projection":
+                    raise ValueError("touch for: " + ", ".join(k for k in DERIVE_TOOLS if k != "projection"))
+                if self.touch is not None:
+                    raise ValueError(f"touching for a {self.touch['kind']} already: make it or cancel")
+                if self.camera_frame:
+                    raise ValueError("touches need the reference board: Digitize measures from the camera now")
+                self.touch = {"kind": kind, "names": [], "current": p.current}
+                p.select(None)
+                return [f"touching for a {kind}: touch the spots one by one"]
+            t = self.touch
+            if t is None:
+                raise ValueError("no derive tool is being touched for")
+            if op == "undo":
+                if not t["names"]:
+                    raise ValueError("no touch to drop")
+                name = t["names"].pop()
+                p.remove_point(name)
+                return [f"dropped {name}"]
+            if op == "cancel":
+                if t["names"]:
+                    p.remove_points(list(t["names"]))
+                self.touch = None
+                p.select(t["current"] if t["current"] in {q.name for q in p.points} else None)
+                return [f"{t['kind']} cancelled"]
+            if op == "make":
+                made = p.derive(t["kind"], list(t["names"]), keep=False)
+                self.touch = None
+                p.select(t["current"] if t["current"] in {q.name for q in p.points} else None)
+                rows = {r["name"]: r for r in p.table()}
+                return [f"{n}: {rows[n]['confidence']['detail']}" for n in made]
+        raise ValueError("touch: start, undo, make or cancel")
+
     def add_here(self) -> list[str]:
         """Add a new point where the wand's tip is now (no holding still needed). In a
         flicker it waits for the board / wand to be seen again (the gap's frames are then
@@ -1077,6 +1152,8 @@ class DigitizeJob(Job):
             step = self.step
             if (step.sample is None and step.reason == "reference board not found" and not self.camera_frame
                     and self.project is not None and self.session.last_probe is not None):
+                if self.touch is not None:
+                    raise ValueError("touches for a derive tool need the reference board in view")
                 return self._add_waiting()
             if step.sample is None:
                 raise ValueError(digitize.MISSING.get(step.reason, step.reason or "the wand isn't in view"))
@@ -1085,7 +1162,8 @@ class DigitizeJob(Job):
                 raise ValueError("the wand isn't in view")
             p = self.project
             if p is not None:
-                p.select(p.add_point().name)  # always a new point
+                if self.touch is None:
+                    p.select(p.add_point().name)  # always a new point (a touch makes its own)
                 try:
                     self._to_project(point)
                 except ValueError:

@@ -289,3 +289,5 @@ button.fold:hover { color: var(--text); }
 #points td.name-cell input.tan { width: 42px; padding: 0 2px; font-size: 11px; margin-left: 6px; vertical-align: middle; }
 
 .derive-keep { display: block; font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
+.touch-panel { border: 1px solid var(--accent); border-radius: 4px; padding: 6px; margin: 4px 0 8px; }
+.touch-panel #touch-text { font-size: 13px; margin-bottom: 4px; }

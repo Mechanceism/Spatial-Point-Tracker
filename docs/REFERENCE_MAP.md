@@ -59,6 +59,36 @@ in the reference board's frame, how far the adjustment moved it from where it wa
 linked, and its fit. A fit above 1.5 px is flagged: that piece is probably not flat, or
 moved while mapping.
 
+## Adding a piece while digitizing
+
+Realised mid-project that the camera won't see everything? Stick another printed piece
+where the camera **and the current reference** both see it, and keep going: with
+Digitize's **new reference pieces: learn** (default on; the *Learn new pieces* button
+switches it while running), a printed piece seen together with the reference joins it.
+
+1. Place the piece (flat, fixed to the object) so it is in view together with the
+   reference (the board, or mapped pieces).
+2. Keep the camera still for a moment (about half a second). The numbers list it under
+   "new pieces seen" until it joins; then a beep and "learned ...", and it is listed in
+   "reference pieces". A board joins from one camera position. A small marker seen
+   head-on can have two tilts that fit; it waits for a view that tells them apart: move
+   the camera a little and hold still again.
+3. Now move the camera: the new piece carries the reference wherever the old one is out
+   of view. Points already measured keep their coordinates (the origin is still the
+   reference board).
+
+The grown reference is saved as a reference map at once (the map you started from, or
+a new one, `<project> <time>.refmap.json`), and the captures from then on name it. At
+Finish it is measured properly (the bundle adjustment of the views kept) and the report
+is in the summary. A piece learned from a single camera position is less accurate than
+one mapped from several angles, mostly in depth; for the best accuracy, map from a few
+angles (Map reference, *add to* that map).
+
+**With the board screen** as the reference, only loose markers are learned (the
+screen's boards have the printed boards' IDs). The map is marked as rooted on the
+screen's board for that layout, and Digitize uses it again whenever that layout is
+showing; *automatic* never uses it for the printed board.
+
 ## Measuring with it
 
 Digitize's **reference board** setting lists the saved maps ("reference map: <name>").

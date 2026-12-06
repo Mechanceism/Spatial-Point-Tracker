@@ -114,7 +114,9 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
   - [x] Multi-board reference maps (docs/REFERENCE_MAP.md, 2026-12-05): printed boards +
         loose markers linked by agreeing views into the reference board's frame, bundle
         adjusted; Map reference job; Digitize / Preview measure from any mapped pieces
-  - [ ] Map reference on the real printed pieces (not tried on hardware yet)
+  - [x] Learn pieces while digitizing (user asked 2026-12-05): a printed piece seen with the
+        reference joins it; saved as a map, adjusted at Finish; board screen: markers only
+  - [ ] Map reference / learning on the real printed pieces (not tried on hardware yet)
   - [ ] Re-solve a map without losing points already measured from it
 - [x] Poses from any visible markers of a marker map (`markermap.locate`)
 - [x] pivot / digitize using a probe marker map instead of the phone-screen board

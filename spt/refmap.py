@@ -42,6 +42,13 @@ REFERENCE_MAP_COLOR = (255, 120, 0)  # BGR blue: mapped pieces (the reference bo
 UNMAPPED_COLOR = (0, 160, 255)  # BGR orange: seen, not in the map yet
 
 
+def root_map(square_mm: float, name: str = "reference") -> MarkerMap:
+    """A map of just the reference board (its square size as measured / shown)."""
+    m = MarkerMap(name, extras={"kind": "reference", "root": ROOT})
+    m.add_board(REFERENCE.scaled(square_mm))
+    return m
+
+
 def map_path(name: str) -> Path:
     return Path(paths.REFERENCE_MAPS) / f"{name}{SUFFIX}"
 
@@ -49,6 +56,26 @@ def map_path(name: str) -> Path:
 def list_maps() -> list[Path]:
     """The saved reference maps, oldest first."""
     return sorted(Path(paths.REFERENCE_MAPS).glob(f"*{SUFFIX}"), key=lambda p: p.stat().st_mtime)
+
+
+def _extras(p: Path) -> dict:
+    try:
+        return json.loads(p.read_text()).get("extras", {})
+    except (OSError, ValueError):
+        return {}
+
+
+def printed_maps() -> list[Path]:
+    """Reference maps rooted on the printed reference board, oldest first."""
+    return [p for p in list_maps() if _extras(p).get("root_source") != "board screen"]
+
+
+def screen_maps(layout: str, square_mm: float) -> list[Path]:
+    """Maps grown from the board screen's reference board in this layout (and square
+    size), oldest first."""
+    return [p for p in list_maps() if _extras(p).get("root_source") == "board screen"
+            and _extras(p).get("root_layout") == layout
+            and abs(float(_extras(p).get("root_square_mm", 0.0)) - square_mm) < 0.01]
 
 
 def loose_sizes() -> dict[int, float]:
@@ -130,8 +157,12 @@ def piece_poses(e: Element, idx: np.ndarray, px: np.ndarray, calib) -> list[Pose
         except cv2.error:
             return []
         errs = np.ravel(errs) if errs is not None else [0.0] * len(rvecs)
-        return [Pose(cv2.Rodrigues(r)[0], np.asarray(t, float).reshape(3), float(err), 4)
-                for r, t, err in zip(rvecs, tvecs, errs)]
+        poses = [Pose(cv2.Rodrigues(r)[0], np.asarray(t, float).reshape(3), float(err), 4)
+                 for r, t, err in zip(rvecs, tvecs, errs)]
+        best = min(p.rms_px for p in poses) if poses else 0.0
+        # The other solution counts only while it fits about as well (seen head-on it can
+        # flip); clearly worse, it is the mirror image and is dropped.
+        return [p for p in poses if p.rms_px <= max(3 * best, best + 0.5)]
     if len(obj) < MIN_BOARD_CORNERS:
         return []
     ok, rvec, tvec = cv2.solvePnP(obj, img, K, dist, flags=cv2.SOLVEPNP_IPPE)
@@ -162,8 +193,12 @@ class RefMapSession:
     min_agree: int = 2  # views that must agree before a piece joins the map
     max_link_px: float = 2.0  # a view places the camera only if the map fits this well
 
+    exclude: set[str] = field(default_factory=set)  # pieces never to map (e.g. the board screen's boards)
+
     def __post_init__(self):
         self.catalog = catalog(self.sizes)
+        for k in self.exclude - {ROOT}:
+            self.catalog.elements.pop(k, None)
         if self.start is not None:
             self.map = self.start.copy()
         else:
@@ -261,18 +296,30 @@ class RefMapSession:
         e = self.catalog.elements[key]
         tol = self.agree_mm if e.kind == "board" else max(self.agree_mm, 0.2 * e.size)
         pts = [e.local @ p.R.T + p.t for _, p in cands]
-        best: dict[int, tuple[float, Pose]] = {}
-        for i in range(len(cands)):
-            support: dict[int, tuple[float, Pose]] = {}
+        rms = lambda a, b: float(np.sqrt(np.mean(np.sum((a - b) ** 2, axis=1))))  # noqa: E731
+
+        def support(i: int) -> dict[int, tuple[float, Pose]]:
+            """The views (closest candidate each) agreeing with candidate i."""
+            out: dict[int, tuple[float, Pose]] = {}
             for (v, p), q in zip(cands, pts):
-                d = float(np.sqrt(np.mean(np.sum((q - pts[i]) ** 2, axis=1))))
-                if d <= tol and (v not in support or d < support[v][0]):
-                    support[v] = (d, p)
-            if len(support) > len(best):
-                best = support
-        if len(best) < self.min_agree:
+                d = rms(q, pts[i])
+                if d <= tol and (v not in out or d < out[v][0]):
+                    out[v] = (d, p)
+            return out
+
+        sup = [support(i) for i in range(len(cands))]
+        i_best = max(range(len(cands)), key=lambda i: len(sup[i]), default=None)
+        if i_best is None or len(sup[i_best]) < self.min_agree:
             return None
-        return mean_pose([p for _, p in best.values()])
+        best = sup[i_best]
+        chosen = mean_pose([p for _, p in best.values()])
+        # A tie with another place (a small marker's two solutions, seen only from one
+        # side): wait for a view that tells them apart.
+        c_pts = e.local @ chosen.R.T + chosen.t
+        rival = max((len(sup[i]) for i in range(len(cands)) if rms(pts[i], c_pts) > tol), default=0)
+        if rival >= len(best):
+            return None
+        return chosen
 
     def coverage(self) -> tuple[list[str], list[str]]:
         """Mapped pieces with fewer views than wanted, and pieces seen but not mapped."""

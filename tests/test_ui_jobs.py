@@ -114,7 +114,7 @@ def test_digitize_job_captures_saves_as_it_goes_and_undoes(out):
     for n in range(8):
         job.process(src, n, img)
     st = job.state()
-    assert name in st["numbers"] and [a["name"] for a in st["actions"]] == ["add", "auto", "undo"]
+    assert name in st["numbers"] and [a["name"] for a in st["actions"]] == ["add", "auto", "undo", "learn"]
     assert any(line.startswith("captured") for line in hub.lines)
     rows = job.points_csv.read_text().splitlines()
     assert len(rows) == 2  # header + the point, written as it was captured
@@ -661,7 +661,7 @@ def test_a_point_without_the_board_waits_and_joins_when_it_is_back(out):
     for n in range(4, 10):  # the board is covered; the camera stays put
         job.process(hub.sources["cam"], n, without)
     st = job.state()
-    assert [a["name"] for a in st["actions"]] == ["add", "auto", "undo"]
+    assert [a["name"] for a in st["actions"]] == ["add", "auto", "undo", "learn"]
     assert "saved in camera coordinates" in job.action("add")[0]
     st = job.state()
     assert st["numbers"]["waiting for the board"] == "P2" and "don't move the camera" in st["hint"]
@@ -795,3 +795,83 @@ def test_preview_places_points_with_the_reference_map_they_were_measured_with(ou
     pose = job._reference_pose(hub.sources["cam"], boards, {})
     # A small board alone, 240 mm from the origin: a few mm, mostly in depth (more pieces in view do better).
     assert pose is not None and np.linalg.norm(pose.t - ref.t) < 4.0
+
+
+def test_digitize_learns_a_board_placed_while_measuring_and_measures_from_it(out):
+    from synth import look_at, render
+
+    from spt.boards import REFERENCE, TARGET
+    from spt.pose import Pose
+    from spt.project import Project
+    from test_digitize import TIP
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    project = Project.create("grow", out / "projects")
+    hub.project = project
+    job = DigitizeJob({"probe": str(probe_file), "scene": "printed", "frames": 5})
+    job.clock = _ticking(0.04)
+    job.start(hub)
+    assert job.learner is not None
+    R, t = look_at(np.array([230.0, 120.0, 0.0]), 10, -10, 650)
+    ref = Pose(R, t)
+    tgt = ref.compose(Pose(np.eye(3), np.array([240.0, 0.0, 0.0])))  # placed beside the reference board
+    target_xyz = np.array([150.0, 110.0, 0.0])
+    probe = ref.compose(Pose(np.eye(3), target_xyz - TIP))
+    wand = calibrated_probe().board
+    both = render([(REFERENCE, ref.R, ref.t), (TARGET, tgt.R, tgt.t), (wand, probe.R, probe.t)], px_per_mm=10)
+    cam = hub.sources["cam"]
+    n = 0
+    for _ in range(12):  # the camera still, both boards in view
+        job.process(cam, n, both)
+        n += 1
+    assert job.learned == ["b:target"] and "target board" in job.state()["numbers"]["reference pieces"]
+    maps = list((out / "reference_maps").glob("*.refmap.json"))
+    assert len(maps) == 1 and maps[0].name.startswith("grow ")
+    # The reference board covered: the target board carries the reference now.
+    only_target = render([(TARGET, tgt.R, tgt.t), (wand, probe.R, probe.t)], px_per_mm=10)
+    for _ in range(6):
+        job.process(cam, n, only_target)
+        n += 1
+    assert "captured" in job.action("add")[0]
+    cap = project.point("P1").capture
+    assert np.linalg.norm(np.array(cap.xyz) - target_xyz) < 1.5 and cap.ref_map == maps[0].name
+    lines = job.finish(True)
+    assert any(ln.startswith("Reference map") for ln in lines)  # bundle-adjusted at Finish
+
+
+def test_digitize_learning_with_the_board_screen_takes_loose_markers_only(out):
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    scene = out / "scenes" / "scene_touch.json"
+    SCENE.save(scene)
+    job = DigitizeJob({"probe": str(probe_file), "scene": str(scene)})
+    job.start(hub)
+    assert job.learner is not None and "b:target" not in job.learner.catalog.elements
+    assert "m136" in job.learner.catalog.elements
+    off = DigitizeJob({"probe": str(probe_file), "scene": str(scene), "learn": "off"})
+    off.start(hub)
+    assert off.learner is None and "learn" not in [a["name"] for a in off.state()["actions"]]
+
+
+def test_markers_learned_on_the_board_screen_are_used_again_with_that_layout(out):
+    from spt import refmap
+
+    probe_file = out / "probes" / "s23.probe.json"
+    calibrated_probe().save(probe_file)
+    hub = FakeHub([source("cam", CameraCalibration(SIZE, K.copy(), np.zeros(5)))])
+    scene = out / "scenes" / "scene_touch.json"
+    SCENE.save(scene)
+    square = SCENE.board("reference").spec.square_mm
+    m = refmap.root_map(square, "Test 1")
+    m.add_marker(136, 25.0, R=np.diag([1.0, -1.0, -1.0]), t=np.array([300.0, 40.0, 0.0]))
+    m.extras.update({"root_source": "board screen", "root_layout": "touch", "root_square_mm": round(square, 4)})
+    (out / "reference_maps").mkdir()
+    path = out / "reference_maps" / "Test 1 20261205_210000.refmap.json"
+    m.save(path)
+    job = DigitizeJob({"probe": str(probe_file), "scene": str(scene)})
+    job.start(hub)
+    assert job.map_file == path and "m136" in job.session.ref_map.elements and job.ref_map_name == path.name
+    assert refmap.printed_maps() == []  # automatic without the screen never takes it for the printed board

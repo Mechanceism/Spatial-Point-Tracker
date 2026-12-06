@@ -102,6 +102,7 @@ class DigitizeSession:
     # was seen is filled in with the board's pose interpolated between before and after
     # (if the board moved less than gap_mm / gap_deg across the gap).
     ref_map: MarkerMap | None = None  # a reference map (printed boards + loose markers): measured from it
+    ref_pieces: MarkerMap | None = None  # the pieces to look for (default the map's): more, to learn new ones
     max_gap_s: float = 0.5
     gap_mm: float = 5.0
     gap_deg: float = 2.0
@@ -113,7 +114,8 @@ class DigitizeSession:
             raise ValueError("the probe tip is not calibrated (run pivot first)")
         self.tip_offset = np.asarray(self.probe.tip.offset, dtype=np.float64)
         self.ref_detector = BoardDetector(self.reference)
-        self.ref_observer = RefObserver(self.ref_map) if self.ref_map is not None else None
+        self.ref_observer = (RefObserver(self.ref_pieces or self.ref_map) if self.ref_map is not None else None)
+        self.last_obs: dict | None = None  # the pieces seen in the last frame (reference map mode)
         self.tracker = ProbeTracker(self.probe)
         tip = self.probe.tip
         # Where the tip (ball centre) should be when it touches each target.
@@ -134,6 +136,7 @@ class DigitizeSession:
         if self.ref_observer is not None and not self.camera_frame:
             markers = self.ref_observer.markers.detect(gray)  # once, for the map and the wand
             obs, ref_det = self.ref_observer.observe(gray, markers)
+            self.last_obs = obs
             probe_det = self.tracker.detect(gray, markers)
             ref = locate_map(self.ref_map, obs, self.calib)
         else:

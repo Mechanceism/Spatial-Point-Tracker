@@ -129,3 +129,4 @@ svg.eye { width: 16px; height: 16px; display: block; }
 #view-menu .view-panel label { display: grid; grid-template-columns: 1fr 1.1fr; align-items: center; gap: 6px; }
 #view-menu .view-panel input[type=number], #view-menu .view-panel select { width: 100%; }
 #view-menu .view-panel input[type=checkbox] { justify-self: start; }
+#view-menu .view-panel input:disabled { opacity: 0.4; }

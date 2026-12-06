@@ -37,6 +37,7 @@ from ..probe import REFERENCE_COLOR, WAND_COLOR, draw_detection, load_probe
 
 
 GROUPS = ("Camera calibration", "Wand calibration", "Reference map", "General use")
+ROOT_KEY = refmap.ROOT
 SMOOTH_FRAMES = 8  # frames the overlay's poses are averaged over (display only)
 
 
@@ -539,6 +540,7 @@ class DigitizeJob(Job):
     actions = [{"name": "add", "label": "Add point here"}, {"name": "undo", "label": "Undo last point"}]
     clock = staticmethod(time.perf_counter)  # frame times (tests replace it)
     ref_map_name: str | None = None  # the reference map measured from (file name), if one
+    learner_on = True  # learning new reference pieces (the Learn button)
 
     @classmethod
     def fields(cls) -> list[dict]:
@@ -557,6 +559,9 @@ class DigitizeJob(Job):
             {"name": "measure_from", "label": "measure from", "type": "select", "default": "reference",
              "choices": [["reference", "the reference board (recommended)"],
                          ["camera", "the camera: no board, the camera must not move"]]},
+            {"name": "learn", "label": "new reference pieces", "type": "select", "default": "on",
+             "choices": [["on", "learn: a printed piece seen with the reference joins it"],
+                         ["off", "ignore"]]},
             {"name": "auto_capture", "label": "auto-capture", "type": "select", "default": "off",
              "choices": [["off", "off: only Add point records"], ["on", "on: holding still records a point"]]},
             {"name": "smooth", "label": "view smoothing (frames)", "type": "number", "default": SMOOTH_FRAMES,
@@ -580,14 +585,16 @@ class DigitizeJob(Job):
         if scene_file == "" and not self.camera_frame and board_scene(hub, ""):
             scene_file = board_scene(hub, "")
             hub.log(f"digitize: the board screen shows '{shown['layout']}': using its reference board")
-        elif scene_file == "" and not self.camera_frame and refmap.list_maps():
-            scene_file = str(refmap.list_maps()[-1])  # automatic, no board screen: the newest reference map
+        elif scene_file == "" and not self.camera_frame and refmap.printed_maps():
+            scene_file = str(refmap.printed_maps()[-1])  # automatic, no board screen: the newest printed map
             hub.log(f"digitize: automatic: the newest reference map, {Path(scene_file).name}")
         elif scene_file == "printed" and shown and not self.camera_frame:
             hub.log(f"digitize: the board screen is showing '{shown['layout']}', but the printed board's size "
                     "is used: if the board in view is the screen's, pick 'automatic'")
         ref_map = None
+        self.map_file = None
         if scene_file.endswith(refmap.SUFFIX) and not self.camera_frame:
+            self.map_file = Path(scene_file)
             ref_map = MarkerMap.load(scene_file)
             if ref_map.extras.get("kind") != "reference":
                 raise ValueError(f"{Path(scene_file).name} is not a reference map")
@@ -595,10 +602,11 @@ class DigitizeJob(Job):
             hub.log(f"digitize: reference map {ref_map.name}: "
                     + ", ".join(refmap.piece_name(k) for k in sorted(ref_map.elements))
                     + "; points are measured from whichever of them are in view (one board, or two markers)")
-            if shown:
+            if shown and ref_map.extras.get("root_source") != "board screen":
                 hub.log("digitize: WARNING the board screen is showing: its reference board has the same markers "
                         "as the printed one - hide it while using the printed pieces")
             scene_file = ""
+        on_screen = scene_file not in ("", "printed")  # the board screen's reference board
         if scene_file not in ("", "printed"):
             scene = Scene.load(scene_file)
             ref_b = scene.board("reference")
@@ -606,9 +614,36 @@ class DigitizeJob(Job):
                 raise ValueError("the scene has no reference board")
             ref_square = ref_square or ref_b.spec.square_mm
             targets = scene.target_points()
+            # Loose markers learned on an earlier run with this layout: measure from them too.
+            layout = Path(scene_file).stem.removeprefix("scene_")
+            for mp in refmap.screen_maps(layout, ref_square)[::-1][:1]:
+                ref_map, self.map_file = MarkerMap.load(mp), mp
+                self.ref_map_name = mp.name
+                hub.log(f"digitize: reference map {mp.name} (the board screen's {layout} board + "
+                        f"{len(ref_map.elements) - 1} learned pieces)")
+        # Learning new pieces: printed pieces seen with the reference join it as Digitize
+        # runs (a reference map grows; the frame stays the reference board's). With the
+        # board screen, only loose markers: its boards have the printed boards' IDs.
+        self.learner = None
+        self.learned: list[str] = []
+        self.root_extras = ({"root_source": "board screen", "root_layout": Path(scene_file).stem.removeprefix("scene_"),
+                             "root_square_mm": round(float(ref_square), 4)} if on_screen else
+                            {"root_source": "printed"})
+        if o.get("learn", "on") == "on" and not self.camera_frame:
+            start_map = ref_map or refmap.root_map(ref_square or REFERENCE.square_mm,
+                                                   f"{hub.project.name if getattr(hub, 'project', None) else 'digitize'}")
+            self.learner = refmap.RefMapSession(self.src.calib, start_map,
+                                                exclude={k for k in ("b:target",) if on_screen})
+            ref_map = self.learner.map
+            hub.log("digitize: learning new reference pieces: a printed piece seen with the reference, the camera "
+                    "still, joins it" + (" (loose markers only: the board screen shows the boards)" if on_screen else ""))
+        pieces = None
+        if self.learner is not None:
+            pieces = MarkerMap("pieces", {**self.learner.catalog.elements, **ref_map.elements})
         self.session = digitize.DigitizeSession(self.src.calib, REFERENCE.scaled(ref_square), probe, targets,
                                                 frames_per_point=_num(o, "frames", int),
                                                 camera_frame=self.camera_frame, ref_map=ref_map,
+                                                ref_pieces=pieces,
                                                 auto_capture=o.get("auto_capture") == "on")
         n = _num(o, "smooth", int) if o.get("smooth") not in (None, "") else SMOOTH_FRAMES
         hold = self.session.max_gap_s  # missed for a moment: shown where it was last seen
@@ -661,6 +696,8 @@ class DigitizeJob(Job):
             self.probe_s = self.smooth_probe.update(self.session.last_probe, now)
             if self.ref_s is not None:
                 self.board_seen = self.ref_s
+            if self.learner is not None and self.learner_on:
+                self._learn()
             if isinstance(data, np.ndarray) and data.ndim == 2:
                 h, w = data.shape
                 self.small = cv2.resize(data, (CHECK_WIDTH, round(CHECK_WIDTH * h / w)),
@@ -678,6 +715,37 @@ class DigitizeJob(Job):
                 self.hub.log(text)
                 self.hub.beep(1400, 70)
                 digitize.save_points(self.session, self.points_csv, self.frames_csv)  # saved as you go
+
+    def _learn(self) -> None:
+        """Feed the pieces in view to the learner; save the grown map when one joins."""
+        shown = getattr(self.hub, "screen_state", lambda: None)()
+        if shown and not self.learner.exclude:  # a board screen shown now: its boards would be taken as printed
+            return
+        step = self.learner.update(self.session.last_obs or {})
+        if not step.added:
+            return
+        self.learned += step.added
+        path = self._save_map()
+        text = ("learned " + ", ".join(refmap.piece_name(k) for k in step.added)
+                + f": it now carries the reference too (saved to {path.name})")
+        self._say(text, 5.0)
+        self.hub.log(f"digitize: {text}")
+        self.hub.beep(1600, 90)
+
+    def _save_map(self) -> Path:
+        """Save the reference (grown) as a reference map; captures from now on name it."""
+        m = self.learner.map
+        m.extras.update({"kind": "reference", "root": ROOT_KEY, "camera": self.src.label})
+        for k, v in self.root_extras.items():
+            m.extras.setdefault(k, v)
+        if self.map_file is None:
+            stamp = time.strftime("%Y%m%d_%H%M%S")
+            self.map_file = refmap.map_path(f"{m.name} {stamp}")
+            m.name = self.map_file.name.removesuffix(refmap.SUFFIX)
+        self.map_file.parent.mkdir(parents=True, exist_ok=True)
+        m.save(self.map_file)
+        self.ref_map_name = self.map_file.name
+        return self.map_file
 
     def _to_project(self, point) -> None:
         """Name the capture after the project's current point and record it there; with
@@ -730,6 +798,15 @@ class DigitizeJob(Job):
                 numbers["measured from"] = "the camera (keep it still)"
             if self.session.filled_frames:
                 numbers["frames kept across flickers"] = str(self.session.filled_frames)
+            if self.learner is not None:
+                mapped = sorted(self.learner.map.elements)
+                numbers["reference pieces"] = ", ".join(refmap.piece_name(k) for k in mapped)
+                _, unlinked = self.learner.coverage()
+                if unlinked and self.learner_on:
+                    numbers["new pieces seen"] = ", ".join(refmap.piece_name(k) for k in unlinked)
+                    if time.perf_counter() >= self.message_until and step.sample is not None:
+                        hint = (f"new piece {refmap.piece_name(unlinked[0])}: keep the camera still a moment with it "
+                                "and the reference in view (a small marker may need a second camera angle)")
             probe = self.session.last_probe
             if step.sample is None and probe is not None:
                 # The wand is seen but there is no board: its tip in the camera's frame.
@@ -757,6 +834,9 @@ class DigitizeJob(Job):
         auto = self.session.auto_capture
         actions = [self.actions[0], {"name": "auto", "label": f"Auto-capture: {'on' if auto else 'off'}",
                                      "pressed": auto}, self.actions[1]]
+        if self.learner is not None:
+            actions.append({"name": "learn", "label": f"Learn new pieces: {'on' if self.learner_on else 'off'}",
+                            "pressed": self.learner_on})
         n_wait = len(self.project.waiting_points()) if self.project is not None else 0
         if n_wait:
             actions += [{"name": "join", "label": f"Camera didn't move: join {n_wait}",
@@ -863,6 +943,12 @@ class DigitizeJob(Job):
                 self._say(text, 4.0)
             self.hub.log(f"digitize: {text}")
             return [text]
+        if name == "learn":
+            if self.learner is None:
+                raise ValueError("learning new pieces needs the reference board (not 'measure from the camera')")
+            with self.lock:
+                self.learner_on = not self.learner_on
+            return [f"learning new reference pieces {'on' if self.learner_on else 'off'}"]
         if name == "auto":
             with self.lock:
                 self.session.auto_capture = not self.session.auto_capture
@@ -884,7 +970,14 @@ class DigitizeJob(Job):
     def finish(self, save: bool) -> list[str]:
         with self.lock:
             digitize.save_points(self.session, self.points_csv, self.frames_csv)
-            return digitize.summary_lines(self.session, self.points_csv, self.frames_csv)
+            lines = digitize.summary_lines(self.session, self.points_csv, self.frames_csv)
+            if self.learned and self.map_file is not None:
+                # Measure the grown map properly: a bundle adjustment of the views kept.
+                try:
+                    lines += [""] + refmap.build_map(self.learner, self.map_file, self.src.label)
+                except ValueError as e:
+                    lines.append(f"reference map {self.map_file.name} kept as linked (not adjusted: {e})")
+            return lines
 
 
 HOLD_S = 0.5  # a pose missed for up to this long (a flicker) stays on the view where it was

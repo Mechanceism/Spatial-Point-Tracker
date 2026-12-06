@@ -73,7 +73,10 @@ board screen.
   `measure` layout's are 24.48 mm at pitch 0.153, not the printed 30 mm), else the
   newest reference map if there is one ([REFERENCE_MAP.md](REFERENCE_MAP.md): measured
   from whichever mapped pieces are in view), else the printed board; or pick printed, a
-  layout, or a map. The log says the square size (or the map's pieces) used. **The
+  layout, or a map. The log says the square size (or the map's pieces) used. **New
+  reference pieces: learn** (default; *Learn new pieces* button): a printed piece placed
+  while digitizing joins the reference once seen with it, the camera still
+  ([REFERENCE_MAP.md](REFERENCE_MAP.md#adding-a-piece-while-digitizing)). **The
   size must be right**: a wrong size makes every point move as the camera moves. Press
   **Add point here** (also the Project panel's **Add point**) to record a new point
   where the tip is now (the average of the frames since it last moved). Without the

@@ -127,3 +127,13 @@ def test_the_printed_loose_markers_come_from_the_sheet_file(tmp_path, monkeypatc
     m = catalog()
     assert m.elements["m100"].size == 165 and m.elements["m136"].size == 25
     assert {"b:reference", "b:target"} <= set(m.elements)
+
+
+def test_a_marker_seen_only_head_on_waits_for_a_view_that_tells_its_two_solutions_apart():
+    s = RefMapSession(CALIB, sizes=SIZES)
+    true = Pose(FLAT, np.array([100.0, 50.0, 0.0]))
+    mirror = Pose(rot(0, 30, 0) @ FLAT, np.array([100.0, 50.0, 0.0]))  # the flipped tilt
+    cands = [(v, p) for v in range(3) for p in (true, mirror)]
+    assert s._agreed("m136", cands) is None  # a tie: same support for both
+    chosen = s._agreed("m136", cands + [(3, true)])  # one view from another angle settles it
+    assert chosen is not None and np.allclose(chosen.t, true.t) and np.allclose(chosen.R, true.R, atol=1e-6)

@@ -199,7 +199,7 @@ class UIServer:
                     "frame_error": frame_error, "current": p.current, "capturing": capturing,
                     "auto_capture": auto, "reference": reference,
                     "undo": p.undo_label(), "redo": p.redo_label(),
-                    "points": p.table()}
+                    "groups": p.line_info(), "points": p.table()}
 
     def reference_state(self, p, capturing: bool) -> dict | None:
         """The project's reference pieces: live from a running Digitize, else its map file."""
@@ -678,6 +678,17 @@ class UIServer:
             return {"name": name}
         if what == "rename_group":
             p.rename_group(_text_arg(body, "group"), _text_arg(body, "new"))
+            return {}
+        if what == "line":  # a group made a line (direct / spline) or a plain group again
+            kind = body.get("line")
+            p.set_line(_text_arg(body, "group"), str(kind) if kind else None)
+            return {}
+        if what == "tangent":  # a point's tangent size in a spline group
+            try:
+                size = float(body.get("size"))
+            except (TypeError, ValueError):
+                raise ApiError(400, "type a number") from None
+            p.set_tangent(_text_arg(body, "group"), _text_arg(body, "name"), size)
             return {}
         if what == "order":  # the list's order: dragged rows or a group, up / down
             names, groups = body.get("names") or [], body.get("groups") or []

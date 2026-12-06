@@ -139,6 +139,15 @@ A derived point (midpoint, circle centre, sphere centre) is kept in `project.jso
 its points whenever the project is loaded or changed (spt/fits.py), and the CSV export
 writes it like any point.
 
+## Line groups
+
+A group can be a line: `"groups": {"rim": {"line": "spline", "tangents": {"p4": 0.0}}}` in
+`project.json` (a group not listed is a plain group). Its points, in the list's order,
+are joined one by one: **direct** (straight) or **spline** (a cubic Hermite curve through
+every point; each point's tangent is half the chord from the point before it to the one
+after it, times its tangent size: 1 by default, 0 a corner, up to 5; spt/lines.py).
+Points not captured yet are left out of the line. Not in the CSV export yet.
+
 ## Later
 
 OBJ / Fusion 360 exports, moving the reference board during a project (re-registration).

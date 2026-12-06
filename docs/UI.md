@@ -150,6 +150,15 @@ board screen.
   Each moved point gets a new capture (its confidence says it was moved by hand); Undo
   puts them back. Points not captured yet don't move, and the 3-point frame's own points
   can't be moved (that would move the frame).
+- **Lines** are groups whose points are joined one by one, in the list's order: pick
+  **line: direct** (straight from point to point) or **line: spline** (a smooth curve
+  through every point) on the group's row (**group** makes it a plain group again). The
+  line is drawn on the views (orange, under the points) in Preview and Digitize, also
+  while its points are grabbed with the wand; the group's row says its length (mm) and
+  which points it leaves out (not captured yet). In a spline each point has a **tangent
+  size** box beside its name: 1 the usual curve, 0 a sharp corner there, more is rounder
+  and fuller (up to 5). Its points can be measured, typed or derived points (e.g. circle
+  centres), mixed; reorder them (below) to change what joins what. Undoable.
 - **The order of the list** (it is also the order a line joins its points):
   - **drag a point's row** (the selected rows, if it is one of them) onto another row: it
     goes before or after it (upper / lower half; a line shows where) and into that row's

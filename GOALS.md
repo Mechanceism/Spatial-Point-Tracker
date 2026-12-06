@@ -190,6 +190,9 @@ Cameras: [docs/CAMERAS.md](docs/CAMERAS.md). Probes: [docs/PROBE.md](docs/PROBE.
       touching a chosen point's new location with the wand
 - [ ] Exports: CSV (done for points), OBJ (Blender), Fusion 360; explicit axes and units
 - [ ] Body lines: traced chains of points; surfaces are built in CAD, not here
+  - [x] Line groups (user asked, 2026-12-06): a group's points joined in the list's order,
+        direct or a spline with a tangent size per point; drawn on the views (spt/lines.py)
+  - [ ] Lines in the exports (CSV of the sampled curve, OBJ / Fusion 360)
 - [ ] Scan alignment: scale / align imported 3D scans to probed points (similarity
       transform, or scaled ICP from surface touches), with leftover-error report
 - [x] Browser UI talking to the Python service (docs/UI.md: every live tool as a job,

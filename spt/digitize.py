@@ -372,6 +372,7 @@ def status_lines(session: DigitizeSession, step: DigitizeStep) -> list[str]:
 POINT_COLOR = (255, 255, 0)  # BGR cyan: captured points
 CURRENT_COLOR = (0, 220, 255)  # yellow: the point being captured again
 SELECTED_COLOR = (255, 90, 255)  # pink: points selected in the list (Ctrl / Shift click)
+LINE_COLOR = (60, 170, 255)  # orange: line groups, their points joined in order
 TIP_COLOR = (0, 0, 255)  # red: the wand's tip
 
 
@@ -455,6 +456,32 @@ def draw_points(image: np.ndarray, calib: CameraCalibration, ref: Pose,
     return out
 
 
+def draw_lines(image: np.ndarray, calib: CameraCalibration, ref: Pose,
+               lines: list[tuple[str, np.ndarray]], scale: float = 1.0) -> None:
+    """Line groups (group, polyline in the reference frame, mm) drawn where they are in
+    space: orange, with a dark edge; a piece behind the camera is left out."""
+    if not lines:
+        return
+    thick = max(1, int(round(image.shape[1] / 900)))
+    for _, poly in lines:
+        cam = [ref.apply(q) for q in np.asarray(poly, float).reshape(-1, 3)]
+        q = _project_cam(calib, cam)
+        runs, run = [], []
+        for x in q:
+            if x is None:
+                if len(run) > 1:
+                    runs.append(run)
+                run = []
+            else:
+                run.append((round(x[0] * scale), round(x[1] * scale)))
+        if len(run) > 1:
+            runs.append(run)
+        for run in runs:
+            pts = np.array(run, np.int32).reshape(-1, 1, 2)
+            cv2.polylines(image, [pts], False, (0, 0, 0), thick + 2, cv2.LINE_AA)
+            cv2.polylines(image, [pts], False, LINE_COLOR, thick, cv2.LINE_AA)
+
+
 def _label(image: np.ndarray, text: str, at: tuple[int, int], color: tuple, size: float) -> None:
     for c, t in (((0, 0, 0), 3), (color, 1)):  # dark edge, so it reads on any background
         cv2.putText(image, text, at, cv2.FONT_HERSHEY_SIMPLEX, size, c, t, cv2.LINE_AA)
@@ -463,15 +490,16 @@ def _label(image: np.ndarray, text: str, at: tuple[int, int], color: tuple, size
 def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale: float = 1.0,
          points: list[tuple[str, np.ndarray, bool]] | None = None, show_points: bool = True,
          show_tip: bool = True, ref_pose: Pose | None = None, probe_pose: Pose | None = None,
-         style: dict | None = None, selected=()) -> list[tuple[str, float, float, float]]:
+         style: dict | None = None, selected=(), lines=None) -> list[tuple[str, float, float, float]]:
     """Draw on the camera picture (in place; `scale` = picture pixels per camera pixel):
     reference board (blue) and wand (green) markers, targets (magenta crosses, should sit on
     the screen's crosshairs), the overlay - the captured points where they are in space
     (cyan, named; `points` = (name, reference xyz, current), default the session's;
     needs the reference board) and the wand's tip (red crosshair; needs only the wand) -
     and a border by state with the hold-still progress. ``ref_pose`` / ``probe_pose``:
-    steadied poses to place the overlay with (default the latest frame's). Returns where
-    the points were drawn (``draw_points``)."""
+    steadied poses to place the overlay with (default the latest frame's); ``lines``: line
+    groups drawn under the points (``draw_lines``). Returns where the points were drawn
+    (``draw_points``)."""
     calib = session.calib
     h, w = image.shape[:2]
     dot = max(3, w // 320)
@@ -497,6 +525,7 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
     if ref is not None and show_points:
         if points is None:
             points = [(p.name, p.xyz, False) for p in session.points]
+        draw_lines(image, calib, ref, lines, scale)
         drawn = draw_points(image, calib, ref, points, scale, style, selected)
     probe = probe_pose or (step.sample.probe if step.sample is not None else session.last_probe)
     if probe is not None and show_tip:

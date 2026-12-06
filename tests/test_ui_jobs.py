@@ -393,6 +393,16 @@ def test_digitize_overlay_shows_the_points_and_the_tip_with_their_eyes(out):
     assert n > 20 and np.all(view[round(q[1]) - 3: round(q[1]) + 4, round(q[0]) - 3: round(q[0]) + 4]
                              == digitize.POINT_COLOR, axis=2).any()  # drawn where it is in space
     assert colour_count(digitize.TIP_COLOR)[0] > 20  # the wand's tip
+    # A line group joins its points on the view.
+    project.add_point("L2")
+    for axis, v in zip("xyz", project.point("P1").xyz + [40.0, 0.0, 0.0]):
+        project.set_coordinate("L2", axis, float(v))
+    project.set_group(["P1", "L2"], "edge")
+    assert colour_count(digitize.LINE_COLOR)[0] == 0  # a plain group
+    project.set_line("edge", "direct")
+    assert colour_count(digitize.LINE_COLOR)[0] > 20
+    project.remove_point("L2")
+    assert colour_count(digitize.LINE_COLOR)[0] == 0
     project.set_hidden("P1", True)  # its eye
     assert colour_count(digitize.POINT_COLOR)[0] == 0
     project.set_hidden("P1", False)

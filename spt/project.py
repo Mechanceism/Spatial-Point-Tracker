@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import paths
+from . import lines, paths
 
 FORMAT = 1
 UNDO_LIMIT = 200  # edits kept for Undo, per project (while the program runs)
@@ -158,6 +158,9 @@ class Project:
         self.current: str | None = None  # the point to capture next
         self.ref_map: str | None = None  # the reference map the project measures from (file name)
         self.sets: list[str] = []  # the board / marker sets it uses (prints.py): included when it opens
+        # What a group is besides a group (spt.lines): {group: {"line": "direct" / "spline",
+        # "tangents": {point: size}}}; a group not in it is a plain group.
+        self.groups: dict[str, dict] = {}
         self.lock = threading.RLock()
         # Undo / Redo (Edit menu): each entry is an edit of the point list (the state
         # before it) or a change of the reference pieces (the change, undone by its
@@ -191,16 +194,18 @@ class Project:
         p.current = d.get("current")
         p.ref_map = d.get("ref_map")
         p.sets = [str(x) for x in d.get("sets") or []]
+        p.groups = {str(k): dict(v) for k, v in (d.get("groups") or {}).items() if isinstance(v, dict)}
         p.refresh_derived()
         return p
 
     def save(self) -> None:
         with self.lock:
             self.refresh_derived()
+            self._prune_groups()
             self.folder.mkdir(parents=True, exist_ok=True)
             data = {"format": FORMAT, "name": self.name, "units": "mm",
                     "frame": self.frame, "current": self.current, "ref_map": self.ref_map, "sets": self.sets,
-                    "points": [p.to_json() for p in self.points]}
+                    "groups": self.groups, "points": [p.to_json() for p in self.points]}
             tmp = self.file.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
             os.replace(tmp, self.file)
@@ -208,12 +213,13 @@ class Project:
     # -- undo / redo ---------------------------------------------------------------------------
     def _state(self) -> dict:
         return {"frame": dict(self.frame) if self.frame else None, "current": self.current,
-                "points": [p.to_json() for p in self.points]}
+                "groups": json.loads(json.dumps(self.groups)), "points": [p.to_json() for p in self.points]}
 
     def _set_state(self, st: dict) -> None:
         self.frame = dict(st["frame"]) if st["frame"] else None
         self.current = st["current"]
         self.points = [Point.from_json(x) for x in st["points"]]
+        self.groups = json.loads(json.dumps(st.get("groups") or {}))
         self.refresh_derived()
 
     @contextmanager
@@ -361,6 +367,10 @@ class Project:
             for q in self.points:  # derived points made from it
                 if q.derived is not None:
                     q.derived["from"] = [new if n == name else n for n in q.derived["from"]]
+            for g in self.groups.values():  # its tangent size in a line
+                t = g.get("tangents") or {}
+                if name in t:
+                    t[new] = t.pop(name)
             if self.frame:
                 self.frame = {k: (new if v == name else v) for k, v in self.frame.items()}
             if self.current == name:
@@ -576,7 +586,97 @@ class Project:
                 raise ValueError(f"'{new}' is empty or another group's name")
             for p in members:
                 p.group = new
+            if group in self.groups and new != group:
+                self.groups[new] = self.groups.pop(group)
             self.save()
+
+    # -- lines: groups whose points are joined in order (spt.lines) ----------------------------
+    def _prune_groups(self) -> None:
+        """Forget what groups there no longer are, and tangents of points not in them."""
+        members: dict[str, set] = {}
+        for p in self.points:
+            if p.group:
+                members.setdefault(p.group, set()).add(p.name)
+        for g in list(self.groups):
+            if g not in members or self.groups[g].get("line") not in lines.KINDS:
+                del self.groups[g]
+                continue
+            t = self.groups[g].get("tangents") or {}
+            self.groups[g]["tangents"] = {n: float(v) for n, v in t.items() if n in members[g]}
+
+    def set_line(self, group: str, kind: str | None) -> None:
+        """Make a group a line ("direct" or "spline") or a plain group again (None / "")."""
+        if not any(p.group == group for p in self.points) or not group:
+            raise ValueError(f"no group '{group}'")
+        kind = kind or None
+        if kind is not None and kind not in lines.KINDS:
+            raise ValueError(f"a line is {' or '.join(lines.KINDS)}")
+        if (self.groups.get(group) or {}).get("line") == kind:
+            return
+        with self._edit(f"{group}: {'a ' + kind + ' line' if kind else 'a plain group'}"):
+            if kind is None:
+                self.groups.pop(group, None)
+            else:
+                self.groups.setdefault(group, {"tangents": {}})["line"] = kind
+            self.save()
+
+    def set_tangent(self, group: str, name: str, size: float) -> None:
+        """A point's tangent size in a spline (1 the usual curve, 0 a corner)."""
+        g = self.groups.get(group)
+        if g is None or g.get("line") != "spline":
+            raise ValueError(f"{group} isn't a spline")
+        if self.point(name).group != group:
+            raise ValueError(f"{name} isn't in {group}")
+        size = float(size)
+        if not np.isfinite(size) or not 0 <= size <= lines.TANGENT_MAX:
+            raise ValueError(f"a tangent size is 0 to {lines.TANGENT_MAX:g}")
+        with self._edit(f"{name}'s tangent in {group}: {size:g}"):
+            g.setdefault("tangents", {})[name] = size
+            self.save()
+
+    def _line_points(self, group: str, override: dict | None = None) -> tuple[list[str], np.ndarray, list[float], list[str]]:
+        """A line's points in order with where they are (the measured frame; ``override``:
+        name -> xyz, e.g. while grabbed), their tangent sizes, and the ones not there yet."""
+        tan = (self.groups.get(group) or {}).get("tangents") or {}
+        names, xyz, sizes, missing = [], [], [], []
+        for p in self.points:
+            if p.group != group:
+                continue
+            at = (override or {}).get(p.name, p.xyz)
+            if at is None:
+                missing.append(p.name)
+                continue
+            names.append(p.name)
+            xyz.append(np.asarray(at, float))
+            sizes.append(float(tan.get(p.name, 1.0)))
+        return names, np.array(xyz).reshape(-1, 3), sizes, missing
+
+    def line_info(self) -> dict[str, dict]:
+        """For the page: each line group's kind, tangent sizes, length (mm) and the points
+        it leaves out (not captured)."""
+        with self.lock:
+            out = {}
+            for g, d in self.groups.items():
+                kind = d.get("line")
+                if kind not in lines.KINDS:
+                    continue
+                names, xyz, sizes, missing = self._line_points(g)
+                out[g] = {"line": kind, "tangents": {n: float(v) for n, v in (d.get("tangents") or {}).items()},
+                          "length_mm": round(lines.length(lines.curve(kind, xyz, sizes)), 3) if len(xyz) > 1 else None,
+                          "missing": missing}
+            return out
+
+    def overlay_lines(self, override: dict | None = None) -> list[tuple[str, np.ndarray]]:
+        """The lines to draw: (group, polyline in the measured frame), two points or more."""
+        with self.lock:
+            out = []
+            for g, d in self.groups.items():
+                if d.get("line") not in lines.KINDS:
+                    continue
+                _, xyz, sizes, _ = self._line_points(g, override)
+                if len(xyz) > 1:
+                    out.append((g, lines.curve(d["line"], xyz, sizes)))
+            return out
 
     def move_points(self, names: list[str], offset=(0.0, 0.0, 0.0), axis: str = "z", degrees: float = 0.0) -> list[str]:
         """Move points as one piece, in the project's frame (mm): turned `degrees` about

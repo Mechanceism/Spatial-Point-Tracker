@@ -1155,11 +1155,25 @@ function groupRow(name, points, first) {
     btn.addEventListener("click", (ev) => { ev.stopPropagation(); post("/api/project/order", { groups: [name], step }).catch(() => {}); });
     return btn;
   });
-  const tr = el("tr", { class: "group" + (all ? " sel" : ""), draggable: "true",
+  // A plain group, or a line through its points in the list's order (direct / spline).
+  const info = ((state && state.project && state.project.groups) || {})[name];
+  const kind = el("select", { class: "g-kind", "aria-label": `what ${name} is`,
+    title: "a plain group, or a line joining its points in the list's order: straight (direct) or a smooth spline" },
+    el("option", { value: "" }, "group"), el("option", { value: "direct" }, "line: direct"),
+    el("option", { value: "spline" }, "line: spline"));
+  kind.value = info ? info.line : "";
+  for (const t of ["click", "mousedown", "dblclick"]) kind.addEventListener(t, (ev) => ev.stopPropagation());
+  kind.addEventListener("change", () => post("/api/project/line", { group: name, line: kind.value || null }).catch(() => {}));
+  let lineText = "";
+  if (info) {
+    lineText = info.length_mm !== null ? ` · ${info.length_mm.toFixed(1)} mm` : " · needs 2 captured points";
+    if (info.missing.length) lineText += ` (leaves out ${info.missing.join(", ")}: not captured)`;
+  }
+  const tr = el("tr", { class: "group" + (all ? " sel" : "") + (info ? " line" : ""), draggable: "true",
     title: "click to select this group's points; drag it to move the group in the list; drop points on it to add them" },
     el("td", { colspan: "8" }, foldArrow("points", name), nameEl,
-      el("span", { class: "g-count" }, `${members.length} point${members.length === 1 ? "" : "s"}`),
-      el("span", { class: "g-acts" }, ...updown, move, ungroup)));
+      el("span", { class: "g-count" }, `${members.length} point${members.length === 1 ? "" : "s"}${lineText}`),
+      el("span", { class: "g-acts" }, kind, ...updown, move, ungroup)));
   wireDrag(tr, { group: name });
   wireDrop(tr, { group: name });
   tr.addEventListener("click", (ev) => {
@@ -1519,7 +1533,7 @@ function renderProject(p) {
   if (moveTarget && moveTarget.of && !p.points.some((x) => x.group === moveTarget.of)) closeMove();
   else if (moveTarget && !moveTarget.of) $("move-what").textContent = moveTitle();
   renderPieces(p.reference);
-  const tsig = JSON.stringify([p.points, p.current, allOn, [...selected], [...folded()]]);
+  const tsig = JSON.stringify([p.points, p.groups, p.current, allOn, [...selected], [...folded()]]);
   if (tsig === tableSig || drag) return;  // not rebuilt under a drag
   tableSig = tsig;
   const body = $("points").querySelector("tbody");
@@ -1540,6 +1554,19 @@ function renderProject(p) {
       ev.stopPropagation();
       startEdit(nameCell, pt.name, (v) => post("/api/project/rename", { name: pt.name, new: v }));
     });
+    const line = pt.group && (p.groups || {})[pt.group];
+    if (line && line.line === "spline") {  // the point's tangent size in the spline
+      const size = line.tangents[pt.name] ?? 1;
+      const tan = el("input", { type: "number", class: "tan", min: "0", max: "5", step: "0.1", value: String(size),
+        "aria-label": `tangent size at ${pt.name}`,
+        title: "tangent size here: 1 the usual curve, 0 a sharp corner, more is rounder and fuller (0 to 5)" });
+      for (const t of ["click", "mousedown", "dblclick"]) tan.addEventListener(t, (ev) => ev.stopPropagation());
+      tan.addEventListener("change", () => {
+        post("/api/project/tangent", { group: pt.group, name: pt.name, size: Number(tan.value) }).catch(() => { tan.value = String(size); });
+      });
+      nameCell.append(tan);
+      nameCell.classList.add("has-tan");
+    }
     const coordCells = xyz.map((v, i) => {
       const td = el("td", { class: "coord" + (waiting ? " waiting" : ""),
         title: waiting ? "camera coordinates: waiting for the board (join it in Digitize)"

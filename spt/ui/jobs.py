@@ -227,6 +227,7 @@ class PreviewJob(Job):
                 cv2.circle(view, (round(x * scale), round(y * scale)), 3, color, -1, cv2.LINE_AA)
         points = self._points()
         if seen.get("ref") is not None and points:
+            digitize.draw_lines(view, source.calib, seen["ref"], self.hub.project.overlay_lines(), scale)
             drawn = digitize.draw_points(view, source.calib, seen["ref"], points, scale, getattr(self.hub, "overlay", None),
                                          getattr(self.hub, "selected_points", ()))
             source.drawn = (view.shape[1], view.shape[0], drawn)
@@ -904,13 +905,17 @@ class DigitizeJob(Job):
         waiting = self.project.waiting_points() if self.project is not None else []
         with self.lock:
             motion = self._grab_motion() if self.grabbed is not None and points else None
+            moved = None
             if motion is not None:  # grabbed points drawn where they would go
                 held = set(self.grabbed["names"])
-                points = [(n, motion[0] @ xyz + motion[1] if n in held else xyz, cur) for n, xyz, cur in points]
+                moved = {q.name: motion[0] @ q.xyz + motion[1] for q in self.project.points
+                         if q.name in held and q.xyz is not None}
+                points = [(n, moved.get(n, xyz), cur) for n, xyz, cur in points]
+            lines = self.project.overlay_lines(moved) if self.project is not None else None
             drawn = digitize.draw(view, self.session, self.step, scale, points=points,
                                   show_points=overlay.get("points", True), show_tip=overlay.get("tip", True),
                                   ref_pose=self.ref_s, probe_pose=self.probe_s, style=overlay,
-                                  selected=getattr(self.hub, "selected_points", ()))
+                                  selected=getattr(self.hub, "selected_points", ()), lines=lines)
             if waiting and overlay.get("points", True):  # camera coordinates: no board needed
                 drawn = drawn + [(n.removesuffix(" (waiting)"), x, y, r) for n, x, y, r in digitize.draw_points(
                     view, self.src.calib, digitize.CAMERA, [(f"{n} (waiting)", xyz, True) for n, xyz in waiting],

@@ -277,3 +277,9 @@ button.fold:hover { color: var(--text); }
 #points tr.dragged td { opacity: 0.4; }
 #points .group .g-acts button.updown { padding: 0 5px; }
 .order-row select { max-width: 50%; }
+
+/* Line groups: the kind on the group's row, a tangent size on a spline's points */
+#points .group .g-acts select.g-kind { padding: 0 2px; font-size: 12px; margin-left: 4px; }
+#points .group.line .g-name { color: #ffb070; }
+#points td.name-cell.has-tan { white-space: nowrap; }
+#points td.name-cell input.tan { width: 42px; padding: 0 2px; font-size: 11px; margin-left: 6px; vertical-align: middle; }

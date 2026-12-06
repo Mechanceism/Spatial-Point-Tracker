@@ -200,6 +200,42 @@ class Scene:
         return cls.from_json(json.loads(Path(path).read_text()))
 
 
+# -- curved monitors ----------------------------------------------------------------------------
+# A curved monitor bends left-right around a vertical axis (an "1800R" screen: radius
+# 1800 mm). A board drawn on it is bent with it, not flat, but every measurement
+# treats a board as flat: a board is only usable while its bend is far below the
+# accuracy wanted. The bend (sagitta) of a board w mm wide on radius R: R (1 - cos(w / 2R)).
+FLAT_ENOUGH_MM = 0.05  # bend that costs nothing measurable
+TOO_BENT_MM = 0.2  # worse than the measurements themselves
+
+
+def curve_sag_mm(width_mm: float, radius_mm: float) -> float:
+    """How far a board `width_mm` wide (along the screen) bends out of its flat plane
+    on a screen curved with `radius_mm` (0: flat)."""
+    if not radius_mm or radius_mm <= 0:
+        return 0.0
+    return float(radius_mm * (1.0 - np.cos(min(width_mm / (2.0 * radius_mm), np.pi / 2))))
+
+
+def flat_width_mm(radius_mm: float, sag_mm: float = FLAT_ENOUGH_MM) -> float:
+    """The widest board that stays within `sag_mm` of flat on that curve."""
+    if not radius_mm or radius_mm <= 0:
+        return float("inf")
+    return float(2.0 * radius_mm * np.arccos(1.0 - sag_mm / radius_mm))
+
+
+def scene_bend(scene: "Scene", radius_mm: float) -> list[dict]:
+    """Each board of a scene on a curved screen: its width and bend (mm), and a verdict
+    (ok / warn / bad)."""
+    out = []
+    for b in scene.boards:
+        w = b.spec.size_mm[0]
+        sag = curve_sag_mm(w, radius_mm)
+        out.append({"board": b.spec.name, "width_mm": round(w, 1), "sag_mm": round(sag, 3),
+                    "level": "ok" if sag <= FLAT_ENOUGH_MM else "warn" if sag <= TOO_BENT_MM else "bad"})
+    return out
+
+
 def make_scene(width_px: int, height_px: int, pitch_mm: float, layout: str, monitor: str = "") -> Scene:
     if layout not in LAYOUTS:
         raise ValueError(f"layout must be one of {LAYOUTS}")

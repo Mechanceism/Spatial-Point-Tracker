@@ -92,6 +92,7 @@ class UIServer:
         self.token = token or secrets.token_urlsafe(24)
         self.webcams = webcams
         self._map_cache: dict = {}  # reference map name -> (mtime, pieces, root source)
+        self._bend: dict | None = None  # the board screen's boards on a curved monitor (Boards window)
         self.stopping = threading.Event()
         self.httpd = _bind(host, port)
         self.httpd.app = self
@@ -146,8 +147,29 @@ class UIServer:
     def state(self) -> dict:
         s = self.hub.state()
         s["screen"] = self.screen.state() if self.screen is not None else None
+        sc, bend = s["screen"], self._bend
+        if sc and bend and bend["monitor"] == sc.get("monitor") and bend["layout"] == sc.get("layout"):
+            s["screen"] = dict(sc, curve_mm=bend["radius_mm"], bend=bend["boards"])
         s["project"] = self.project_state()
         return s
+
+    def _check_bend(self, monitor: int, layout: str, pitch_mm: float, log: bool = False) -> None:
+        """On a curved monitor, how far each board shown bends out of flat (boards are
+        measured as flat): kept for the page, and a warning in the log."""
+        from ..display import FLAT_ENOUGH_MM, flat_width_mm, make_scene, scene_bend
+
+        self._bend = None
+        mon = next((m for m in self.screen.monitors() if m["index"] == monitor), None)
+        radius = self.settings.monitor_curve(mon.get("name", "")) if mon is not None else 0.0
+        if mon is None or radius <= 0 or layout not in LAYOUTS:
+            return
+        boards = scene_bend(make_scene(mon["width"], mon["height"], pitch_mm, layout), radius)
+        self._bend = {"monitor": monitor, "layout": layout, "radius_mm": radius, "boards": boards}
+        if log and any(b["level"] != "ok" for b in boards):
+            self.hub.log("WARNING: the board screen is curved (radius {:g} mm): ".format(radius)
+                         + ", ".join(f"{b['board']} {b['width_mm']:g} mm wide bends {b['sag_mm']:.2f} mm" for b in boards)
+                         + f"; boards are measured as flat, so this is error. Flat enough (<= {FLAT_ENOUGH_MM} mm): "
+                         f"{flat_width_mm(radius):.0f} mm wide at most. Use a flat screen for measuring.")
 
     def project_state(self) -> dict | None:
         p = self.hub.project
@@ -198,11 +220,20 @@ class UIServer:
         except Exception as e:  # noqa: BLE001
             self.hub.log(f"listing webcams: {e}")
             webcams = []
+        from .. import prints
+
+        monitors = self.screen.monitors() if self.screen is not None else []
+        for m in monitors:
+            m["curve_mm"] = self.settings.monitor_curve(m.get("name", ""))
         return {
+            "prints": prints.list_prints(),
+            "papers": list(prints.PAPERS),
+            "board_layouts": list(prints.BOARD_LAYOUTS),
+            "next_marker_id": prints.next_marker_id(),
             "calibrations": list_calibrations(),
             "webcams": webcams,
             "phone_lenses": list(PHONE_LENSES),
-            "monitors": self.screen.monitors() if self.screen is not None else [],
+            "monitors": monitors,
             "layouts": list(LAYOUTS),
             "projects": list_projects(self.projects_root),
             "job_groups": list(GROUPS),
@@ -270,7 +301,44 @@ class UIServer:
             self.settings.screen_shown(monitor, shown["layout"], pitch)
             hub.log(f"board screen: layout {shown['layout']} on monitor {monitor}"
                     + (f", scene {shown['scene']}" if shown.get("scene") else ""))
+            self._check_bend(monitor, shown["layout"], pitch, log=True)
             return {"screen": shown}
+        if path == "/api/screen/curve":
+            # A curved monitor: its radius (mm, 0 = flat), kept per monitor.
+            if self.screen is None:
+                raise ApiError(400, "no board screen")
+            try:
+                monitor, radius = int(body["monitor"]), float(body.get("radius_mm") or 0.0)
+            except (KeyError, TypeError, ValueError):
+                raise ApiError(400, "give monitor and radius_mm") from None
+            if not math.isfinite(radius) or radius < 0 or 0 < radius < 300:
+                raise ApiError(400, "curve radius: 0 (flat) or 300 mm and up (an 1800R screen: 1800)")
+            mon = next((m for m in self.screen.monitors() if m["index"] == monitor), None)
+            if mon is None:
+                raise ApiError(404, f"no monitor {monitor}")
+            self.settings.set_monitor_curve(mon.get("name", ""), radius)
+            hub.log(f"monitor {monitor}: " + (f"curved, radius {radius:g} mm" if radius else "flat"))
+            sc = self.screen.state()
+            if sc and sc.get("monitor") == monitor:
+                self._check_bend(monitor, sc["layout"], sc["pitch_mm"], log=True)
+            return {}
+        if path in ("/api/prints/board", "/api/prints/markers"):
+            from .. import prints
+
+            try:
+                if path.endswith("board"):
+                    out, lines = prints.make_board(str(body.get("layout")), body.get("square_mm"),
+                                                   str(body.get("paper") or "letter"))
+                else:
+                    sizes = body.get("sizes")
+                    if not isinstance(sizes, list):
+                        raise ValueError("sizes: a list of marker sizes (mm)")
+                    out, lines = prints.make_markers(sizes, body.get("pages") or 1, str(body.get("paper") or "letter"))
+            except (TypeError, ValueError) as e:
+                raise ApiError(400, str(e)) from e
+            for ln in lines:
+                hub.log(f"print: {ln}")
+            return {"path": out.relative_to(prints.print_root()).as_posix(), "lines": lines}
         if path == "/api/overlay":
             for key in ("points", "tip"):
                 if key in body:
@@ -553,6 +621,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, self.app.options())
         if path == "/api/settings":
             return self._json(200, self.app.settings.get())
+        if path == "/api/download":
+            return self._download(parse_qs(url.query).get("path", [""])[0])
         if path == "/events":
             return self._events()
         if path.startswith("/video/"):
@@ -570,6 +640,18 @@ class Handler(BaseHTTPRequestHandler):
             headers["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; "
                                                   "style-src 'self'; script-src 'self'; connect-src 'self'")
         self._send(200, p.read_bytes(), CONTENT_TYPES[p.suffix], headers)
+
+    def _download(self, rel: str) -> None:
+        """A file under output/print, as a download (Boards window)."""
+        from .. import prints
+
+        try:
+            p = prints.download_path(rel)
+        except (FileNotFoundError, ValueError, OSError):
+            return self._text(404, "no such file")
+        safe = "".join(ch for ch in p.name if ch.isalnum() or ch in "._-") or "download"
+        self._send(200, p.read_bytes(), prints.DOWNLOAD_SUFFIXES[p.suffix.lower()],
+                   {"Content-Disposition": f'attachment; filename="{safe}"'})
 
     def _stream_headers(self, ctype: str) -> None:
         self.send_response(200)

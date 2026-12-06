@@ -6,7 +6,7 @@ from .boards import DICTIONARY_NAME, BoardSpec, layout_rects
 from .pdf import PdfPage
 
 # Landscape page sizes in mm (width, height).
-PAPER_MM = {"letter": (279.4, 215.9), "a4": (297.0, 210.0)}
+PAPER_MM = {"letter": (279.4, 215.9), "a4": (297.0, 210.0), "tabloid": (431.8, 279.4), "a3": (420.0, 297.0)}
 
 LEFT_MM = 18.0
 TOP_MM = 38.0

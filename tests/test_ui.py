@@ -598,3 +598,36 @@ def test_project_reference_pieces_listed_and_removed(server, tmp_path, monkeypat
     assert request(server, "POST", "/api/project/undo")[0] == 200
     assert request(server, "POST", "/api/project/piece_remove", {"key": "m136"})[0] == 200
     assert state()["redo"] is None  # a new edit drops what could be redone
+
+
+def test_boards_window_downloads_makes_prints_and_knows_a_curved_monitor(server, tmp_path, monkeypatch):
+    from spt import paths
+
+    root = tmp_path / "print"
+    monkeypatch.setattr(paths, "PRINT", root)
+    monkeypatch.setattr(paths, "MARKERS_PRINT", root / "markers")
+    (root / "boards").mkdir(parents=True)
+    (root / "boards" / "boards_letter.pdf").write_bytes(b"%PDF-1.4 boards")
+    opts = json.loads(request(server, "GET", "/api/options")[2])
+    assert [f["path"] for f in opts["prints"]] == ["boards/boards_letter.pdf"] and "a4" in opts["papers"]
+    assert {"calibrations", "webcams", "phone_lenses", "monitors", "layouts", "jobs"} <= set(opts)
+    status, headers, body = request(server, "GET", "/api/download?path=boards/boards_letter.pdf")
+    assert status == 200 and body == b"%PDF-1.4 boards" and "attachment" in headers["Content-Disposition"]
+    assert request(server, "GET", "/api/download?path=../settings.json")[0] == 404
+    assert request(server, "GET", "/api/download?path=boards/boards_letter.pdf", cookie=False)[0] == 403
+    status, _, body = request(server, "POST", "/api/prints/board", {"layout": "target", "square_mm": 20, "paper": "a4"})
+    assert status == 200 and json.loads(body)["path"] == "custom/target_20mm_a4.pdf"
+    assert request(server, "POST", "/api/prints/board", {"layout": "reference", "square_mm": 90})[0] == 400
+    status, _, body = request(server, "POST", "/api/prints/markers", {"sizes": [50], "pages": 1})
+    assert status == 200 and json.loads(body)["path"].startswith("custom/markers_")
+    assert json.loads(request(server, "GET", "/api/options")[2])["next_marker_id"] > 100
+    # A curved monitor: kept per monitor; the boards shown on it say how far they bend.
+    assert request(server, "POST", "/api/screen/curve", {"monitor": 3, "radius_mm": 100})[0] == 400
+    assert request(server, "POST", "/api/screen/curve", {"monitor": 3, "radius_mm": 1800})[0] == 200
+    assert json.loads(request(server, "GET", "/api/options")[2])["monitors"][0]["curve_mm"] == 1800
+    request(server, "POST", "/api/screen/show", {"monitor": 3, "layout": "measure", "pitch_mm": 0.3})
+    sc = json.loads(request(server, "GET", "/api/state")[2])["screen"]
+    assert sc["curve_mm"] == 1800 and sc["bend"][0]["level"] == "bad"
+    assert any("curved" in x["text"] for x in server.hub.log_since(0))
+    assert request(server, "POST", "/api/screen/curve", {"monitor": 3, "radius_mm": 0})[0] == 200  # flat again
+    assert "bend" not in json.loads(request(server, "GET", "/api/state")[2])["screen"]

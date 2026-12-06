@@ -165,13 +165,41 @@
       <label><span>monitor</span><select id="monitor" aria-label="Monitor"></select></label>
       <label><span>layout</span><select id="layout" aria-label="Layout"></select></label>
       <label><span>pixel pitch (mm)</span><input id="pitch" type="number" step="0.0001" min="0.01" max="2"></label>
+      <label title="a curved monitor's radius: 1800 for an 1800R screen; 0 for a flat one"><span>curve radius (mm, 0 = flat)</span>
+        <span class="inline"><input id="curve" type="number" step="100" min="0" max="100000"><button id="curve-set">Set</button></span></label>
     </div>
     <div class="buttons">
       <button id="show-btn">Show</button>
       <button id="hide-btn">Hide</button>
     </div>
     <div id="screen-state" class="muted small"></div>
-    <div id="boards-more"></div>
+    <div id="screen-bend" class="small"></div>
+    <div class="muted small">Layouts: measure (reference + target, the accuracy test), calib (one big board, for
+      Calibrate camera), reference, target, touch (crosshairs). Boards are measured as flat: a curved monitor
+      bends them (set its radius to see by how much).</div>
+
+    <h3>Print: download</h3>
+    <table id="prints"><tbody></tbody></table>
+    <div class="muted small">Print at 100 % / actual size (never "fit to page"), then check the 100 mm bar.</div>
+
+    <h3>Print: make a board</h3>
+    <div class="form-grid">
+      <label><span>layout</span><select id="mk-board-layout"></select></label>
+      <label><span>square (mm)</span><input id="mk-board-square" type="number" step="0.5" min="5" max="200" value="30"></label>
+      <label><span>paper</span><select id="mk-board-paper"></select></label>
+    </div>
+    <div class="buttons"><button id="mk-board">Make board PDF</button></div>
+    <div class="muted small">The same marker IDs as the printed board of that layout: use one of them at a time,
+      and give its square size in the job's settings.</div>
+
+    <h3>Print: make loose markers</h3>
+    <div class="form-grid">
+      <label><span>sizes (mm)</span><input id="mk-mk-sizes" type="text" value="50" placeholder="e.g. 75, 50, 35"></label>
+      <label><span>pages per size</span><input id="mk-mk-pages" type="number" step="1" min="1" max="10" value="1"></label>
+      <label><span>paper</span><select id="mk-mk-paper"></select></label>
+    </div>
+    <div class="buttons"><button id="mk-markers">Make marker PDF</button></div>
+    <div id="mk-mk-note" class="muted small"></div>
   </div>
 </dialog>
 <dialog id="calib-win" class="win">

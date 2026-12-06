@@ -185,3 +185,12 @@ svg.eye { width: 16px; height: 16px; display: block; }
 #pieces .member.out { color: var(--muted); text-decoration: line-through; }
 #pieces .member .row-x { font-size: 0.85em; padding: 0 2px; }
 #pieces tr.group-members td { padding-bottom: 4px; }
+.form-grid .inline { display: flex; gap: 6px; }
+.form-grid .inline input { flex: 1; min-width: 0; }
+#prints { width: 100%; border-collapse: collapse; }
+#prints td { padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+#prints td.dl { white-space: nowrap; text-align: right; }
+#prints a { color: var(--accent); }
+#prints tr.grp td { color: var(--muted); border-bottom: none; padding-top: 8px; font-size: 12px;
+  text-transform: uppercase; letter-spacing: 0.05em; }
+#boards-win { width: 620px; }

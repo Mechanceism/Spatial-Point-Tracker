@@ -406,13 +406,17 @@ def screen_maps(layout: str, square_mm: float) -> list[Path]:
 
 def loose_sizes() -> dict[int, float]:
     """The printed loose markers: ID -> side (mm), from the sheet's JSON (else the
-    default sheets)."""
+    default sheets), and the ones made since (``prints.make_markers``)."""
+    from .prints import extra_sizes
+
     meta = Path(paths.MARKERS_PRINT) / "loose_markers.json"
     if meta.exists():
-        return {int(k): float(v) for k, v in json.loads(meta.read_text())["sizes_mm"].items()}
-    from .markersheet import sheet_pages
+        sizes = {int(k): float(v) for k, v in json.loads(meta.read_text())["sizes_mm"].items()}
+    else:
+        from .markersheet import sheet_pages
 
-    return {int(k): float(v) for k, v in sheet_pages()[1].items()}
+        sizes = {int(k): float(v) for k, v in sheet_pages()[1].items()}
+    return {**sizes, **extra_sizes()}  # and the ones made in the UI (Boards window)
 
 
 def catalog(sizes: dict[int, float] | None = None) -> MarkerMap:

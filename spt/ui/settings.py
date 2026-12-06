@@ -70,6 +70,21 @@ class Settings:
             self._data["screen"] = {"monitor": monitor, "layout": layout, "pitch_mm": pitch_mm}
             self._save()
 
+    def monitor_curve(self, monitor_name: str) -> float:
+        """A monitor's curve radius (mm; 0 = flat), as set in the Boards window."""
+        with self._lock:
+            return float((self._data.get("monitor_curve") or {}).get(monitor_name, 0.0))
+
+    def set_monitor_curve(self, monitor_name: str, radius_mm: float) -> None:
+        with self._lock:
+            curves = dict(self._data.get("monitor_curve") or {})
+            if radius_mm > 0:
+                curves[monitor_name] = radius_mm
+            else:
+                curves.pop(monitor_name, None)
+            self._data["monitor_curve"] = curves
+            self._save()
+
     def project_opened(self, name: str | None) -> None:
         with self._lock:
             self._data["project"] = name

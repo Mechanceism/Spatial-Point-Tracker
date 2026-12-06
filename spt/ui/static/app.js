@@ -81,6 +81,8 @@ async function loadOptions() {
   if (keep.monitor) mon.value = keep.monitor;
   else if (pick) { mon.value = pick.index; fillPitch(); }
   mon.onchange = fillPitch;
+  fillCurve();
+  renderPrints();
 
   const lay = $("layout");
   lay.replaceChildren(...options.layouts.map((l) => el("option", { value: l }, l)));
@@ -181,6 +183,78 @@ function jobOptions() {
 function fillPitch() {
   const m = options.monitors.find((x) => String(x.index) === $("monitor").value);
   if (m && m.pitch_mm) $("pitch").value = m.pitch_mm;
+  fillCurve();
+}
+
+function fillCurve() {
+  const m = options.monitors.find((x) => String(x.index) === $("monitor").value);
+  if ($("curve") !== document.activeElement) $("curve").value = m ? m.curve_mm || 0 : 0;
+}
+
+// -- Boards window: the board screen's bend on a curved monitor, prints to download / make --------
+const FLAT_ENOUGH_MM = 0.05;
+function renderBend(sc) {
+  const box = $("screen-bend");
+  const m = options && options.monitors.find((x) => String(x.index) === $("monitor").value);
+  const r = (sc && sc.curve_mm) || (m && m.curve_mm) || 0;
+  let text = "", cls = "muted";
+  if (sc && sc.bend) {
+    text = sc.bend.map((b) => `${b.board} ${b.width_mm} mm wide: bends ${b.sag_mm.toFixed(2)} mm`).join(";  ");
+    cls = sc.bend.some((b) => b.level === "bad") ? "bad" : sc.bend.some((b) => b.level === "warn") ? "warn" : "good";
+    text += cls === "good" ? "  (flat enough)" : "  - boards are measured as flat: use a flat screen for measuring";
+  } else if (r > 0) {
+    const w = 2 * r * Math.acos(1 - FLAT_ENOUGH_MM / r);
+    text = `curved, radius ${r} mm: a board stays flat enough (${FLAT_ENOUGH_MM} mm) up to ${w.toFixed(0)} mm wide`;
+  }
+  if (box.textContent !== text) { box.textContent = text; box.className = "small " + cls; }
+}
+
+function kb(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " kB"; }
+
+function renderPrints() {
+  const groups = { all: "Everything", boards: "Boards", markers: "Loose markers", templates: "Wand templates", custom: "Made here" };
+  const rows = [];
+  for (const [g, title] of Object.entries(groups)) {
+    const files = (options.prints || []).filter((f) => f.group === g);
+    if (!files.length) continue;
+    rows.push(el("tr", { class: "grp" }, el("td", { colspan: "3" }, title)));
+    for (const f of files) {
+      rows.push(el("tr", {}, el("td", {}, f.name), el("td", { class: "muted small" }, f.about || ""),
+        el("td", { class: "dl" }, el("a", { href: "/api/download?path=" + encodeURIComponent(f.path), download: f.name },
+          `Download (${kb(f.bytes)})`))));
+    }
+  }
+  if (!rows.length) rows.push(el("tr", {}, el("td", { class: "muted" }, "Nothing printed yet (python -m spt make-boards, marker-sheets).")));
+  $("prints").querySelector("tbody").replaceChildren(...rows);
+  for (const id of ["mk-board-paper", "mk-mk-paper"]) {
+    const keep = $(id).value || "letter";
+    $(id).replaceChildren(...(options.papers || []).map((x) => el("option", { value: x }, x)));
+    $(id).value = keep;
+  }
+  const lay = $("mk-board-layout");
+  const keepLay = lay.value || "reference";
+  lay.replaceChildren(...(options.board_layouts || []).map((x) => el("option", { value: x }, x)));
+  lay.value = keepLay;
+  $("mk-mk-note").textContent = `New IDs from ${options.next_marker_id} (the last is 249). Their sizes are recorded, `
+    + "so Digitize learns them like the printed ones.";
+}
+
+function wireBoards() {
+  $("curve-set").onclick = (ev) => busy(ev.target, async () => {
+    await post("/api/screen/curve", { monitor: Number($("monitor").value), radius_mm: Number($("curve").value) || 0 });
+    await loadOptions();
+  });
+  $("mk-board-layout").onchange = () => { $("mk-board-square").value = $("mk-board-layout").value === "target" ? 25 : 30; };
+  $("mk-board").onclick = (ev) => busy(ev.target, async () => {
+    await post("/api/prints/board", { layout: $("mk-board-layout").value, square_mm: Number($("mk-board-square").value),
+      paper: $("mk-board-paper").value });
+    await loadOptions();
+  });
+  $("mk-markers").onclick = (ev) => busy(ev.target, async () => {
+    const sizes = $("mk-mk-sizes").value.split(/[ ,;]+/).filter(Boolean).map(Number);
+    await post("/api/prints/markers", { sizes, pages: Number($("mk-mk-pages").value) || 1, paper: $("mk-mk-paper").value });
+    await loadOptions();
+  });
 }
 
 // -- state from the program -------------------------------------------------------------
@@ -195,6 +269,7 @@ function render(s) {
   $("screen-state").textContent = !sc ? "hidden" :
     `showing ${sc.layout} on monitor ${sc.monitor}` + (sc.size_ok === false ? "  - " + sc.error : sc.size_ok ? ", size ok" : "");
   $("screen-state").className = "small " + (sc && sc.size_ok === false ? "bad" : "muted");
+  renderBend(sc);
 
   // Live views: one per open camera
   const keys = new Set(s.sources.map((x) => x.key));
@@ -1060,6 +1135,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   wireWindows();
   wireFile();
   wireUndo();
+  wireBoards();
   wireLayout();
   wireProject();
   wire();

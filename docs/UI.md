@@ -37,11 +37,26 @@ board screen.
   open, `adb forward` as in [PHONE.md](PHONE.md)); one phone lens at a time for now.
   Its status (app version, temperature, thermal state, battery) shows in its row, and
   its temperature and thermal state on its view's caption (orange / red when hot).
-- **Boards:** the board screen: monitor, layout and pixel pitch (filled in from the
-  last scene shown on that monitor), Show / Hide. The window stays open while the
-  layout changes; each layout shown is saved as `output/scenes/scene_<layout>.json`
-  like `show`. If Windows scales the window, the line turns red: the boards are not the
-  size the scene file says.
+- **Boards:**
+  - **Board screen:** monitor, layout and pixel pitch (filled in from the last scene
+    shown on that monitor), Show / Hide. The window stays open while the layout
+    changes; each layout shown is saved as `output/scenes/scene_<layout>.json` like
+    `show`. If Windows scales the window, the line turns red: the boards are not the
+    size the scene file says.
+  - **Curve radius** (per monitor, kept; 0 = flat): see *Curved monitors* below.
+  - **Print: download:** the files in `output/print` (everything on letter paper, the
+    boards, the loose markers and their sizes, the wand templates, and what was made
+    here), each with what it is.
+  - **Print: make a board:** the reference or target layout with another square size,
+    on letter, A4, tabloid or A3 (refused if it doesn't fit with its scale bars; the
+    largest that fits is named). It has the **same marker IDs** as the printed board of
+    that layout: use one of them at a time and give its square size in the job's
+    settings (reference square). Reference maps assume the printed 30 mm board.
+  - **Print: make loose markers:** sizes (mm, one page or more each), paper. They get
+    new IDs after the last one printed (the dictionary ends at 249), and their sizes are
+    recorded (`output/print/markers/extra_markers.json`), so reference maps and Digitize
+    learn them like the printed ones.
+  - New files go to `output/print/custom/` and show in the download list.
 - **Calibrations:** the jobs done now and then, in groups, each with what it is for:
   **Camera calibration** (Calibrate camera, Calibrate on screen), **Wand calibration**
   (Map probe, Pivot, then Measure (test), the check), **Reference map** (Map
@@ -245,6 +260,22 @@ camera, and the board screen being re-shown.
 The UI replaces that with **one long-running program** that keeps the cameras, the
 phone link and the board screen open, and **a page in the browser** to watch and
 drive it. The commands stay for scripting and tests.
+
+## Curved monitors
+
+Every measurement treats a board as flat. On a curved monitor (an "1800R" screen bends
+left-right with a radius of 1800 mm) a board drawn on the screen bends with it: by
+R (1 - cos(w / 2R)) for a board w mm wide. Set the monitor's **curve radius** in the
+Boards window: it then says how far each board shown bends (green up to 0.05 mm,
+orange up to 0.2 mm, red beyond), and the log warns when a layout is shown. On 1800R,
+only boards up to about 27 mm wide are flat enough; the measure layout's boards
+(200-350 mm) bend 3-8 mm. So a curved monitor is not usable for measuring as things
+are: use a flat one (the Kamvas).
+
+What real support would need: the board's corners placed on the cylinder (3D points,
+not a plane) wherever a screen board is used (its pose, Measure's truth, the screen
+calibrations), from the radius and where the board sits on the screen; poses work
+with such points, camera calibration needs a starting guess of the lens. Not done.
 
 ## What it looks like
 

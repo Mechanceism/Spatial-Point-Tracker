@@ -289,7 +289,25 @@ function render(s) {
       });
       const view = el("div", { class: "view" }, img,
         el("span", { class: "caption" }, el("span", { class: "cap-text" }, src.label), " ", mirror));
-      view.addEventListener("click", () => { bigView = bigView === src.key ? null : src.key; fitViews(); });
+      // A point clicked is picked (its row lit in the list); right-click: its menu.
+      // Anywhere else, a click shows the view alone (again: back).
+      view.addEventListener("click", (ev) => {
+        const hit = pointAt(src.key, img, ev);
+        if (hit) { pickPoint(hit, true); return; }
+        bigView = bigView === src.key ? null : src.key;
+        fitViews();
+      });
+      view.addEventListener("contextmenu", (ev) => {
+        const hit = pointAt(src.key, img, ev);
+        if (!hit) return;
+        ev.preventDefault();
+        pickPoint(hit, true);
+        showPointMenu(hit, ev.clientX, ev.clientY);
+      });
+      view.addEventListener("mousemove", (ev) => {
+        const over = !!pointAt(src.key, img, ev);
+        if (view.classList.contains("over-point") !== over) view.classList.toggle("over-point", over);
+      });
       img.addEventListener("load", fitViews, { once: true });
       $("views").append(view);
       openViews.set(src.key, view);
@@ -864,6 +882,69 @@ function renderBoardLine(s) {
   }
 }
 
+// -- points on the camera views: click to pick, right-click for a menu ------------------------
+let picked = null; // the point picked on a view (its row is lit)
+
+// The project point drawn under the mouse on a camera view, if any.
+function pointAt(key, img, ev) {
+  const src = state && state.sources.find((x) => x.key === key);
+  const d = src && src.drawn;
+  if (!d || !d.points.length) return null;
+  const r = img.getBoundingClientRect();
+  const s = Math.min(r.width / d.w, r.height / d.h);  // object-fit: contain
+  let x = (ev.clientX - r.left - (r.width - d.w * s) / 2) / s;
+  const y = (ev.clientY - r.top - (r.height - d.h * s) / 2) / s;
+  if (img.classList.contains("mirrored")) x = d.w - x;
+  const slack = 6 / s;  // a few screen pixels around a small ball
+  let best = null, bestScore = Infinity;
+  for (const [name, px, py, rad] of d.points) {
+    const score = Math.hypot(x - px, y - py) / (rad + slack);
+    if (score <= 1 && score <= bestScore) { best = name; bestScore = score; }  // (later = nearer the camera)
+  }
+  return best;
+}
+
+function pickPoint(name, scroll) {
+  picked = name;
+  tableSig = null;
+  if (state) renderProject(state.project);
+  if (scroll) {
+    const row = document.querySelector(`#points tr[data-name="${CSS.escape(name)}"]`);
+    if (row) row.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function closePointMenu() { $("pt-menu").hidden = true; }
+
+function showPointMenu(name, x, y) {
+  const pt = state && state.project && state.project.points.find((p) => p.name === name);
+  if (!pt) return;
+  const menu = $("pt-menu");
+  const xyz = pt.xyz || pt.waiting_xyz;
+  const c = pt.confidence;
+  const coords = xyz ? xyz.map((v) => v.toFixed(1)).join(",  ") + " mm" + (pt.xyz ? "" : " (camera, waiting)") : "not captured";
+  const hide = el("button", { onclick: () => { closePointMenu(); post("/api/project/visible", { name, visible: false }).catch(() => {}); } },
+    "Hide");
+  const del = el("button", { class: "danger", onclick: () => { closePointMenu(); post("/api/project/remove", { name }).catch(() => {}); } },
+    "Delete");
+  menu.replaceChildren(
+    el("div", { class: "pm-name" }, name),
+    el("div", { class: "pm-line", title: "x, y, z in the project's frame" }, coords),
+    el("div", { class: "pm-line " + (c ? "lvl-" + c.level : ""), title: c ? c.detail : "" },
+      c ? el("span", { class: "dot" }) : "", c ? ` ${c.text}` + (c.detail ? `  (${c.detail})` : "") : "no confidence yet"),
+    el("hr"), hide, del);
+  menu.hidden = false;
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = Math.min(x, window.innerWidth - w - 4) + "px";
+  menu.style.top = Math.min(y, window.innerHeight - h - 4) + "px";
+}
+
+function wirePointMenu() {
+  document.addEventListener("click", (ev) => { if (!ev.target.closest("#pt-menu")) closePointMenu(); });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePointMenu(); });
+  window.addEventListener("blur", closePointMenu);
+}
+
 // -- project -------------------------------------------------------------------------------
 let projectSig = null;
 let frameSig = null;
@@ -921,7 +1002,7 @@ function renderProject(p) {
   $("point-delete").disabled = selected.size === 0;
   $("point-delete").textContent = selected.size ? `Delete selected (${selected.size})` : "Delete selected";
   renderPieces(p.reference);
-  const tsig = JSON.stringify([p.points, p.current, allOn, [...selected]]);
+  const tsig = JSON.stringify([p.points, p.current, allOn, [...selected], picked]);
   if (tsig === tableSig) return;
   tableSig = tsig;
   const body = $("points").querySelector("tbody");
@@ -975,8 +1056,8 @@ function renderProject(p) {
       ev.stopPropagation();
       post("/api/project/visible", { name: pt.name, visible: !!pt.hidden }).catch(() => {});
     });
-    const tr = el("tr", { class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "")
-                          + (pt.hidden || !allOn ? " hidden-pt" : "") },
+    const tr = el("tr", { "data-name": pt.name, class: (pt.name === p.current ? "current " : "") + (pt.captures ? "done" : "")
+                          + (pt.hidden || !allOn ? " hidden-pt" : "") + (pt.name === picked ? " picked" : "") },
       el("td", { class: "sel-cell" }, box), el("td", { class: "eye-cell" }, eye), nameCell, ...coordCells, confCell,
       el("td", { class: "x-cell" }, del));
     tr.addEventListener("click", () => post("/api/project/select", { name: pt.name }).catch(() => {}));
@@ -1135,6 +1216,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   wireWindows();
   wireFile();
   wireUndo();
+  wirePointMenu();
   wireBoards();
   wireLayout();
   wireProject();

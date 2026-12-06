@@ -61,10 +61,14 @@ class Source:
     thread: threading.Thread | None = None
     last_encode: float = 0.0
     spec: SourceSpec | None = None  # how it was opened (remembered for Reopen)
+    drawn: tuple | None = None  # where the job last drew the project's points: (view w, h, [(name, x, y, r)])
 
     def info(self) -> dict:
         return {"key": self.key, "label": self.label, "phone": self.phone, "fps": round(self.meter.fps, 1),
-                "size": list(self.size), "calib": self.calib_path, "error": self.error, "frames": self.frames}
+                "size": list(self.size), "calib": self.calib_path, "error": self.error, "frames": self.frames,
+                "drawn": None if self.drawn is None else {
+                    "w": self.drawn[0], "h": self.drawn[1],
+                    "points": [[n, round(x, 1), round(y, 1), round(r, 1)] for n, x, y, r in self.drawn[2]]}}
 
 
 def default_opener(spec: SourceSpec, log: Callable[[str], None] = print):
@@ -207,6 +211,7 @@ class CameraHub:
     def _encode(self, src: Source, image: np.ndarray, job) -> None:
         scale = min(1.0, VIEW_WIDTH / image.shape[1])
         view = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else image.copy()
+        src.drawn = None  # (the job sets it again if it draws points)
         if job is not None:
             try:
                 job.draw(src, view, scale)

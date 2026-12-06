@@ -426,17 +426,20 @@ def clean_style(values: dict, base: dict | None = None) -> dict:
 
 
 def draw_points(image: np.ndarray, calib: CameraCalibration, ref: Pose,
-                points: list[tuple[str, np.ndarray, bool]], scale: float = 1.0, style: dict | None = None) -> None:
+                points: list[tuple[str, np.ndarray, bool]], scale: float = 1.0,
+                style: dict | None = None) -> list[tuple[str, float, float, float]]:
     """The points (name, reference-frame xyz, current) where they are in space: cyan
     balls (yellow: the point being captured again) with their names. ``style`` (the View
     menu, POINT_STYLE keys): in perspective each is a ball of ball_mm at its real distance
     (half as big at twice the distance), else fixed_px; either way kept between min_px and
-    max_px. Farther ones are drawn first, so nearer ones cover them."""
+    max_px. Farther ones are drawn first, so nearer ones cover them. Returns where each
+    was drawn (name, x, y, radius in picture pixels), nearest last (for clicking them)."""
     st = clean_style(style or {})
     text = max(0.45, image.shape[1] / 1900) * st["label_scale"]
     cam = [ref.apply(p[1]) for p in points]
     drawn = [(c[2], name, current, q) for (name, _, current), c, q in zip(points, cam, _project_cam(calib, cam))
              if q is not None]
+    out = []
     for depth, name, current, q in sorted(drawn, key=lambda d: -d[0]):
         at = (round(q[0] * scale), round(q[1] * scale))
         r_cam = (point_radius_px(calib, depth, st["ball_mm"]) if st["size_mode"] == "perspective"
@@ -447,6 +450,8 @@ def draw_points(image: np.ndarray, calib: CameraCalibration, ref: Pose,
         cv2.circle(image, at, r, color, -1, cv2.LINE_AA)
         if st["labels"]:
             _label(image, name, (at[0] + r + 3, at[1] - r), color, text)
+        out.append((name, float(at[0]), float(at[1]), float(r)))
+    return out
 
 
 def _label(image: np.ndarray, text: str, at: tuple[int, int], color: tuple, size: float) -> None:
@@ -457,14 +462,15 @@ def _label(image: np.ndarray, text: str, at: tuple[int, int], color: tuple, size
 def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale: float = 1.0,
          points: list[tuple[str, np.ndarray, bool]] | None = None, show_points: bool = True,
          show_tip: bool = True, ref_pose: Pose | None = None, probe_pose: Pose | None = None,
-         style: dict | None = None) -> None:
+         style: dict | None = None) -> list[tuple[str, float, float, float]]:
     """Draw on the camera picture (in place; `scale` = picture pixels per camera pixel):
     reference board (blue) and wand (green) markers, targets (magenta crosses, should sit on
     the screen's crosshairs), the overlay - the captured points where they are in space
     (cyan, named; `points` = (name, reference xyz, current), default the session's;
     needs the reference board) and the wand's tip (red crosshair; needs only the wand) -
     and a border by state with the hold-still progress. ``ref_pose`` / ``probe_pose``:
-    steadied poses to place the overlay with (default the latest frame's)."""
+    steadied poses to place the overlay with (default the latest frame's). Returns where
+    the points were drawn (``draw_points``)."""
     calib = session.calib
     h, w = image.shape[:2]
     dot = max(3, w // 320)
@@ -486,10 +492,11 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
             if q is not None:
                 cv2.drawMarker(image, (round(q[0] * scale), round(q[1] * scale)), (255, 0, 255), cv2.MARKER_CROSS,
                                dot * 6, max(1, dot // 2))
+    drawn = []
     if ref is not None and show_points:
         if points is None:
             points = [(p.name, p.xyz, False) for p in session.points]
-        draw_points(image, calib, ref, points, scale, style)
+        drawn = draw_points(image, calib, ref, points, scale, style)
     probe = probe_pose or (step.sample.probe if step.sample is not None else session.last_probe)
     if probe is not None and show_tip:
         q = _project_cam(calib, [probe.apply(session.tip_offset)])[0]
@@ -504,6 +511,7 @@ def draw(image: np.ndarray, session: DigitizeSession, step: DigitizeStep, scale:
         cv2.rectangle(image, (0, 0), (w - 1, h - 1), color, thick)
         if step.state == "holding":
             cv2.rectangle(image, (0, h - thick * 2), (round(w * step.progress), h), color, -1)
+    return drawn
 
 
 def save_points(session: DigitizeSession, points_csv: Path, frames_csv: Path) -> None:

@@ -70,6 +70,12 @@ board screen.
   end (Digitize's Save is **Finish**: its points are saved as they come). Preview can't
   be stopped: it is what runs when nothing else does. While a job runs its settings
   form is hidden, so its numbers (tip x y z, points) show.
+- **Points on the views** (Preview and Digitize draw the project's points): **click a
+  point** on a camera view to pick it: its row in the point list is lit (orange) and
+  scrolled into sight. **Right-click a point** for its menu: its coordinates (mm, the
+  project's frame), its confidence, **Hide** (the eye in the list shows it again) and
+  **Delete** (Undo brings it back). The pointer turns to a hand over a point; a click
+  anywhere else still shows that view alone.
 - **Undo / Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z; not while typing in a field): the open
   project's edits, newest first: points added, captured (also by Digitize), removed,
   renamed or typed, imports, the 3-point frame, joining or discarding waiting points,

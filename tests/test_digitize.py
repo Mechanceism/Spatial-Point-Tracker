@@ -217,3 +217,17 @@ def test_point_style_fixed_size_and_limits():
     assert area(300.0, size_mode="fixed", fixed_px=20) > 3 * area(300.0, size_mode="fixed", fixed_px=10)
     near, capped = area(200.0), area(200.0, max_px=5)  # 4 mm at 200 mm: ~28 px, capped at 5
     assert capped < near / 10 and area(5000.0, min_px=8) > area(5000.0) * 3  # far: kept at 8 px
+
+
+def test_draw_points_says_where_each_point_is_for_clicking():
+    from spt.digitize import CAMERA, draw_points
+
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+    img = np.zeros((SIZE[1] // 2, SIZE[0] // 2, 3), np.uint8)
+    pts = [("far", np.array([0.0, 0.0, 900.0]), False), ("near", np.array([20.0, 0.0, 300.0]), False),
+           ("behind", np.array([0.0, 0.0, -100.0]), False)]
+    drawn = draw_points(img, calib, CAMERA, pts, scale=0.5)
+    assert [d[0] for d in drawn] == ["far", "near"]  # nearest last (drawn on top); none behind the camera
+    name, x, y, r = drawn[1]
+    assert x == pytest.approx(0.5 * (K[0, 2] + K[0, 0] * 20 / 300), abs=1) and y == pytest.approx(0.5 * K[1, 2], abs=1)
+    assert r > drawn[0][3] and img[round(y), round(x), 0] > 200  # the ball is there

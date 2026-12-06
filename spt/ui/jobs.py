@@ -205,7 +205,8 @@ class PreviewJob(Job):
                 cv2.circle(view, (round(x * scale), round(y * scale)), 3, color, -1, cv2.LINE_AA)
         points = self._points()
         if seen.get("ref") is not None and points:
-            digitize.draw_points(view, source.calib, seen["ref"], points, scale, getattr(self.hub, "overlay", None))
+            drawn = digitize.draw_points(view, source.calib, seen["ref"], points, scale, getattr(self.hub, "overlay", None))
+            source.drawn = (view.shape[1], view.shape[0], drawn)
 
     def state(self) -> dict:
         with self.lock:
@@ -871,12 +872,14 @@ class DigitizeJob(Job):
         points = self.project.overlay_points() if self.project is not None else None
         waiting = self.project.waiting_points() if self.project is not None else []
         with self.lock:
-            digitize.draw(view, self.session, self.step, scale, points=points,
-                          show_points=overlay.get("points", True), show_tip=overlay.get("tip", True),
-                          ref_pose=self.ref_s, probe_pose=self.probe_s, style=overlay)
+            drawn = digitize.draw(view, self.session, self.step, scale, points=points,
+                                  show_points=overlay.get("points", True), show_tip=overlay.get("tip", True),
+                                  ref_pose=self.ref_s, probe_pose=self.probe_s, style=overlay)
             if waiting and overlay.get("points", True):  # camera coordinates: no board needed
-                digitize.draw_points(view, self.src.calib, digitize.CAMERA,
-                                     [(f"{n} (waiting)", xyz, True) for n, xyz in waiting], scale, overlay)
+                drawn = drawn + [(n.removesuffix(" (waiting)"), x, y, r) for n, x, y, r in digitize.draw_points(
+                    view, self.src.calib, digitize.CAMERA, [(f"{n} (waiting)", xyz, True) for n, xyz in waiting],
+                    scale, overlay)]
+        source.drawn = (view.shape[1], view.shape[0], drawn)
 
     def state(self) -> dict:
         with self.lock:

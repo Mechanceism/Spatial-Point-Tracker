@@ -310,6 +310,12 @@ class UIServer:
             hub.log(f"board screen: layout {shown['layout']} on monitor {monitor}"
                     + (f", scene {shown['scene']}" if shown.get("scene") else ""))
             self._check_bend(monitor, shown["layout"], pitch, log=True)
+            for sh in shown.get("shared") or []:
+                hub.log(f"WARNING: monitor {sh['monitor']} shows the {sh['board']} board too ({sh['layout']} layout): "
+                        "the same markers on two screens. Fine while each camera sees only one screen; a camera "
+                        "seeing both is confused. Jobs on automatic use the latest screen showing the reference "
+                        f"board (monitor {monitor} now); pick another screen's scene in a job's reference board "
+                        "setting for a camera that sees that one.")
             return {"screen": shown}
         if path == "/api/screen/curve":
             # A curved monitor: its radius (mm, 0 = flat), kept per monitor.

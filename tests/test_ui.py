@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import http.client
 import json
+from pathlib import Path
 import threading
 import time
 
@@ -651,7 +652,7 @@ def test_boards_window_downloads_makes_prints_and_knows_a_curved_monitor(server,
     assert "bend" not in json.loads(request(server, "GET", "/api/state")[2])["screen"]
 
 
-def test_board_screens_one_per_monitor_never_the_same_board(monkeypatch):
+def test_board_screens_one_per_monitor_the_same_board_said(monkeypatch, tmp_path):
     from spt.display import Monitor
     from spt.ui import screen as scr
 
@@ -659,16 +660,26 @@ def test_board_screens_one_per_monitor_never_the_same_board(monkeypatch):
                                                        Monitor(3, "B", 2560, 0, 1920, 1080, False)])
     bs = scr.BoardScreen(save_scenes=False)
     monkeypatch.setattr(bs, "_ensure_thread", lambda: None)  # no windows here
+    from spt import paths
+
+    monkeypatch.setattr(paths, "SCENES", tmp_path)
+    saving = scr.BoardScreen()
+    monkeypatch.setattr(saving, "_ensure_thread", lambda: None)
+    saving.show(3, "measure", 0.153)
+    saving.show(1, "measure", 0.2)  # the same layout on another monitor: its own scene file
+    assert [Path(x["scene"]).name for x in saving.states()] == ["scene_measure_monitor1.json", "scene_measure.json"]
     bs.show(3, "reference", 0.153)
     bs.show(1, "target", 0.2)
     assert [(x["monitor"], x["layout"]) for x in bs.states()] == [(1, "target"), (3, "reference")]
     assert bs.state()["monitor"] == 3  # the jobs' screen: the one with the reference board
-    with pytest.raises(ValueError, match="same markers"):
-        bs.show(1, "measure", 0.2)  # its reference board is on monitor 3 already
+    shown = bs.show(1, "measure", 0.2)  # its reference board is on monitor 3 too: allowed, said
+    assert shown["shared"] == [{"monitor": 3, "board": "reference", "layout": "reference"}]
+    assert bs.state()["monitor"] == 1  # the latest with the reference board
+    bs.show(3, "measure", 0.153)  # the same layout on two monitors: a scene file each
+    assert [Path(x["scene"]).name if x["scene"] else None for x in bs.states()] == [None, None]  # (not saved here)
     bs.show(3, "calib", 0.153)  # another layout on the same monitor replaces its own
     bs.hide(3)
-    assert bs.state()["monitor"] == 1 and len(bs.states()) == 1
-    bs.show(1, "measure", 0.2)
+    assert bs.state()["monitor"] == 1 and len(bs.states()) == 1 and not bs.show(1, "measure", 0.2)["shared"]
     bs.hide()
     assert bs.states() == [] and bs.state() is None
 

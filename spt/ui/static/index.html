@@ -175,9 +175,10 @@
     <div id="screen-bend" class="small"></div>
     <table id="screen-list"><tbody></tbody></table>
     <p id="screen-none" class="muted small">No board screen showing.</p>
-    <div class="muted small">One board screen per monitor, several at once. Two screens can't show the same
-      board (the same markers seen twice): e.g. the reference layout on one, the target layout on another. The jobs
-      use the screen showing the reference board.</div>
+    <div class="muted small">One board screen per monitor, several at once. Two screens may show the same board
+      (the same markers): fine while each camera sees only one of them; a camera seeing both is confused. Jobs on
+      automatic use the latest screen showing the reference board; a job's reference board setting can pick another
+      screen's scene (the same layout on two monitors is saved as scene_&lt;layout&gt;_monitor&lt;N&gt;).</div>
     <div class="muted small">Layouts: measure (reference + target, the accuracy test), calib (one big board, for
       Calibrate camera), reference, target, touch (crosshairs). Boards are measured as flat: a curved monitor
       bends them (set its radius to see by how much).</div>

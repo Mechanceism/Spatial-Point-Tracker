@@ -42,12 +42,14 @@ board screen.
     shown on that monitor), **Show on this monitor** / **Hide all**. **One board screen
     per monitor, several at once** (e.g. one per display): each monitor has its own
     full-screen window, listed with its layout, size check and its own **Hide**; showing
-    another layout on a monitor replaces that monitor's. Two screens can't show the same
-    board (the same markers would be seen twice and confuse the camera): Show refuses,
-    naming the screen that has it (e.g. reference on one, target on another is fine).
-    The jobs (automatic reference board, Measure, Calibrate on screen) use the screen
-    showing the reference board (the latest shown, if several). Each layout shown is
-    saved as `output/scenes/scene_<layout>.json` like `show`. If Windows scales a
+    another layout on a monitor replaces that monitor's. Two screens may show the same
+    board (the same markers): fine while each camera sees only one of them (a camera
+    seeing both is confused); the log warns and the screen's row says so. The jobs
+    (automatic reference board, Measure, Calibrate on screen) use the screen showing the
+    reference board (the latest shown, if several); a job's reference board setting can
+    pick another screen's scene. Each layout shown is saved as
+    `output/scenes/scene_<layout>.json` like `show`; the same layout on a second monitor
+    (another size) as `scene_<layout>_monitor<N>.json`. If Windows scales a
     window, its line turns red: the boards are not the size the scene file says. (A
     window is made on its own monitor: one moved between monitors kept the first
     monitor's size, 1920 x 1080 on a 2560 x 1080 screen; fixed.)

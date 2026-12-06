@@ -40,9 +40,11 @@ def last_pitch(monitor_name: str) -> float | None:
 
 class BoardScreen:
     """Board screens: one full-screen window per monitor (several at once, e.g. one per
-    display). Two screens never show the same board (the same markers would be seen
-    twice). ``state()`` is the main one, which the jobs use: the one showing the
-    reference board (the latest shown, if several), else the latest shown."""
+    display). Two screens may show the same board (the same markers): fine while each
+    camera sees only one of them; ``shared`` in a screen's state names the others, and
+    the same layout on two monitors gets a scene file per monitor. ``state()`` is the
+    main one, which the jobs use automatically: the one showing the reference board
+    (the latest shown, if several), else the latest shown."""
 
     def __init__(self, save_scenes: bool = True):
         self.save_scenes = save_scenes
@@ -74,19 +76,17 @@ class BoardScreen:
             raise ValueError(f"no monitor {monitor}")
         scene = make_scene(mon.width, mon.height, pitch_mm, layout, monitor=mon.name)
         ids = {b.spec.name: {int(i) for i in b.spec.ids} for b in scene.boards}
+        shared = []  # boards another screen shows too: fine while each camera sees one screen
         with self._lock:
             for other, boards in self._ids.items():
                 if other == monitor or other not in self.screens:
                     continue
                 for name, have in boards.items():
-                    clash = [n for n, mine in ids.items() if mine & have]
-                    if clash:
-                        raise ValueError(
-                            f"monitor {other} shows the {name} board already ({self.screens[other]['layout']} "
-                            f"layout): the {clash[0]} board has the same markers, so one camera seeing both would "
-                            "be confused. Show a layout with other boards here (e.g. reference on one screen, "
-                            "target on another), or hide that screen first")
-        out = paths.scene(layout)
+                    if any(mine & have for mine in ids.values()):
+                        shared.append({"monitor": other, "board": name, "layout": self.screens[other]["layout"]})
+            same_layout = any(sc["layout"] == layout for m, sc in self.screens.items() if m != monitor)
+        # Each screen's own truth: the same layout on two monitors (other sizes) needs two scene files.
+        out = paths.SCENES / f"scene_{layout}_monitor{monitor}.json" if same_layout else paths.scene(layout)
         if self.save_scenes:
             out.parent.mkdir(parents=True, exist_ok=True)
             scene.save(out)
@@ -96,7 +96,7 @@ class BoardScreen:
             self._ids[monitor] = ids
             self.screens[monitor] = {"monitor": monitor, "layout": layout, "pitch_mm": pitch_mm, "size_ok": None,
                                      "scene": str(out) if self.save_scenes else None, "error": "",
-                                     "boards": sorted(ids), "order": self._order}
+                                     "boards": sorted(ids), "order": self._order, "shared": shared}
             shown = dict(self.screens[monitor])
         self._commands.put(("show", monitor, scene.image(), mon))
         return shown

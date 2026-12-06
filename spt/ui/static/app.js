@@ -221,6 +221,11 @@ function renderScreens(screens, main) {
       else if (sc.size_ok) lines.push(el("div", { class: "muted small" }, "size ok"));
       const bend = bendLine(sc);
       if (bend) lines.push(el("div", { class: "small " + bend.cls }, bend.text));
+      const others = screens.filter((o) => o.monitor !== sc.monitor && (o.boards || []).some((b) => (sc.boards || []).includes(b)));
+      if (others.length) {
+        lines.push(el("div", { class: "small warn" }, "same board as " + others.map((o) => `monitor ${o.monitor}`).join(", ")
+          + ": fine while each camera sees only one of these screens"));
+      }
       return el("tr", {}, el("td", {}, ...lines), el("td", { class: "x-cell" }, hide));
     });
     $("screen-list").querySelector("tbody").replaceChildren(...rows);

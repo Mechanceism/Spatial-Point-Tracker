@@ -27,7 +27,8 @@ position is known exactly, so the measurement is compared with an exact value in
 of a steel rule. The pixel pitch doesn't even need to be precise: it scales the boards
 and the true value together, so it cancels out of the comparison.
 
-**Curved monitors can't be used**: a 1800R curve bows a 380 mm board by about 10 mm.
+**Curved monitors** bow a 380 mm board by about 10 mm (1800R): measured bent since the UI's curve
+radius (docs/UI.md, Curved monitors); the `show` command here makes flat scenes only.
 
 ```
 python -m spt monitors                                          # find the monitor number

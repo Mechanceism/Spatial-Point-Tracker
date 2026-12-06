@@ -55,7 +55,8 @@ board screen.
     window, its line turns red: the boards are not the size the scene file says. (A
     window is made on its own monitor: one moved between monitors kept the first
     monitor's size, 1920 x 1080 on a 2560 x 1080 screen; fixed.)
-  - **Curve radius** (per monitor, kept; 0 = flat): see *Curved monitors* below.
+  - **Curve radius** (per monitor, kept; 0 = flat): its boards are shown and measured
+    bent; see *Curved monitors* below.
   - **Board or marker? Reference or target?** (fold-out): a **board** is a chessboard
     with a marker in each white square (ChArUco): many corners at known spacing, an exact
     pose from one view, can't flip; a **marker** is one ArUco square (4 corners), cheap
@@ -334,19 +335,32 @@ drive it. The commands stay for scripting and tests.
 
 ## Curved monitors
 
-Every measurement treats a board as flat. On a curved monitor (an "1800R" screen bends
-left-right with a radius of 1800 mm) a board drawn on the screen bends with it: by
-R (1 - cos(w / 2R)) for a board w mm wide. Set the monitor's **curve radius** in the
-Boards window: it then says how far each board shown bends (green up to 0.05 mm,
-orange up to 0.2 mm, red beyond), and the log warns when a layout is shown. On 1800R,
-only boards up to about 27 mm wide are flat enough; the measure layout's boards
-(200-350 mm) bend 3-8 mm. So a curved monitor is not usable for measuring as things
-are: use a flat one (the Kamvas).
+On a curved monitor (an "1800R" screen bends left-right with a radius of 1800 mm) a
+board drawn on the screen bends with it, by R (1 - cos(w / 2R)) for a board w mm wide:
+on 1800R the measure layout's boards (200-350 mm) bend 3-8 mm. Set the monitor's
+**curve radius** in the Boards window (kept per monitor; changing it shows the layout
+again) and its boards are **measured bent, where they really are**:
 
-What real support would need: the board's corners placed on the cylinder (3D points,
-not a plane) wherever a screen board is used (its pose, Measure's truth, the screen
-calibrations), from the radius and where the board sits on the screen; poses work
-with such points, camera calibration needs a starting guess of the lens. Not done.
+- The scene saved for the layout keeps the radius (`curve_mm`). Each board's corners
+  lie on the cylinder, keeping their length along the screen; a board's frame is the
+  plane touching it at its centre column (so its middle is where a flat board's would
+  be, its left and right edges come forward). Boards elsewhere on the screen are turned
+  with the screen there, and Measure's truth, the touch targets and Digitize's
+  automatic reference board all follow.
+- A pose is solved as if the board were flat, then refined on its bent corners.
+- Tested on synthetic photos of a 2560 x 1080, 1800R screen: the bend known, the
+  target measures as well as on a flat screen; taken as flat, it is 25-37 mm off.
+- **The radius must be right**: the bend scales with it (a radius 10 % off puts the
+  bend 10 % off: 0.3-0.8 mm on the measure layout). A screen sold as 1800R may not be
+  exactly that.
+- **Camera calibration needs a flat board**: Calibrate camera with the board screen on a
+  curved monitor, and Calibrate on screen there, are refused (use a flat screen or a
+  printed board).
+- Reference maps grown on a curved board screen keep the board's bend (`bend_mm` in the
+  map's board), like a new board's marker dictionary.
+
+The Boards window still says how far each board bends (green up to 0.05 mm: flat enough
+even without the radius).
 
 ## What it looks like
 

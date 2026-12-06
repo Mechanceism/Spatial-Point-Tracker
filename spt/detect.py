@@ -77,13 +77,14 @@ class BoardDetector:
             np.asarray(ids, dtype=np.int32).reshape(-1),
         )
 
-    def match(self, det: Detection) -> tuple[np.ndarray, np.ndarray]:
-        """Board-frame 3D points and their pixel positions for a detection."""
+    def match(self, det: Detection, flat: bool = False) -> tuple[np.ndarray, np.ndarray]:
+        """Board-frame 3D points and their pixel positions for a detection (on a curved
+        screen: where the corners really are, unless ``flat``)."""
         obj, img = self.board.matchImagePoints(det.corners.reshape(-1, 1, 2), det.ids.reshape(-1, 1))
-        return (
-            np.asarray(obj, dtype=np.float32).reshape(-1, 3),
-            np.asarray(img, dtype=np.float32).reshape(-1, 2),
-        )
+        obj = np.asarray(obj, dtype=np.float64).reshape(-1, 3)
+        if not flat:
+            obj = self.spec.bent(obj)
+        return obj.astype(np.float32), np.asarray(img, dtype=np.float32).reshape(-1, 2)
 
 
 def draw_detection(image: np.ndarray, *dets: Detection | None, max_side: int = 1600) -> np.ndarray:

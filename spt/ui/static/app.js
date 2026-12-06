@@ -211,9 +211,10 @@ const FLAT_ENOUGH_MM = 0.05;
 function bendLine(sc) {
   if (!sc || !sc.bend) return null;
   const level = sc.bend.some((b) => b.level === "bad") ? "bad" : sc.bend.some((b) => b.level === "warn") ? "warn" : "good";
-  return { cls: level, text: `curved (radius ${sc.curve_mm} mm): `
+  return { cls: level === "good" ? "good" : "warn", text: `curved (radius ${sc.curve_mm} mm): `
     + sc.bend.map((b) => `${b.board} ${b.width_mm} mm wide bends ${b.sag_mm.toFixed(2)} mm`).join(";  ")
-    + (level === "good" ? "  (flat enough)" : "  - boards are measured as flat: use a flat screen for measuring") };
+    + (level === "good" ? "  (flat enough)" : "  - measured bent, where they are: keep the radius right "
+      + "(calibrate cameras on a flat screen)") };
 }
 
 // The screens showing (one per monitor), each with its own Hide; and, for the monitor
@@ -249,8 +250,9 @@ function renderScreens(screens, main) {
   }
   const m = options && options.monitors.find((x) => String(x.index) === $("monitor").value);
   const r = (m && m.curve_mm) || 0;
-  const text = r > 0 ? `monitor ${m.index} is curved, radius ${r} mm: a board stays flat enough (${FLAT_ENOUGH_MM} mm) `
-    + `up to ${(2 * r * Math.acos(1 - FLAT_ENOUGH_MM / r)).toFixed(0)} mm wide` : "";
+  const text = r > 0 ? `monitor ${m.index} is curved, radius ${r} mm: its boards are shown and measured bent `
+    + `(flat enough without that: up to ${(2 * r * Math.acos(1 - FLAT_ENOUGH_MM / r)).toFixed(0)} mm wide). `
+    + "Camera calibration needs a flat screen." : "";
   if ($("screen-bend").textContent !== text) { $("screen-bend").textContent = text; $("screen-bend").className = "small warn"; }
 }
 

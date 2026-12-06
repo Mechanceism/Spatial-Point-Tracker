@@ -57,8 +57,11 @@ def estimate_pose(
         return None
     obj, img = detector.match(det)
     K, dist = calib.camera_matrix, calib.dist_coeffs
-    # IPPE is the robust solver for planar targets; LM then polishes the result.
-    ok, rvec, tvec = cv2.solvePnP(obj, img, K, dist, flags=cv2.SOLVEPNP_IPPE)
+    # IPPE is the robust solver for planar targets; LM then polishes the result. A board
+    # bent on a curved screen: IPPE on it as if flat, LM on where its corners really are.
+    bent = bool(getattr(detector.spec, "bend_mm", 0.0))
+    start = detector.match(det, flat=True)[0] if bent else obj
+    ok, rvec, tvec = cv2.solvePnP(start, img, K, dist, flags=cv2.SOLVEPNP_IPPE)
     if not ok:
         return None
     rvec, tvec = cv2.solvePnPRefineLM(obj, img, K, dist, rvec, tvec)

@@ -13,7 +13,7 @@ import json
 import math
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
@@ -108,9 +108,40 @@ class Scene:
     # Touch targets: name -> (x, y) screen position in pixel-edge coordinates (the
     # point between pixels), so the crosshair centre is exact.
     targets: dict[str, tuple[int, int]] = field(default_factory=dict)
+    # A curved monitor's radius (mm; 0: flat): the boards are bent with it (their specs'
+    # bend_mm) and placed on the cylinder.
+    curve_mm: float = 0.0
 
     def board(self, name: str) -> PlacedBoard | None:
         return next((b for b in self.boards if b.spec.name == name), None)
+
+    # -- where things are: the screen's frame -----------------------------------------------
+    # x along the screen (mm, from its centre column, as the chord for a curved screen),
+    # y down from the top row, z into the screen; a curved screen's edges come forward
+    # (negative z).
+    def scene_point(self, u: float, v: float) -> np.ndarray:
+        """The screen point at pixel-edge position (u, v)."""
+        s = (u - self.width_px / 2.0) * self.pitch_mm
+        r = self.curve_mm
+        if not r:
+            return np.array([s, v * self.pitch_mm, 0.0])
+        return np.array([r * np.sin(s / r), v * self.pitch_mm, -r * (1.0 - np.cos(s / r))])
+
+    def board_frame(self, b: PlacedBoard) -> tuple[np.ndarray, np.ndarray]:
+        """(R, o): a board's frame in the screen's frame, X_screen = R X_board + o (its
+        frame touches the screen at its centre column)."""
+        w = b.spec.size_mm[0]
+        u_c = b.origin_px[0] + b.square_px * b.spec.squares_x / 2.0
+        phi = (u_c - self.width_px / 2.0) * self.pitch_mm / self.curve_mm if self.curve_mm else 0.0
+        c, s = np.cos(phi), np.sin(phi)
+        R = np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+        centre = self.scene_point(u_c, b.origin_px[1])
+        return R, centre - R @ np.array([w / 2.0, 0.0, 0.0])
+
+    def in_board(self, name: str, xyz: np.ndarray) -> np.ndarray:
+        """A screen-frame point in a board's frame."""
+        R, o = self.board_frame(self.board(name))
+        return R.T @ (np.asarray(xyz, float) - o)
 
     def image(self) -> np.ndarray:
         img = np.full((self.height_px, self.width_px), 255, dtype=np.uint8)
@@ -134,25 +165,22 @@ class Scene:
         """Touch targets in the reference-board frame (mm). They lie on the pixel
         plane (z = 0); a tip touching the cover glass sits slightly in front of it
         (negative z)."""
-        ref = self.board("reference")
-        if ref is None:
+        if self.board("reference") is None:
             return {}
-        return {
-            name: np.array([(x - ref.origin_px[0]) * self.pitch_mm, (y - ref.origin_px[1]) * self.pitch_mm, 0.0])
-            for name, (x, y) in self.targets.items()
-        }
+        return {name: self.in_board("reference", self.scene_point(x, y)) for name, (x, y) in self.targets.items()}
 
     def truth(self, ref_corner: int = 0, tgt_corner: int = 0) -> np.ndarray | None:
         """Target corner in the reference-board frame (mm), if both are on this screen.
 
-        Screen x/y run the same way as board x/y, so the reference frame is the screen
-        shifted to the reference board's origin, and z is 0 for everything on it.
+        On a flat screen the reference frame is the screen shifted to the reference
+        board's origin (z 0 for everything on it); on a curved one each board's frame is
+        turned with the screen where it is.
         """
         ref, tgt = self.board("reference"), self.board("target")
         if ref is None or tgt is None:
             return None
-        offset = (np.subtract(tgt.origin_px, ref.origin_px)) * self.pitch_mm
-        return np.array([offset[0], offset[1], 0.0]) + tgt.spec.corner_xyz(tgt_corner)
+        R, o = self.board_frame(tgt)
+        return self.in_board("reference", R @ tgt.spec.corner_xyz(tgt_corner) + o)
 
     def known_mm(self, ref_corner: int = 0, tgt_corner: int = 0) -> float | None:
         t = self.truth(ref_corner, tgt_corner)
@@ -169,6 +197,7 @@ class Scene:
             "width_px": self.width_px,
             "height_px": self.height_px,
             "pitch_mm": self.pitch_mm,
+            "curve_mm": self.curve_mm,
             "boards": [
                 {"name": b.spec.name, "square_px": b.square_px, "square_mm": b.spec.square_mm,
                  "origin_px": list(b.origin_px)}
@@ -185,12 +214,15 @@ class Scene:
         if data.get("format") != FORMAT:
             raise ValueError(f"unsupported scene format: {data.get('format')}")
         pitch = data["pitch_mm"]
+        curve = float(data.get("curve_mm") or 0.0)
         boards = [
-            PlacedBoard(BOARDS[b["name"]].scaled(b["square_px"] * pitch), b["square_px"], tuple(b["origin_px"]))
+            PlacedBoard(replace(BOARDS[b["name"]].scaled(b["square_px"] * pitch), bend_mm=curve), b["square_px"],
+                        tuple(b["origin_px"]))
             for b in data["boards"]
         ]
         targets = {k: tuple(v) for k, v in data.get("targets", {}).items()}
-        return cls(data["width_px"], data["height_px"], pitch, data["layout"], boards, data.get("monitor", ""), targets)
+        return cls(data["width_px"], data["height_px"], pitch, data["layout"], boards, data.get("monitor", ""), targets,
+                   curve)
 
     def save(self, path: str | Path) -> None:
         Path(path).write_text(json.dumps(self.to_json(), indent=2))
@@ -236,13 +268,16 @@ def scene_bend(scene: "Scene", radius_mm: float) -> list[dict]:
     return out
 
 
-def make_scene(width_px: int, height_px: int, pitch_mm: float, layout: str, monitor: str = "") -> Scene:
+def make_scene(width_px: int, height_px: int, pitch_mm: float, layout: str, monitor: str = "",
+               curve_mm: float = 0.0) -> Scene:
+    """A layout on a screen; ``curve_mm``: a curved screen's radius (0: flat)."""
     if layout not in LAYOUTS:
         raise ValueError(f"layout must be one of {LAYOUTS}")
     m = max(16, round(0.04 * height_px))  # white margin (quiet zone) around boards
+    curve_mm = float(curve_mm or 0.0)
 
     def placed(spec: BoardSpec, sq: int, x: int, y: int) -> PlacedBoard:
-        return PlacedBoard(spec.scaled(sq * pitch_mm), sq, (x, y))
+        return PlacedBoard(replace(spec.scaled(sq * pitch_mm), bend_mm=curve_mm), sq, (x, y))
 
     def centred(spec: BoardSpec) -> list[PlacedBoard]:
         sq = min((width_px - 2 * m) // spec.squares_x, (height_px - 2 * m) // spec.squares_y)
@@ -286,7 +321,7 @@ def make_scene(width_px: int, height_px: int, pitch_mm: float, layout: str, moni
             placed(REFERENCE, rsq, m, ry),
             placed(TARGET, tsq, width_px - m - tsq * TARGET.squares_x, ty),
         ]
-    return Scene(width_px, height_px, pitch_mm, layout, boards, monitor, targets)
+    return Scene(width_px, height_px, pitch_mm, layout, boards, monitor, targets, curve_mm)
 
 
 def show(scene: Scene, monitor: Monitor, seconds: float | None = None) -> tuple[int, int]:

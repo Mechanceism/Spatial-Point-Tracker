@@ -47,10 +47,11 @@ REFERENCE_MAP_COLOR = (255, 120, 0)  # BGR blue: mapped pieces (the reference bo
 UNMAPPED_COLOR = (0, 160, 255)  # BGR orange: seen, not in the map yet
 
 
-def root_map(square_mm: float, name: str = "reference") -> MarkerMap:
-    """A map of just the reference board (its square size as measured / shown)."""
+def root_map(square_mm: float, name: str = "reference", spec=None) -> MarkerMap:
+    """A map of just the reference board (its square size as measured / shown; ``spec``:
+    the board itself, e.g. bent on a curved board screen)."""
     m = MarkerMap(name, extras={"kind": "reference", "root": ROOT})
-    m.add_board(REFERENCE.scaled(square_mm))
+    m.add_board(spec if spec is not None else REFERENCE.scaled(square_mm))
     return m
 
 

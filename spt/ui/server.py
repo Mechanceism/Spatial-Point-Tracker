@@ -93,6 +93,8 @@ class UIServer:
         self.webcams = webcams
         self._map_cache: dict = {}  # reference map name -> (mtime, pieces, root source)
         self._bend: dict[int, dict] = {}  # monitor -> its board screen's boards bent on a curved monitor
+        if self.screen is not None:  # a curved monitor's boards are shown (and measured) bent
+            self.screen.curve_of = self.settings.monitor_curve
         self.stopping = threading.Event()
         self.httpd = _bind(host, port)
         self.httpd.app = self
@@ -163,9 +165,9 @@ class UIServer:
         return sc
 
     def _check_bend(self, monitor: int, layout: str, pitch_mm: float, log: bool = False) -> None:
-        """On a curved monitor, how far each board shown bends out of flat (boards are
-        measured as flat): kept for the page, and a warning in the log."""
-        from ..display import FLAT_ENOUGH_MM, flat_width_mm, make_scene, scene_bend
+        """On a curved monitor, how far each board shown bends out of flat: kept for the
+        page, and said in the log (the boards are measured bent, so the radius must be right)."""
+        from ..display import make_scene, scene_bend
 
         self._bend.pop(monitor, None)
         mon = next((m for m in self.screen.monitors() if m["index"] == monitor), None)
@@ -175,10 +177,10 @@ class UIServer:
         boards = scene_bend(make_scene(mon["width"], mon["height"], pitch_mm, layout), radius)
         self._bend[monitor] = {"layout": layout, "radius_mm": radius, "boards": boards}
         if log and any(b["level"] != "ok" for b in boards):
-            self.hub.log("WARNING: the board screen is curved (radius {:g} mm): ".format(radius)
+            self.hub.log("board screen: curved, radius {:g} mm: ".format(radius)
                          + ", ".join(f"{b['board']} {b['width_mm']:g} mm wide bends {b['sag_mm']:.2f} mm" for b in boards)
-                         + f"; boards are measured as flat, so this is error. Flat enough (<= {FLAT_ENOUGH_MM} mm): "
-                         f"{flat_width_mm(radius):.0f} mm wide at most. Use a flat screen for measuring.")
+                         + ". The boards are measured bent, where they really are, so the radius must be right: "
+                         "a radius 10 % off puts the bend 10 % off. Camera calibration still needs a flat screen.")
 
     def project_state(self) -> dict | None:
         p = self.hub.project
@@ -427,7 +429,8 @@ class UIServer:
             states = getattr(self.screen, "states", lambda: [self.screen.state()] if self.screen.state() else [])
             sc = next((x for x in states() if x.get("monitor") == monitor), None)
             self._bend.pop(monitor, None)
-            if sc:
+            if sc:  # shown again: its scene (the boards' bend) follows the radius
+                self.screen.show(monitor, sc["layout"], sc["pitch_mm"])
                 self._check_bend(monitor, sc["layout"], sc["pitch_mm"], log=True)
             return {}
         if path in ("/api/prints/board", "/api/prints/markers"):

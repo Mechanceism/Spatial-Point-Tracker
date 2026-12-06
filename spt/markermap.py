@@ -33,6 +33,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .boards import DICTIONARY as BOARD_DICTIONARY
 from .boards import BoardSpec
 from .pose import Pose, _pose_covariance
 
@@ -118,6 +119,10 @@ class MarkerMap:
         local = np.array([spec.corner_xyz(i) for i in range(n)], float)
         board = {"name": spec.name, "squares_x": spec.squares_x, "squares_y": spec.squares_y,
                  "square_mm": spec.square_mm, "marker_mm": spec.marker_mm, "first_id": spec.first_id}
+        if spec.dictionary != BOARD_DICTIONARY:  # a new board of a set: the loose markers' dictionary
+            board["dictionary"] = spec.dictionary
+        if spec.bend_mm:  # on a curved screen
+            board["bend_mm"] = spec.bend_mm
         el = Element(f"b:{spec.name}", local, np.eye(3) if R is None else R, np.zeros(3) if t is None else t,
                      "board", board=board)
         self.elements[el.key] = el
@@ -186,7 +191,8 @@ class MarkerMap:
             return self.add_group(key, np.array(e["group"]["local"], float), g,
                                   None if e.get("size") is None else float(e["size"]), R=R, t=t)
         return self.add_board(BoardSpec(**{k: e["board"][k] for k in
-                                           ("name", "squares_x", "squares_y", "square_mm", "marker_mm", "first_id")}),
+                                           ("name", "squares_x", "squares_y", "square_mm", "marker_mm", "first_id",
+                                            "dictionary", "bend_mm") if k in e["board"]}),
                               R=R, t=t)
 
     def element_json(self, key: str) -> dict:

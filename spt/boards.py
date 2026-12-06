@@ -3,6 +3,11 @@
 Board coordinates are millimetres with the origin at the top-left outer corner of
 the pattern, x to the right, y down (as printed) and z into the board. A board
 pose (R, t) maps board coordinates to camera coordinates: X_cam = R @ X + t.
+
+A board shown on a curved monitor (``bend_mm``: the screen's radius) is bent around
+a vertical axis: its frame is the plane touching it at its centre column (the flat
+board's frame there), and its corners lie on the cylinder, the edges towards the
+viewer (negative z).
 """
 
 from __future__ import annotations
@@ -25,6 +30,20 @@ class BoardSpec:
     marker_mm: float
     first_id: int
     dictionary: int = DICTIONARY
+    bend_mm: float = 0.0  # shown on a curved screen of this radius (mm); 0: flat
+
+    def bent(self, xyz: np.ndarray) -> np.ndarray:
+        """Flat board-frame points (N x 3 or 3) where they are on the curved screen
+        (the same points if flat): the length along the screen is kept."""
+        xyz = np.asarray(xyz, dtype=np.float64)
+        if not self.bend_mm:
+            return xyz
+        r, half = float(self.bend_mm), self.size_mm[0] / 2.0
+        a = (xyz[..., 0] - half) / r
+        out = xyz.copy()
+        out[..., 0] = half + r * np.sin(a)
+        out[..., 2] = xyz[..., 2] - r * (1.0 - np.cos(a))
+        return out
 
     @property
     def marker_count(self) -> int:
@@ -62,7 +81,7 @@ class BoardSpec:
     def corner_xyz(self, corner_id: int) -> np.ndarray:
         """Board-frame position (mm) of a ChArUco (inner chessboard) corner."""
         corners = self.cv_board().getChessboardCorners()
-        return np.asarray(corners[corner_id], dtype=np.float64).reshape(3)
+        return self.bent(np.asarray(corners[corner_id], dtype=np.float64).reshape(3))
 
 
 # The fixed reference (defines the measurement frame) and the moving target

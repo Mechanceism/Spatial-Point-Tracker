@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -126,7 +127,8 @@ class PreviewJob(Job):
         self._markers = MarkerDetector()
         self._boards = {name: BoardDetector(spec) for name, spec in BOARDS.items()}
         self._seen: dict[str, dict] = {}  # source key -> latest numbers and detections
-        self._ref_pose: dict[float | None, BoardDetector] = {}  # for the project's points, by square size
+        self._ref_pose: dict = {}  # BoardSpec -> its detector: the reference for the project's points
+        self._scene_ref: tuple = (None, None)  # ((scene file, mtime), its reference board spec)
         self._smooth: dict[str, PoseSmoother] = {}  # per camera: the reference pose, steadied
         self._maps: dict[str, MarkerMap | None] = {}  # reference maps by file name (None: unreadable)
 
@@ -179,9 +181,29 @@ class PreviewJob(Job):
         if det is None:
             return None
         square = self.hub.project.reference_square_mm()
-        if square not in self._ref_pose:
-            self._ref_pose[square] = BoardDetector(REFERENCE.scaled(square))
-        return estimate_pose(self._ref_pose[square], det, source.calib)
+        spec = self._screen_reference(square) or REFERENCE.scaled(square)
+        if spec not in self._ref_pose:
+            self._ref_pose[spec] = BoardDetector(spec)
+        return estimate_pose(self._ref_pose[spec], det, source.calib)
+
+    def _screen_reference(self, square: float | None):
+        """The board screen's reference board (bent on a curved screen), if the points
+        were measured with a board of its size."""
+        shown = getattr(self.hub, "screen_state", lambda: None)()
+        path = (shown or {}).get("scene")
+        if not path:
+            return None
+        try:
+            key = (path, Path(path).stat().st_mtime)
+            if self._scene_ref[0] != key:
+                b = Scene.load(path).board("reference")
+                self._scene_ref = (key, b.spec if b is not None else None)
+        except (OSError, ValueError, KeyError):
+            return None
+        spec = self._scene_ref[1]
+        if spec is None or (square is not None and abs(spec.square_mm - square) > 0.01):
+            return None
+        return spec
 
     def _map(self, name: str) -> MarkerMap | None:
         if name not in self._maps:
@@ -613,12 +635,17 @@ class DigitizeJob(Job):
                         "as the printed one - hide it while using the printed pieces")
             scene_file = ""
         on_screen = scene_file not in ("", "printed")  # the board screen's reference board
+        ref_spec = None  # the reference board itself (the board screen's: bent on a curved screen)
         if scene_file not in ("", "printed"):
             scene = Scene.load(scene_file)
             ref_b = scene.board("reference")
             if ref_b is None:
                 raise ValueError("the scene has no reference board")
             ref_square = ref_square or ref_b.spec.square_mm
+            ref_spec = replace(ref_b.spec.scaled(ref_square), bend_mm=ref_b.spec.bend_mm)
+            if scene.curve_mm:
+                hub.log(f"digitize: the board screen is curved (radius {scene.curve_mm:g} mm): its boards are "
+                        "measured bent, where they really are")
             targets = scene.target_points()
             # Loose markers learned on an earlier run with this layout: measure from them too.
             layout = Path(scene_file).stem.removeprefix("scene_")
@@ -637,14 +664,15 @@ class DigitizeJob(Job):
                             {"root_source": "printed"})
         if o.get("learn", "on") == "on" and not self.camera_frame:
             start_map = ref_map or refmap.root_map(ref_square or REFERENCE.square_mm,
-                                                   f"{hub.project.name if getattr(hub, 'project', None) else 'digitize'}")
+                                                   f"{hub.project.name if getattr(hub, 'project', None) else 'digitize'}",
+                                                   ref_spec)
             self.learner = refmap.RefMapSession(self.src.calib, start_map,
                                                 exclude={k for k in ("b:target",) if on_screen})
             ref_map = self.learner.map
             hub.log("digitize: learning new reference pieces: a printed piece seen with the reference, the camera "
                     "still, joins it" + (" (loose markers only: the board screen shows the boards)" if on_screen else ""))
         pieces = self.learner.catalog if self.learner is not None else None  # live: its groups follow
-        self.session = digitize.DigitizeSession(self.src.calib, REFERENCE.scaled(ref_square), probe, targets,
+        self.session = digitize.DigitizeSession(self.src.calib, ref_spec or REFERENCE.scaled(ref_square), probe, targets,
                                                 frames_per_point=_num(o, "frames", int),
                                                 camera_frame=self.camera_frame, ref_map=ref_map,
                                                 ref_pieces=pieces,
@@ -1218,6 +1246,9 @@ class CalibrateJob(Job):
         if scene_file:
             placed = Scene.load(scene_file).board("reference")
             square = placed.spec.square_mm if placed else None
+            if placed is not None and placed.spec.bend_mm:
+                raise ValueError("camera calibration needs a flat board: this board screen is curved "
+                                 f"(radius {placed.spec.bend_mm:g} mm). Use a flat screen or a printed board")
         self.spec = REFERENCE.scaled(square)
         self.cfg = guided.GuideConfig(min_views=_num(o, "min_views", int), target_coverage=_num(o, "coverage"),
                                       max_rms=_num(o, "max_rms"), rational=o.get("rational") == "yes")
@@ -1395,6 +1426,9 @@ class CalibrateScreenJob(Job):
         mon = {m.index: m for m in list_monitors()}.get(shown["monitor"])
         if mon is None:
             raise ValueError(f"no monitor {shown['monitor']}")
+        if shown.get("curve_mm"):
+            raise ValueError(f"camera calibration needs a flat screen: monitor {shown['monitor']} is curved "
+                             f"(radius {shown['curve_mm']:g} mm)")
         self.before = {k: shown[k] for k in ("monitor", "layout", "pitch_mm")}
         self.mon_size, self.pitch = (mon.width, mon.height), float(shown["pitch_mm"])
         self.cfg = screencal.ScreenCalConfig(min_placements=_num(o, "min_placements", int),

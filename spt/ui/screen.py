@@ -65,8 +65,11 @@ class BoardScreen:
         return [{"index": m.index, "name": m.name, "width": m.width, "height": m.height, "primary": m.primary,
                  "pitch_mm": last_pitch(m.name)} for m in mons]
 
+    curve_of = staticmethod(lambda monitor_name: 0.0)  # a monitor's curve radius (mm); the UI server sets it
+
     def show(self, monitor: int, layout: str, pitch_mm: float) -> dict:
-        """Show a layout on a monitor (its own window; another layout there replaces it)."""
+        """Show a layout on a monitor (its own window; another layout there replaces it).
+        A curved monitor's boards are bent with it (its radius from ``curve_of``)."""
         if layout not in LAYOUTS:
             raise ValueError(f"layout must be one of {LAYOUTS}")
         if not pitch_mm or pitch_mm <= 0:
@@ -74,7 +77,7 @@ class BoardScreen:
         mon = {m.index: m for m in list_monitors()}.get(monitor)
         if mon is None:
             raise ValueError(f"no monitor {monitor}")
-        scene = make_scene(mon.width, mon.height, pitch_mm, layout, monitor=mon.name)
+        scene = make_scene(mon.width, mon.height, pitch_mm, layout, monitor=mon.name, curve_mm=self.curve_of(mon.name))
         ids = {b.spec.name: {int(i) for i in b.spec.ids} for b in scene.boards}
         shared = []  # boards another screen shows too: fine while each camera sees one screen
         with self._lock:
@@ -95,6 +98,7 @@ class BoardScreen:
             self._order += 1
             self._ids[monitor] = ids
             self.screens[monitor] = {"monitor": monitor, "layout": layout, "pitch_mm": pitch_mm, "size_ok": None,
+                                     "curve_mm": scene.curve_mm,
                                      "scene": str(out) if self.save_scenes else None, "error": "",
                                      "boards": sorted(ids), "order": self._order, "shared": shared}
             shown = dict(self.screens[monitor])

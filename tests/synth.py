@@ -45,3 +45,33 @@ def render(boards: list[tuple[BoardSpec, np.ndarray, np.ndarray]], K: np.ndarray
                                    borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 0
         canvas[mask] = warped[mask]
     return cv2.resize(canvas, (w, h), interpolation=cv2.INTER_AREA)
+
+
+def render_screen(scene, R: np.ndarray, t: np.ndarray, K: np.ndarray = K, size: tuple[int, int] = SIZE,
+                  supersample: int = 2) -> np.ndarray:
+    """A photo of a scene on its screen, flat or curved (scene.curve_mm), with the
+    camera at (R, t): X_cam = R X_screen + t in the scene's screen frame (x from the
+    centre column, y down from the top, z into the screen)."""
+    w, h = size
+    ss = supersample
+    img = scene.image()
+    us, vs = np.meshgrid((np.arange(w * ss) + 0.5) / ss - 0.5, (np.arange(h * ss) + 0.5) / ss - 0.5)
+    rays = np.linalg.inv(K) @ np.stack([us.ravel(), vs.ravel(), np.ones(us.size)])
+    d = R.T @ rays  # directions in the screen frame
+    c = -R.T @ t  # the camera's centre
+    p, r = scene.pitch_mm, scene.curve_mm
+    if r:  # the cylinder x^2 + (z + r)^2 = r^2 (axis in front of the screen); the camera is inside it
+        a = d[0] ** 2 + d[2] ** 2
+        b = 2 * (c[0] * d[0] + (c[2] + r) * d[2])
+        cc = c[0] ** 2 + (c[2] + r) ** 2 - r ** 2
+        lam = (-b + np.sqrt(np.maximum(b * b - 4 * a * cc, 0))) / (2 * a)
+        x, y, z = c[:, None] + lam * d
+        s = r * np.arctan2(x, z + r)
+    else:
+        lam = -c[2] / d[2]
+        x, y, _ = c[:, None] + lam * d
+        s = x
+    map_u = (s / p + scene.width_px / 2.0 - 0.5).reshape(us.shape).astype(np.float32)
+    map_v = (y / p - 0.5).reshape(us.shape).astype(np.float32)
+    out = cv2.remap(img, map_u, map_v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+    return cv2.resize(out, (w, h), interpolation=cv2.INTER_AREA)

@@ -201,3 +201,19 @@ def test_points_are_drawn_bigger_when_nearer():
         return int(np.count_nonzero(img[..., 0] > 200))  # the cyan ball
 
     assert area(300.0) > 3 * area(600.0) > 0  # area goes with 1 / distance squared
+
+
+def test_point_style_fixed_size_and_limits():
+    from spt.digitize import CAMERA, draw_points
+
+    calib = CameraCalibration(SIZE, K.copy(), np.zeros(5))
+
+    def area(z, **style):
+        img = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
+        draw_points(img, calib, CAMERA, [("p", np.array([0.0, 0.0, z]), False)], style={"labels": False, **style})
+        return int(np.count_nonzero(img[..., 0] > 200))
+
+    assert area(300.0, size_mode="fixed", fixed_px=10) == area(900.0, size_mode="fixed", fixed_px=10)
+    assert area(300.0, size_mode="fixed", fixed_px=20) > 3 * area(300.0, size_mode="fixed", fixed_px=10)
+    near, capped = area(200.0), area(200.0, max_px=5)  # 4 mm at 200 mm: ~28 px, capped at 5
+    assert capped < near / 10 and area(5000.0, min_px=8) > area(5000.0) * 3  # far: kept at 8 px

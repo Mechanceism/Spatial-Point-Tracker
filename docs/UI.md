@@ -131,7 +131,13 @@ board screen.
   is seen, and every captured point of the project where it is in space (a cyan ball with
   its name; yellow for the point selected to capture again). Each ball is drawn 4 mm in
   radius at its real distance (true perspective: half as big at twice the distance), and
-  farther ones are drawn first, so near and far points tell apart without moving the camera. Preview shows the points
+  farther ones are drawn first, so near and far points tell apart without moving the camera.
+  The **View** menu (beside the eyes) sets how points are drawn: *perspective* (a ball of
+  the given radius, default 4 mm, at its real distance) or *fixed* (the same radius at
+  every distance); the smallest and largest radius (pixels of the camera picture: in
+  perspective, far points never vanish and near ones never swamp the view); names on or
+  off and their size; Reset to defaults. Remembered with the eyes
+  (`output/ui/settings.json`). Preview shows the points
   too, in every calibrated camera. **The points need the reference board in view**:
   they are measured from it, and placed by it (with the square size they were measured
   with), so they stay in place as the camera or the object moves. Without the board,

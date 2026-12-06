@@ -436,16 +436,25 @@ def test_project_commands(server, tmp_path, monkeypatch):
     assert opts["projects"] == ["My part"]
     assert json.loads(request(server, "GET", "/api/settings")[2])["project"] == "My part"
     # The overlay's eyes (all points, the tip): in the state and remembered.
-    assert json.loads(request(server, "GET", "/api/state")[2])["overlay"] == {"points": True, "tip": True}
+    eyes = lambda o: {k: o[k] for k in ("points", "tip")}  # noqa: E731
+    assert eyes(json.loads(request(server, "GET", "/api/state")[2])["overlay"]) == {"points": True, "tip": True}
     status, _, body = request(server, "POST", "/api/overlay", {"tip": False})
-    assert status == 200 and json.loads(body)["overlay"] == {"points": True, "tip": False}
+    assert status == 200 and eyes(json.loads(body)["overlay"]) == {"points": True, "tip": False}
+    # The View menu: point size settings, checked and clamped, remembered.
+    o = json.loads(request(server, "POST", "/api/overlay",
+                           {"size_mode": "fixed", "fixed_px": 14, "max_px": 9999, "min_px": "x", "labels": False,
+                            "size_mode_typo": 1})[2])["overlay"]
+    assert o["size_mode"] == "fixed" and o["fixed_px"] == 14 and o["max_px"] == 300 and o["min_px"] == 2
+    assert o["labels"] is False and "size_mode_typo" not in o
+    assert request(server, "POST", "/api/overlay", {"size_mode": "sideways"})[0] == 200  # ignored
+    assert json.loads(request(server, "GET", "/api/settings")[2])["overlay"]["size_mode"] == "fixed"
     assert json.loads(request(server, "GET", "/api/settings")[2])["overlay"]["tip"] is False
     # Remembered: a new run opens it again.
     again = UIServer(CameraHub(opener=fake_opener), FakeScreen(), port=0, token="k",
                      settings=Settings(tmp_path / "settings.json"), webcams=lambda: [])
     try:
         assert again.hub.project is not None and again.hub.project.name == "My part"
-        assert again.hub.overlay == {"points": True, "tip": False}
+        assert {k: again.hub.overlay[k] for k in ("points", "tip", "size_mode", "fixed_px")} ==             {"points": True, "tip": False, "size_mode": "fixed", "fixed_px": 14}
         assert again.hub.project.point("front").hidden
     finally:
         again.httpd.server_close()

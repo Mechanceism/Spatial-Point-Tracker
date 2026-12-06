@@ -119,3 +119,13 @@ svg.eye { width: 16px; height: 16px; display: block; }
 #points th:nth-child(4), #points th:nth-child(5), #points th:nth-child(6) { text-align: right; }
 #points td.coord input.rename { width: 5.5em; text-align: right; }
 #points th:nth-child(7), #points td.conf { padding-left: 10px; }
+#view-menu { position: relative; }
+#view-menu > summary { cursor: pointer; padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; list-style: none; }
+#view-menu > summary::after { content: " \25BE"; }
+#view-menu[open] > summary { border-color: var(--accent); }
+#view-menu .view-panel { position: absolute; right: 0; z-index: 20; margin-top: 4px; padding: 10px; width: 300px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  display: grid; gap: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
+#view-menu .view-panel label { display: grid; grid-template-columns: 1fr 1.1fr; align-items: center; gap: 6px; }
+#view-menu .view-panel input[type=number], #view-menu .view-panel select { width: 100%; }
+#view-menu .view-panel input[type=checkbox] { justify-self: start; }

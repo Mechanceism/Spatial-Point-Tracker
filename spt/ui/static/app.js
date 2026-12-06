@@ -518,10 +518,21 @@ function setEye(button, open, what, text) {
   button.classList.toggle("off", !open);
 }
 
+const VIEW_KEYS = ["size_mode", "ball_mm", "fixed_px", "min_px", "max_px", "labels", "label_scale"];
+
 function renderOverlay(o) {
   if (!o) return;
   setEye($("eye-tip"), o.tip, "the wand's tip", o.tip ? "tip" : "tip hidden");
   setEye($("eye-points"), o.points, "all points", o.points ? "points" : "points hidden");
+  for (const k of VIEW_KEYS) {  // the View menu (not the field being typed in)
+    const input = $("v-" + k);
+    if (!input || input === document.activeElement || o[k] === undefined) continue;
+    if (input.type === "checkbox") input.checked = !!o[k];
+    else if (String(input.value) !== String(o[k])) input.value = o[k];
+  }
+  const fixed = o.size_mode === "fixed";
+  $("v-ball_mm").disabled = fixed;
+  $("v-fixed_px").disabled = !fixed;
 }
 
 // Which reference board the chosen job will use (its real size matters), and the board
@@ -707,6 +718,14 @@ function startEdit(cell, value, save) {
 function wireProject() {
   $("eye-tip").onclick = () => post("/api/overlay", { tip: !state.overlay.tip }).catch(() => {});
   $("eye-points").onclick = () => post("/api/overlay", { points: !state.overlay.points }).catch(() => {});
+  for (const k of VIEW_KEYS) {
+    const input = $("v-" + k);
+    input.addEventListener("change", () => {
+      const v = input.type === "checkbox" ? input.checked : input.type === "number" ? Number(input.value) : input.value;
+      post("/api/overlay", { [k]: v }).then((r) => renderOverlay(r.overlay)).catch(() => {});
+    });
+  }
+  $("v-reset").onclick = () => post("/api/overlay", { reset_style: true }).then((r) => renderOverlay(r.overlay)).catch(() => {});
   $("project-pick").onchange = async (ev) => {
     const name = ev.target.value;
     try { await post(name ? "/api/project/open" : "/api/project/close", { name }); } catch (e) { projectSig = null; }

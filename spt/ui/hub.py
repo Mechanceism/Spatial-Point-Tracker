@@ -22,6 +22,7 @@ import numpy as np
 from .. import paths
 from ..calibration import CameraCalibration
 from ..cameras import FpsMeter
+from ..digitize import POINT_STYLE
 
 VIEW_WIDTH = 960  # live views are sent this wide
 VIEW_FPS = 15.0  # at most this often per camera
@@ -115,7 +116,8 @@ class CameraHub:
         self.sources: dict[str, Source] = {}
         self.job = None  # spt.ui.jobs.Job
         self.screen_state: Callable[[], dict | None] = lambda: None  # what the board screen shows
-        self.overlay = {"points": True, "tip": True}  # what jobs draw on the views (the page's eyes)
+        # What jobs draw on the views: the page's eyes, and how points are drawn (View menu).
+        self.overlay = {"points": True, "tip": True, **POINT_STYLE}
         self.idle_job: Callable | None = None  # makes the job run when no other does (Preview)
         self.project = None  # spt.project.Project: Digitize captures into it when open
         self._lock = threading.RLock()

@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import paths
 from ..display import LAYOUTS
+from ..digitize import POINT_STYLE, clean_style
 from ..project import Project, list_projects
 from .hub import CameraHub, SourceSpec, list_calibrations
 from ..display import Scene
@@ -97,7 +98,9 @@ class UIServer:
         self.allowed_hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
         self.allowed_origins = {f"http://{h}" for h in self.allowed_hosts}
         saved = self.settings.get().get("overlay") or {}
-        self.hub.overlay.update({k: bool(v) for k, v in saved.items() if k in self.hub.overlay})
+        self.hub.overlay.update({k: bool(saved[k]) for k in ("points", "tip") if k in saved})
+        self.hub.overlay.update(clean_style(saved, {k: v for k, v in self.hub.overlay.items()
+                                                    if k not in ("points", "tip")}))
         last = self.settings.get().get("project")
         if last and (self.projects_root / last / "project.json").exists():
             try:
@@ -244,6 +247,9 @@ class UIServer:
             for key in ("points", "tip"):
                 if key in body:
                     hub.overlay[key] = bool(body[key])
+            if body.get("reset_style"):
+                hub.overlay.update(POINT_STYLE)
+            hub.overlay.update(clean_style(body, {k: v for k, v in hub.overlay.items() if k not in ("points", "tip")}))
             self.settings.overlay_set(hub.overlay)
             return {"overlay": dict(hub.overlay)}
         if path == "/api/screen/hide":

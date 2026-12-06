@@ -539,3 +539,21 @@ def test_project_reference_pieces_listed_and_removed(server, tmp_path, monkeypat
     assert request(server, "POST", "/api/project/piece_restore", {"key": "m136"})[0] == 200  # add back
     ref = json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"]
     assert [(x["name"], bool(x.get("removed"))) for x in ref["pieces"]] == [("reference board", False), ("136", False)]
+    # Markers grouped into one piece, one taken out of it and back, then ungrouped.
+    m = refmap.MarkerMap.load(tmp_path / "maps" / "bench.refmap.json")
+    m.add_marker(137, 25.0, R=np.diag([1.0, -1.0, -1.0]), t=np.array([340.0, 40.0, 0.0]))
+    m.save(tmp_path / "maps" / "bench.refmap.json")
+    assert request(server, "POST", "/api/project/piece_group", {"keys": "m136"})[0] == 400
+    status, _, body = request(server, "POST", "/api/project/piece_group", {"keys": ["m136", "m137"]})
+    assert status == 200 and b"grouped 136, 137" in body
+    ref = json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"]
+    grp = [x for x in ref["pieces"] if x["kind"] == "group"]
+    assert [x["name"] for x in ref["pieces"]] == ["reference board", "group 136+137"]
+    assert [mb["name"] for mb in grp[0]["members"]] == ["136", "137"]
+    assert request(server, "POST", "/api/project/piece_remove", {"key": "m137"})[0] == 200
+    ref = json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"]
+    assert [mb["out"] for mb in ref["pieces"][1]["members"]] == [False, True] and ref["pieces"][2]["removed"]
+    assert request(server, "POST", "/api/project/piece_restore", {"key": "m137"})[0] == 200
+    assert request(server, "POST", "/api/project/piece_ungroup", {"key": "g:136+137"})[0] == 200
+    ref = json.loads(request(server, "GET", "/api/state")[2])["project"]["reference"]
+    assert [x["name"] for x in ref["pieces"]] == ["reference board", "136", "137"]

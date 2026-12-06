@@ -6,6 +6,8 @@ coordinates and a pose in the map frame:
 - ``m<id>``: one ArUco marker, its 4 corners (TL, TR, BR, BL) as a square of known
   side; local frame x right, y up, z out of the marker (towards the viewer).
 - ``b:<name>``: a ChArUco board, its chessboard corners in the board's own frame.
+- ``g:<ids>``: a group of markers held rigidly together (a printed sheet kept whole,
+  markers on one block): each member's 4 corners, in member order, in one frame.
 
 Two uses:
 
@@ -64,13 +66,24 @@ class Element:
     local: np.ndarray  # (n, 3) points in the element's own frame
     R: np.ndarray  # element -> map
     t: np.ndarray
-    kind: str = "marker"  # "marker" or "board"
+    kind: str = "marker"  # "marker", "board" or "group"
     size: float | None = None  # marker side (mm)
     board: dict | None = None  # board definition (spt.boards fields) for "board"
+    group: dict | None = None  # for "group": ids (members, in local order), out (members left out), layout
 
     def points(self, idx: np.ndarray | None = None) -> np.ndarray:
         local = self.local if idx is None else self.local[idx]
         return local @ self.R.T + self.t
+
+    def placed(self, R: np.ndarray, t: np.ndarray) -> "Element":
+        """A copy of this element at another pose."""
+        return Element(self.key, self.local.copy(), np.asarray(R, float), np.asarray(t, float), self.kind,
+                       self.size, None if self.board is None else dict(self.board),
+                       None if self.group is None else _copy_group(self.group))
+
+
+def _copy_group(g: dict) -> dict:
+    return {**g, "ids": list(g["ids"]), "out": list(g.get("out", []))}
 
 
 @dataclass
@@ -89,6 +102,15 @@ class MarkerMap:
         el = Element(f"m{marker_id}", local, np.eye(3) if R is None else R, np.zeros(3) if t is None else t,
                      "marker", size)
         self.elements[el.key] = el
+        return el
+
+    def add_group(self, key: str, local: np.ndarray, group: dict, size: float | None = None,
+                  R: np.ndarray | None = None, t: np.ndarray | None = None) -> Element:
+        """Markers held rigidly together: ``local`` is 4 corners per member of
+        ``group["ids"]``, in that order (TL, TR, BR, BL each)."""
+        el = Element(key, np.asarray(local, float).reshape(-1, 3), np.eye(3) if R is None else R,
+                     np.zeros(3) if t is None else t, "group", size, group=_copy_group(group))
+        self.elements[key] = el
         return el
 
     def add_board(self, spec: BoardSpec, R: np.ndarray | None = None, t: np.ndarray | None = None) -> Element:
@@ -110,9 +132,8 @@ class MarkerMap:
         return m
 
     def copy(self) -> "MarkerMap":
-        return MarkerMap(self.name, {k: Element(e.key, e.local.copy(), e.R.copy(), e.t.copy(), e.kind, e.size,
-                                                 None if e.board is None else dict(e.board))
-                                     for k, e in self.elements.items()}, dict(self.extras))
+        return MarkerMap(self.name, {k: e.placed(e.R.copy(), e.t.copy()) for k, e in self.elements.items()},
+                         dict(self.extras))
 
     def transformed(self, R: np.ndarray, t: np.ndarray) -> "MarkerMap":
         """The same map moved rigidly: X' = R X + t."""
@@ -132,6 +153,9 @@ class MarkerMap:
             d = {"kind": e.kind, "R": np.round(e.R, 9).tolist(), "t": np.round(e.t, 6).tolist()}
             if e.kind == "marker":
                 d["size"] = e.size
+            elif e.kind == "group":
+                d["size"] = e.size
+                d["group"] = {**e.group, "local": np.round(e.local, 4).tolist()}
             else:
                 d["board"] = e.board
             els[k] = d
@@ -157,6 +181,10 @@ class MarkerMap:
         R, t = np.array(e["R"], float), np.array(e["t"], float)
         if e["kind"] == "marker":
             return self.add_marker(int(key[1:]), float(e["size"]), R=R, t=t)
+        if e["kind"] == "group":
+            g = {k: v for k, v in e["group"].items() if k != "local"}
+            return self.add_group(key, np.array(e["group"]["local"], float), g,
+                                  None if e.get("size") is None else float(e["size"]), R=R, t=t)
         return self.add_board(BoardSpec(**{k: e["board"][k] for k in
                                            ("name", "squares_x", "squares_y", "square_mm", "marker_mm", "first_id")}),
                               R=R, t=t)

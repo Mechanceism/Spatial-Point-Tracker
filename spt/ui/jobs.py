@@ -169,7 +169,10 @@ class PreviewJob(Job):
         mmap = self._map(name) if name else None
         if mmap is not None:
             obs = observe_boards({k: d for k, d in boards.items() if f"b:{k}" in mmap.elements})
-            obs.update(observe_markers({i: c for i, c in markers.items() if f"m{i}" in mmap.elements}))
+            groups = refmap.groups_of(mmap)
+            grouped = {i for e in groups.values() for i in e.group["ids"]}
+            obs.update(refmap.group_obs(observe_markers({i: c for i, c in markers.items()
+                                                         if f"m{i}" in mmap.elements or i in grouped}), groups))
             return refmap.locate_map(mmap, obs, source.calib)
         det = boards.get("reference")
         if det is None:
@@ -465,7 +468,7 @@ class MapReferenceJob(Job):
         self.views = _num(o, "views", int)
         self.out = refmap.map_path(name)
         self.session = refmap.RefMapSession(self.src.calib, start, min_turn=_num(o, "min_turn"))
-        self.observer = refmap.RefObserver(self.session.catalog)
+        self.observer = refmap.RefObserver(self.session.catalog, self.session.map)
         self.obs: dict = {}
         self.step = refmap.RefStep("none")
         self.message, self.message_until = "", 0.0
@@ -637,9 +640,7 @@ class DigitizeJob(Job):
             ref_map = self.learner.map
             hub.log("digitize: learning new reference pieces: a printed piece seen with the reference, the camera "
                     "still, joins it" + (" (loose markers only: the board screen shows the boards)" if on_screen else ""))
-        pieces = None
-        if self.learner is not None:
-            pieces = MarkerMap("pieces", {**self.learner.catalog.elements, **ref_map.elements})
+        pieces = self.learner.catalog if self.learner is not None else None  # live: its groups follow
         self.session = digitize.DigitizeSession(self.src.calib, REFERENCE.scaled(ref_square), probe, targets,
                                                 frames_per_point=_num(o, "frames", int),
                                                 camera_frame=self.camera_frame, ref_map=ref_map,
@@ -762,37 +763,31 @@ class DigitizeJob(Job):
                 "learning": self.learner is not None and self.learner_on,
                 "pieces": refmap.pieces_info(m), "seen": [refmap.piece_name(k) for k in unlinked]}
 
-    def remove_piece(self, key: str) -> list[str]:
-        """Take a piece out of the reference while measuring (ignored while it stays where
-        it was; joins again if moved, or with put_back_piece)."""
+    def edit_pieces(self, op: str, arg) -> list[str]:
+        """Change the reference's pieces while measuring (refmap.edit_reference: remove,
+        restore, group, ungroup); saved at once."""
         with self.lock:
             if self.learner is not None:
-                self.learner.remove(key)
+                lines = refmap.edit_reference(self.learner, op, arg, self.session.last_obs)
             elif self.session.ref_map is not None:
-                refmap.take_out(self.session.ref_map, key)
+                lines = refmap.edit_reference(self.session.ref_map, op, arg)
             else:
                 raise ValueError("no reference map in use")
-            if self.map_file is not None:
+            if self.map_file is None and self.learner is not None:
+                self._save_map()
+            elif self.map_file is not None:
                 self.session.ref_map.save(self.map_file)
-            self.learned = [k for k in self.learned if k != key]
-        text = (f"removed {refmap.piece_name(key)} from the reference (grey; 'add back' puts it back, "
-                "or place it somewhere else to use it there)")
-        self.hub.log(f"digitize: {text}")
-        return [text]
+            if op == "remove":
+                self.learned = [k for k in self.learned if k != arg]
+        for ln in lines:
+            self.hub.log(f"digitize: {ln}")
+        return lines
+
+    def remove_piece(self, key: str) -> list[str]:
+        return self.edit_pieces("remove", key)
 
     def put_back_piece(self, key: str) -> list[str]:
-        with self.lock:
-            if self.learner is not None:
-                self.learner.put_back(key)
-            elif self.session.ref_map is not None:
-                refmap.put_back(self.session.ref_map, key)
-            else:
-                raise ValueError("no reference map in use")
-            if self.map_file is not None:
-                self.session.ref_map.save(self.map_file)
-        text = f"put {refmap.piece_name(key)} back in the reference, where it was measured"
-        self.hub.log(f"digitize: {text}")
-        return [text]
+        return self.edit_pieces("restore", key)
 
     def _to_project(self, point) -> None:
         """Name the capture after the project's current point and record it there; with
@@ -847,7 +842,7 @@ class DigitizeJob(Job):
                 numbers["frames kept across flickers"] = str(self.session.filled_frames)
             ref = self.session.last_ref
             if self.session.ref_map is not None and ref is not None and not self.camera_frame:
-                numbers["reference fit"] = f"{ref.rms_px:.2f} px (limit {self.session.max_rms_px:g})"
+                numbers["reference fit"] = f"{ref.rms_px:.2f} px (limit {self.session.ref_limit_px:g})"
             if self.session.left_out:
                 off = ", ".join(refmap.piece_name(k) for k in self.session.left_out)
                 numbers["left out (off from the others)"] = off

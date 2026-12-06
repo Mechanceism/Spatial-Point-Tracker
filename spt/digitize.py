@@ -96,6 +96,7 @@ class DigitizeSession:
     rearm_mm: float = 10.0  # move this far from the last point before the next capture
     snap_mm: float = 15.0  # a point within this of a target is matched to it
     max_rms_px: float = 1.0  # the reference board's fit (ChArUco corners: ~0.2 px)
+    max_map_rms_px: float = 2.0  # a reference map's (pieces on paper are flat to ~0.5 mm: ~1 px at 0.6 m)
     max_probe_rms_px: float = 2.0  # the wand's (marker corners on a printed prism: ~0.8 px, more when moving)
     auto_capture: bool = True  # holding still captures a point (else only capture_now)
     min_probe_points: int = MIN_POSE_CORNERS  # board corners, or marker corners for a map probe
@@ -117,7 +118,9 @@ class DigitizeSession:
             raise ValueError("the probe tip is not calibrated (run pivot first)")
         self.tip_offset = np.asarray(self.probe.tip.offset, dtype=np.float64)
         self.ref_detector = BoardDetector(self.reference)
-        self.ref_observer = (RefObserver(self.ref_pieces or self.ref_map) if self.ref_map is not None else None)
+        # The pieces looked for: the map's, and more to learn; groups are read live from both.
+        self.ref_observer = (RefObserver(*[m for m in (self.ref_pieces, self.ref_map) if m is not None])
+                             if self.ref_map is not None else None)
         self.last_obs: dict | None = None  # the pieces seen in the last frame (reference map mode)
         self.tracker = ProbeTracker(self.probe)
         tip = self.probe.tip
@@ -152,7 +155,7 @@ class DigitizeSession:
         probe = self.tracker.pose(probe_det, self.calib, self.min_probe_points)
         self.last_ref, self.last_probe = ref, probe
         why = "reference board not found" if ref is None else "probe not found" if probe is None else ""
-        for label, limit in (("reference board", self.max_rms_px), ("wand", self.max_probe_rms_px)):
+        for label, limit in (("reference board", self.ref_limit_px), ("wand", self.max_probe_rms_px)):
             pose = ref if label == "reference board" else probe
             if pose is not None and not pose.rms_px <= limit:  # (NaN fails too)
                 why = why or f"{label} fit {pose.rms_px:.2f} px (limit {limit:g}) - glare or blur?"
@@ -161,6 +164,11 @@ class DigitizeSession:
                 else:
                     probe = None
         return ref, probe, why
+
+    @property
+    def ref_limit_px(self) -> float:
+        """The reference's fit limit: a board's, or a map's (several pieces)."""
+        return self.max_map_rms_px if self.ref_observer is not None and not self.camera_frame else self.max_rms_px
 
     def locate(self, name: str, gray: np.ndarray) -> tuple[TipSample | None, str]:
         ref, probe, why = self._observe(gray)

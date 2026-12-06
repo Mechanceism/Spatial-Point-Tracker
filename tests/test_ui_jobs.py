@@ -884,3 +884,20 @@ def test_markers_learned_on_the_board_screen_are_used_again_with_that_layout(out
     job.start(hub)
     assert job.map_file == path and "m136" in job.session.ref_map.elements and job.ref_map_name == path.name
     assert refmap.printed_maps() == []  # automatic without the screen never takes it for the printed board
+    # Grouped while running: the map file, the learner and what Digitize looks for follow.
+    BLANK = np.zeros((SIZE[1], SIZE[0]), np.uint8)  # no boards in it; the markers are given
+    m.add_marker(137, 25.0, R=np.diag([1.0, -1.0, -1.0]), t=np.array([340.0, 40.0, 0.0]))
+    m.save(path)
+    job = DigitizeJob({"probe": str(probe_file), "scene": str(scene)})
+    job.start(hub)
+    lines = job.edit_pieces("group", ["m136", "m137"])
+    assert lines[0].startswith("grouped 136, 137") and "g:136+137" in refmap.MarkerMap.load(path).elements
+    assert "g:136+137" in job.learner.catalog.elements
+    corners = {136: np.zeros((4, 2)) + [100, 100], 137: np.zeros((4, 2)) + [200, 100]}
+    obs, dets = job.session.ref_observer.observe(BLANK, corners)
+    assert set(obs) == {"g:136+137"} and set(dets["g:136+137"]) == {136, 137}
+    job.edit_pieces("remove", "m137")
+    obs, _ = job.session.ref_observer.observe(BLANK, corners)
+    assert set(obs) == {"g:136+137", "m137"}  # out of the group: seen alone (grey)
+    job.edit_pieces("ungroup", "g:136+137")
+    assert set(job.session.ref_observer.observe(BLANK, corners)[0]) == {"m136", "m137"}

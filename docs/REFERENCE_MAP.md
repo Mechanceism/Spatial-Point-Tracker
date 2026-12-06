@@ -106,8 +106,32 @@ row: the piece, its size and its centre (mm, the reference board's frame).
   file keeps removed pieces under `extras.removed`, so this holds after a restart.
   Points already measured keep their coordinates.
 - On the camera view, the pieces in view are outlined by status: **blue** in the
-  reference, **orange** seen but not joined (yet), **grey** removed.
+  reference, **orange** seen but not joined (yet), **grey** removed, **red** left out
+  (off from the others, below).
 - The reference board can't be removed: it is the origin.
+
+## Groups: a sheet kept whole as one piece
+
+Markers held rigidly together (a printed sheet left uncut, markers stuck on one block)
+are better used as **one piece**: tick them in Reference pieces, **Group selected**.
+A group (`g:107-115`) is solved from all its corners at once, like a board: no flipped
+tilt, and its depth is as good as the whole sheet's size allows (a single 50 mm marker
+seen from one place can be several mm off in depth).
+
+- Markers all from **one printed page** take the print's layout (exact, from
+  `spt/markersheet.py`), so a member learned wrong is put right by the sheet (the log
+  names it). If the print doesn't match where they were measured (cut apart?), they
+  are grouped **as measured**.
+- Grouped while Digitize runs, the group is then **measured from the camera's view**
+  (one fit of all its corners; the members' places learned one by one are only a
+  start). Grouped with no Digitize running, it is placed by those places.
+- Each member has its own ✕ (under the group's row): **taken out**, the group carries
+  on without it, and it is listed as removed (grey; add back puts it back in the
+  group). **✕ on the group** removes the whole group: placed somewhere else, it is
+  learned there again as one. **ungroup** splits it back into single markers where the
+  group puts them.
+- A sheet's paper isn't perfectly flat (~0.5 mm): a group fits to about 1 px at 0.6 m,
+  so Digitize allows a reference map 2 px ("reference fit"), a single board 1 px.
 
 ## Measuring with it
 
@@ -135,8 +159,10 @@ Map reference from a few angles measures single pieces properly.
 ## Code
 
 `spt/refmap.py`: the printed catalogue, `RefObserver` (boards + loose markers in a
-frame), `RefMapSession` (keeping views, linking pieces by agreeing views), `build_map`,
-`locate_map`. The job: `MapReferenceJob` in `spt/ui/jobs.py`. Tests: `tests/test_refmap.py`
+frame, grouped markers as their group), `RefMapSession` (keeping views, linking pieces
+by agreeing views), `build_map`, `locate_map` (leaving out a piece that disagrees),
+groups (`make_group`, `printed_layout`, `group_obs`), `edit_reference` (remove, add back,
+group, ungroup: a running session or a map file). The job: `MapReferenceJob` in `spt/ui/jobs.py`. Tests: `tests/test_refmap.py`
 (a synthetic layout whose far pieces link only through others; the built map within
 0.5 mm of the truth).
 

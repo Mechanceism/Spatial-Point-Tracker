@@ -373,22 +373,30 @@ class UIServer:
         if what == "select":
             p.select(body.get("name") or None)
             return {}
-        if what in ("piece_remove", "piece_restore"):
+        if what in ("piece_remove", "piece_restore", "piece_group", "piece_ungroup"):
             from .. import refmap
 
-            key = _text_arg(body, "key")
-            back = what == "piece_restore"
+            op = {"piece_remove": "remove", "piece_restore": "restore", "piece_group": "group",
+                  "piece_ungroup": "ungroup"}[what]
+            if op == "group":
+                arg = body.get("keys")
+                if not isinstance(arg, list) or not all(isinstance(k, str) for k in arg):
+                    raise ApiError(400, "keys: a list of piece keys")
+            else:
+                arg = _text_arg(body, "key")
             job = hub.job
-            if getattr(job, "project", None) is p and hasattr(job, "remove_piece") and \
-                    getattr(job.session, "ref_map", None) is not None:
-                return {"lines": job.put_back_piece(key) if back else job.remove_piece(key)}
-            name = p.reference_map()
-            if not name:
-                raise ApiError(400, "the project has no reference map")
-            (refmap.restore_piece if back else refmap.remove_piece)(Path(paths.REFERENCE_MAPS) / name, key)
-            hub.log(f"project {p.name}: {'put back' if back else 'removed'} {refmap.piece_name(key)} "
-                    f"{'in' if back else 'from'} {name}")
-            return {}
+            try:
+                if getattr(job, "project", None) is p and hasattr(job, "edit_pieces") and                         getattr(job.session, "ref_map", None) is not None:
+                    return {"lines": job.edit_pieces(op, arg)}
+                name = p.reference_map()
+                if not name:
+                    raise ApiError(400, "the project has no reference map")
+                lines = refmap.edit_map_file(Path(paths.REFERENCE_MAPS) / name, op, arg)
+            except ValueError as e:
+                raise ApiError(400, str(e)) from e
+            for ln in lines:
+                hub.log(f"project {p.name} ({name}): {ln}")
+            return {"lines": lines}
         if what == "frame":
             if body.get("origin"):
                 p.set_frame(_text_arg(body, "origin"), _text_arg(body, "x"), _text_arg(body, "xy"))

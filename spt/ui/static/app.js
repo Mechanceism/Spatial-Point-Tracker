@@ -691,13 +691,14 @@ function renderProject(p) {
 
 // The project's reference pieces (its map): what is in use, so a piece isn't placed twice.
 let piecesSig = null;
+const pieceSel = new Set(); // markers ticked, to group
 function renderPieces(r) {
-  const sig = JSON.stringify(r);
+  const sig = JSON.stringify([r, [...pieceSel]]);
   if (sig === piecesSig) return;
   piecesSig = sig;
-  const n = r && r.pieces ? r.pieces.length : 0;
-  const inUse = r && r.pieces ? r.pieces.filter((x) => !x.removed).length : 0;
-  $("ref-pieces").querySelector("summary").textContent = `Reference pieces (${n ? inUse : "board only"})`;
+  const pieces = (r && r.pieces) || [];
+  const inUse = pieces.filter((x) => !x.removed).length;
+  $("ref-pieces").querySelector("summary").textContent = `Reference pieces (${pieces.length ? inUse : "board only"})`;
   let line = "The reference board only (no map yet): pieces placed while digitizing join it.";
   if (r && r.missing) line = `Map ${r.map} not found.`;
   else if (r) {
@@ -706,27 +707,60 @@ function renderPieces(r) {
       (r.live ? (r.learning ? " - Digitize is learning new pieces" : " - in use by Digitize") : "");
   }
   $("ref-map-line").textContent = line;
-  const rows = ((r && r.pieces) || []).map((x) => {
+  const groupable = new Set(pieces.filter((x) => x.kind === "marker" && !x.removed).map((x) => x.key));
+  for (const k of [...pieceSel]) if (!groupable.has(k)) pieceSel.delete(k);
+  const rows = [];
+  for (const x of pieces) {
     let del;
     if (x.origin) del = el("span", { class: "muted small", title: "the origin: points are measured in its frame" }, "origin");
     else if (x.removed) {
       del = el("button", { class: "small", title: `put ${x.name} back where it was measured` }, "add back");
       del.addEventListener("click", () => post("/api/project/piece_restore", { key: x.key }).catch(() => {}));
     } else {
-      del = el("button", { class: "row-x", title: `remove ${x.name} from the reference` }, "\u2715");
+      del = el("button", { class: "row-x", title: `remove ${x.name} from the reference` }, "✕");
       del.addEventListener("click", () => post("/api/project/piece_remove", { key: x.key }).catch(() => {}));
     }
-    return el("tr", { class: x.removed ? "removed" : "", title: x.removed ?
+    let pick = "";
+    if (groupable.has(x.key)) {
+      pick = el("input", { type: "checkbox", "aria-label": "select " + x.name + " to group" });
+      pick.checked = pieceSel.has(x.key);
+      pick.addEventListener("change", () => {
+        if (pick.checked) pieceSel.add(x.key); else pieceSel.delete(x.key);
+        renderPieces(r);
+      });
+    }
+    rows.push(el("tr", { class: x.removed ? "removed" : "", title: x.removed ?
       "removed: ignored while it stays here; place it somewhere else to use it there, or add it back" : "" },
+      el("td", { class: "sel-cell" }, pick),
       el("td", {}, x.name + (x.removed ? " (removed)" : "")), el("td", { class: "muted small" }, x.size),
       el("td", { class: "muted small", title: "centre, mm, in the reference board's frame" },
-        x.xyz.map((v) => v.toFixed(0)).join(", ")), el("td", { class: "x-cell" }, del));
-  });
+        x.xyz.map((v) => v.toFixed(0)).join(", ")), el("td", { class: "x-cell" }, del)));
+    if (x.members && !x.removed) {
+      // A group's markers: each can be taken out (and added back); ungroup splits it.
+      const chips = x.members.map((mb) => {
+        const chip = el("span", { class: "member" + (mb.out ? " out" : ""),
+          title: mb.out ? `${mb.name} is out of the group (listed below as removed)` : "" }, mb.name);
+        if (!mb.out) {
+          const bx = el("button", { class: "row-x", title: `take ${mb.name} out of the group` }, "✕");
+          bx.addEventListener("click", () => post("/api/project/piece_remove", { key: mb.key }).catch(() => {}));
+          chip.append(bx);
+        }
+        return chip;
+      });
+      const ug = el("button", { class: "small", title: "back to single markers, where the group puts them" }, "ungroup");
+      ug.addEventListener("click", () => post("/api/project/piece_ungroup", { key: x.key }).catch(() => {}));
+      rows.push(el("tr", { class: "group-members" }, el("td", {}),
+        el("td", { colspan: "3" }, el("div", { class: "members" }, ...chips)), el("td", { class: "x-cell" }, ug)));
+    }
+  }
   for (const s of (r && r.seen) || []) {
-    rows.push(el("tr", { class: "seen" }, el("td", {}, s), el("td", { class: "muted small", colspan: "3" },
+    rows.push(el("tr", { class: "seen" }, el("td", {}), el("td", {}, s), el("td", { class: "muted small", colspan: "3" },
       "seen, not joined yet: keep it in view with the reference, the camera still")));
   }
   $("pieces").querySelector("tbody").replaceChildren(...rows);
+  const gb = $("pieces-group");
+  gb.disabled = pieceSel.size < 2;
+  gb.textContent = pieceSel.size >= 2 ? `Group selected (${pieceSel.size})` : "Group selected";
 }
 
 // Edit a cell in place (a name or a coordinate): Enter or leaving it saves, Esc cancels.
@@ -789,6 +823,11 @@ function wireProject() {
     origin: $("frame-origin").value, x: $("frame-x").value, xy: $("frame-xy").value }));
   $("frame-ref").onclick = (ev) => busy(ev.target, () => post("/api/project/frame", { origin: null }));
   $("point-add").onclick = (ev) => busy(ev.target, () => post("/api/project/add", {}));
+  $("pieces-group").onclick = (ev) => {
+    const keys = [...pieceSel];
+    if (keys.length < 2) return;
+    busy(ev.target, async () => { await post("/api/project/piece_group", { keys }); pieceSel.clear(); });
+  };
   $("point-delete").onclick = (ev) => {
     const names = [...selected];
     if (!names.length) return;

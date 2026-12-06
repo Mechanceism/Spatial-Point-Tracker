@@ -14,6 +14,11 @@ candidate position. A piece joins the map once two views agree on where it is (a
 single small marker's pose can flip, so both of its solutions are candidates and the
 views decide). The build is a bundle adjustment (``spt.markermap.refine``) of every
 kept view, with the reference board held still.
+
+Markers held rigidly together (a printed sheet kept whole, markers on one block) can be
+**grouped** (``make_group``): one piece, ``g:<ids>``, whose members' corners are solved
+together. A printed sheet's layout is known from the print (``printed_layout``), so a
+grouped sheet is placed as precisely as a board, with no flip.
 """
 
 from __future__ import annotations
@@ -29,7 +34,7 @@ from . import paths
 from .boards import REFERENCE, TARGET, BoardSpec
 from .detect import BoardDetector
 from .markermap import (FIRST_LOOSE_ID, Element, MarkerDetector, MarkerMap, Observation, locate, observe_markers,
-                        refine)
+                        refine, rigid_fit, square_corners)
 from .pose import Pose, mean_pose, relative_pose
 from .probemap import angle_deg
 
@@ -53,20 +58,46 @@ def pieces_info(mmap: MarkerMap) -> list[dict]:
     """The pieces of a map for the page: key, name, kind, size, centre (mm, the
     reference board's frame); the origin first."""
     out = []
-    for k in sorted(mmap.elements, key=lambda k: (k != ROOT, not k.startswith("b:"),
-                                                  k[2:] if k.startswith("b:") else f"{int(k[1:]):06d}")):
+    for k in sorted(mmap.elements, key=piece_order):
         e = mmap.elements[k]
-        size = e.size if e.kind == "marker" else e.board["square_mm"]
-        out.append({"key": k, "name": piece_name(k), "kind": e.kind, "origin": k == ROOT,
-                    "size": f"{size:g} mm" + (" squares" if e.kind == "board" else ""),
-                    "xyz": [round(float(v), 1) for v in e.points().mean(0)]})
-    for k, corners in sorted(removed_pieces(mmap).items()):
-        e = mmap.extras["removed"][k]
-        size = e["size"] if e["kind"] == "marker" else e["board"]["square_mm"]
-        out.append({"key": k, "name": piece_name(k), "kind": e["kind"], "origin": False, "removed": True,
-                    "size": f"{size:g} mm" + (" squares" if e["kind"] == "board" else ""),
-                    "xyz": [round(float(v), 1) for v in corners.mean(0)]})
+        row = {"key": k, "name": piece_name(k), "kind": e.kind, "origin": k == ROOT, "size": _size_text(e),
+               "xyz": [round(float(v), 1) for v in _centre(e)]}
+        if e.kind == "group":
+            row["members"] = [{"key": f"m{i}", "name": str(i), "out": i in e.group.get("out", [])}
+                              for i in e.group["ids"]]
+            row["layout"] = e.group.get("layout", "measured")
+        out.append(row)
+    removed = removed_pieces(mmap)
+    for k in sorted(removed, key=piece_order):
+        e = MarkerMap().add_element_json(k, mmap.extras["removed"][k])
+        out.append({"key": k, "name": piece_name(k), "kind": e.kind, "origin": False, "removed": True,
+                    "size": _size_text(e), "xyz": [round(float(v), 1) for v in _centre(e, removed[k])]})
     return out
+
+
+def piece_order(k: str):
+    """Sort key: the reference board, then boards, groups, markers (by ID)."""
+    rank = 0 if k == ROOT else 1 if k.startswith("b:") else 2 if k.startswith("g:") else 3
+    return (rank, f"{int(k[1:]):06d}" if rank == 3 else k[2:])
+
+
+def _size_text(e: Element) -> str:
+    if e.kind == "board":
+        return f"{e.board['square_mm']:g} mm squares"
+    if e.kind == "group":
+        n = len(e.group["ids"])
+        return f"{n} x {e.size:g} mm markers" + (", as printed" if e.group.get("layout") == "printed" else "")
+    return f"{e.size:g} mm"
+
+
+def _centre(e: Element, corners: np.ndarray | None = None) -> np.ndarray:
+    """A piece's centre (map frame); a group's from the members in use."""
+    pts = e.points() if corners is None else np.asarray(corners)
+    if e.kind == "group":
+        out = set(e.group.get("out", []))
+        keep = [j for j, i in enumerate(e.group["ids"]) if i not in out] or list(range(len(e.group["ids"])))
+        pts = pts.reshape(-1, 4, 3)[keep].reshape(-1, 3)
+    return pts.mean(0)
 
 
 def take_out(m: MarkerMap, key: str) -> None:
@@ -74,6 +105,15 @@ def take_out(m: MarkerMap, key: str) -> None:
     back, and it is ignored while it stays there). Not the reference board: the origin."""
     if key == ROOT:
         raise ValueError("the reference board is the origin: it can't be removed")
+    g = group_of(m, key)
+    if key not in m.elements and g is not None:  # one marker of a group: the group carries on without it
+        e = m.elements[g]
+        j = e.group["ids"].index(int(key[1:]))
+        single = MarkerMap()
+        single.add_marker(int(key[1:]), e.size, e.points(np.arange(4 * j, 4 * j + 4)))
+        m.extras.setdefault("removed", {})[key] = {**single.element_json(key), "group": g}
+        e.group["out"] = sorted(set(e.group.get("out", [])) | {int(key[1:])})
+        return
     if key not in m.elements:
         raise ValueError(f"{piece_name(key)} is not in the reference")
     m.extras.setdefault("removed", {})[key] = m.element_json(key)
@@ -81,11 +121,169 @@ def take_out(m: MarkerMap, key: str) -> None:
 
 
 def put_back(m: MarkerMap, key: str) -> None:
-    """A removed piece back where it was measured."""
+    """A removed piece back where it was measured (a group's marker: back in its group)."""
     removed = m.extras.get("removed", {})
     if key not in removed:
         raise ValueError(f"{piece_name(key)} was not removed from this reference")
+    g = m.elements.get(removed[key].get("group", ""))
+    if g is not None and int(key[1:]) in g.group.get("out", []):  # taken out of a group: back into it
+        g.group["out"].remove(int(key[1:]))
+        removed.pop(key)
+        return
     m.add_element_json(key, removed.pop(key))
+
+
+def group_of(m: MarkerMap, key: str) -> str | None:
+    """The group (in use) a marker belongs to, if any."""
+    if not key.startswith("m"):
+        return None
+    mid = int(key[1:])
+    for k, e in m.elements.items():
+        if e.kind == "group" and mid in e.group["ids"] and mid not in e.group.get("out", []):
+            return k
+    return None
+
+
+def groups_of(*maps: MarkerMap) -> dict[str, Element]:
+    """The groups of maps, in use or removed (a removed group is still looked for as one
+    piece: it joins again as one if moved)."""
+    out: dict[str, Element] = {}
+    for m in maps:
+        for k, e in m.extras.get("removed", {}).items():
+            if e.get("kind") == "group":
+                out[k] = MarkerMap().add_element_json(k, e)
+        out.update({k: e for k, e in m.elements.items() if e.kind == "group"})
+    return out
+
+
+def printed_layout(ids: list[int], sizes: dict[int, float] | None = None) -> np.ndarray | None:
+    """The markers' corners as printed on one sheet (frame: x right, y up, z out of the
+    paper; mm), 4 per marker in the order of ``ids``; None if they aren't all on one
+    printed page (spt/markersheet.py lays the pages out)."""
+    from .markersheet import layout, page_boxes, quiet
+
+    sizes = loose_sizes() if sizes is None else sizes
+    if any(i not in sizes for i in ids) or len({sizes[i] for i in ids}) != 1:
+        return None
+    size = sizes[ids[0]]
+    first = min(i for i, v in sizes.items() if v == size)
+    cols, rows = layout(size)
+    per_page = cols * rows
+    if per_page == 0 or len({(i - first) // per_page for i in ids}) != 1:
+        return None
+    boxes, q = page_boxes(size), quiet(size)
+    out = []
+    for i in ids:
+        bx, by = boxes[(i - first) % per_page]
+        x, y = bx + q, -(by + q)  # the page's y runs down
+        out.append([[x, y, 0.0], [x + size, y, 0.0], [x + size, y - size, 0.0], [x, y - size, 0.0]])
+    return np.array(out, float).reshape(-1, 3)
+
+
+def group_key(ids: list[int]) -> str:
+    ids = sorted(ids)
+    run = ids == list(range(ids[0], ids[-1] + 1)) and len(ids) > 2
+    return "g:" + (f"{ids[0]}-{ids[-1]}" if run else "+".join(str(i) for i in ids))
+
+
+def make_group(m: MarkerMap, keys: list[str], sizes: dict[int, float] | None = None,
+               max_print_mm: float = 6.0) -> tuple[str, list[str]]:
+    """Group markers of a map into one rigid piece, where they are now. Markers all
+    from one printed sheet take the print's layout (exact), placed by the best fit to
+    where they were measured; a member off from that fit by more than a few mm was
+    measured wrong, and the sheet now places it. Returns the group's key and a report."""
+    keys = sorted(set(keys), key=piece_order)
+    if len(keys) < 2:
+        raise ValueError("pick two or more markers to group")
+    for k in keys:
+        if k not in m.elements or m.elements[k].kind != "marker":
+            raise ValueError(f"{piece_name(k)}: only markers in the reference can be grouped")
+    ids = [int(k[1:]) for k in keys]
+    measured = np.vstack([m.elements[k].points() for k in keys])
+    size = min(m.elements[k].size for k in keys)
+    key = group_key(ids)
+    lines = []
+    printed = printed_layout(ids, sizes)
+    if printed is not None:
+        use = list(range(len(ids)))
+        for _ in range(2):  # fit, then again without members clearly off
+            idx = np.concatenate([np.arange(4 * j, 4 * j + 4) for j in use])
+            R, t = rigid_fit(printed[idx], measured[idx])
+            off = np.linalg.norm(printed @ R.T + t - measured, axis=1).reshape(-1, 4).mean(1)
+            ok = [j for j in range(len(ids)) if off[j] <= max(3.0, 2.5 * float(np.median(off)))]
+            if ok == use or len(ok) < 2:
+                break
+            use = ok
+        rms = float(np.sqrt(np.mean(off[use] ** 2)))
+        if rms <= max_print_mm:
+            c = printed.mean(0)
+            g = {"ids": ids, "out": [], "layout": "printed"}
+            e = m.add_group(key, printed - c, g, size, R=R, t=R @ c + t)
+            lines.append(f"grouped {', '.join(map(str, ids))} as printed on their sheet "
+                         f"(the print matches where they were measured within {rms:.1f} mm)")
+            moved = [f"{i} ({off[j]:.0f} mm)" for j, i in enumerate(ids) if off[j] > 3.0]
+            if moved:
+                lines.append("  measured off, now placed by the sheet: " + ", ".join(moved))
+        else:
+            printed = None
+            lines.append(f"the print doesn't match where they are ({rms:.0f} mm: cut apart?): grouped as measured")
+    if printed is None:
+        c = measured.mean(0)
+        e = m.add_group(key, measured - c, {"ids": ids, "out": [], "layout": "measured"}, size, t=c)
+        if not lines:
+            lines.append(f"grouped {', '.join(map(str, ids))} where they were measured")
+    for k in keys:
+        del m.elements[k]
+    del e
+    return key, lines
+
+
+def ungroup(m: MarkerMap, key: str) -> list[str]:
+    """A group back into single markers, each where the group puts it (markers left
+    out of it stay removed)."""
+    e = m.elements.get(key)
+    if e is None or e.kind != "group":
+        raise ValueError(f"{piece_name(key)} is not a group in the reference")
+    for j, i in enumerate(e.group["ids"]):
+        if i not in e.group.get("out", []):
+            m.add_marker(i, e.size, e.points(np.arange(4 * j, 4 * j + 4)))
+    del m.elements[key]
+    return [f"{piece_name(key)}: back to single markers"]
+
+
+def group_obs(obs: Observation, groups: dict[str, Element]) -> Observation:
+    """Markers of a group (its members in use) as one observation of the group."""
+    if not groups:
+        return obs
+    obs = dict(obs)
+    for gk, e in groups.items():
+        out = set(e.group.get("out", []))
+        idx, px = [], []
+        for j, i in enumerate(e.group["ids"]):
+            mo = obs.get(f"m{i}")
+            if mo is None or i in out:
+                continue
+            del obs[f"m{i}"]
+            idx.append(4 * j + np.asarray(mo[0], int))
+            px.append(np.asarray(mo[1], float).reshape(-1, 2))
+        if idx:
+            obs[gk] = (np.concatenate(idx), np.vstack(px))
+    return obs
+
+
+def split_obs(obs: Observation, groups: dict[str, Element]) -> Observation:
+    """Group observations back into their markers' (the inverse of group_obs)."""
+    out = {}
+    for k, (idx, px) in obs.items():
+        e = groups.get(k)
+        if e is None:
+            out[k] = (idx, px)
+            continue
+        idx = np.asarray(idx, int)
+        for j in sorted(set(idx // 4)):
+            sel = idx // 4 == j
+            out[f"m{e.group['ids'][j]}"] = (idx[sel] % 4, np.asarray(px)[sel])
+    return out
 
 
 def removed_pieces(m: MarkerMap) -> dict[str, np.ndarray]:
@@ -98,15 +296,41 @@ def removed_pieces(m: MarkerMap) -> dict[str, np.ndarray]:
 
 def remove_piece(path: Path, key: str) -> None:
     """Take a piece out of a saved map (kept as removed: it can be put back)."""
-    m = MarkerMap.load(path)
-    take_out(m, key)
-    m.save(path)
+    edit_map_file(path, "remove", key)
 
 
 def restore_piece(path: Path, key: str) -> None:
+    edit_map_file(path, "restore", key)
+
+
+EDITS = ("remove", "restore", "group", "ungroup")
+
+
+def edit_reference(target, op: str, arg, current: Observation | None = None) -> list[str]:
+    """Change a reference's pieces: ``op`` remove / restore (a key), group (keys), ungroup
+    (a key). ``target``: a running RefMapSession (its views follow; ``current``, the
+    frame now, helps place a new group) or a MarkerMap."""
+    live = isinstance(target, RefMapSession)
+    m = target.map if live else target
+    if op == "remove":
+        (target.remove if live else lambda k: take_out(m, k))(arg)
+        return [f"removed {piece_name(arg)} from the reference (grey; 'add back' puts it back, "
+                "or place it somewhere else to use it there)"]
+    if op == "restore":
+        (target.put_back if live else lambda k: put_back(m, k))(arg)
+        return [f"put {piece_name(arg)} back in the reference, where it was measured"]
+    if op == "group":
+        return (target.group(list(arg), current) if live else make_group(m, list(arg)))[1]
+    if op == "ungroup":
+        return target.ungroup(arg) if live else ungroup(m, arg)
+    raise ValueError(f"no such change: {op}")
+
+
+def edit_map_file(path: Path, op: str, arg) -> list[str]:
     m = MarkerMap.load(path)
-    put_back(m, key)
+    lines = edit_reference(m, op, arg)
     m.save(path)
+    return lines
 
 
 def map_path(name: str) -> Path:
@@ -161,14 +385,16 @@ def catalog(sizes: dict[int, float] | None = None) -> MarkerMap:
 
 
 def piece_name(key: str) -> str:
-    return f"{key[2:]} board" if key.startswith("b:") else key[1:]
+    if key.startswith("b:"):
+        return f"{key[2:]} board"
+    return f"group {key[2:]}" if key.startswith("g:") else key[1:]
 
 
 def enough(mmap: MarkerMap, obs: Observation) -> bool:
     """Enough of the map in view for a pose: a board's 6+ corners, or 8+ corners from
     two or more pieces (one small marker alone can flip)."""
     seen = [(mmap.elements[k], len(idx)) for k, (idx, _) in obs.items() if k in mmap.elements]
-    if any(e.kind == "board" and n >= MIN_BOARD_CORNERS for e, n in seen):
+    if any(e.kind in ("board", "group") and n >= MIN_BOARD_CORNERS for e, n in seen):
         return True
     return len(seen) >= 2 and sum(n for _, n in seen) >= MIN_POINTS
 
@@ -216,10 +442,13 @@ class RefObserver:
     """Finds a map's (or the catalogue's) pieces in a frame: its boards' corners and its
     loose markers, as an observation, plus the raw detections for drawing."""
 
-    def __init__(self, mmap: MarkerMap):
+    def __init__(self, mmap: MarkerMap, *more: MarkerMap):
+        """Groups are looked up in the maps every frame (they change while running);
+        markers grouped are observed as their group."""
+        self.maps = (mmap, *more)
         self.boards = {e.board["name"]: BoardDetector(BoardSpec(**e.board))
-                       for e in mmap.elements.values() if e.kind == "board"}
-        self.ids = {int(k[1:]) for k, e in mmap.elements.items() if e.kind == "marker"}
+                       for m in self.maps for e in m.elements.values() if e.kind == "board"}
+        self.ids = {int(k[1:]) for m in self.maps for k, e in m.elements.items() if e.kind == "marker"}
         self.markers = MarkerDetector()
 
     def observe(self, gray, markers: dict | None = None) -> tuple[Observation, dict]:
@@ -233,10 +462,18 @@ class RefObserver:
                 obs[f"b:{name}"] = (np.asarray(d.ids, int), np.asarray(d.corners, float).reshape(-1, 2))
                 dets[f"b:{name}"] = d
         found = self.markers.detect(gray) if markers is None else markers
-        mk = {i: c for i, c in found.items() if i in self.ids}
+        groups = groups_of(*self.maps)
+        ids = self.ids | {i for e in groups.values() for i in e.group["ids"]}
+        mk = {i: c for i, c in found.items() if i in ids}
         if mk:
-            obs.update(observe_markers(mk))
+            obs.update(group_obs(observe_markers(mk), groups))
             dets.update({f"m{i}": {i: c} for i, c in mk.items()})
+            for gk, e in groups.items():  # drawn as one piece
+                if gk in obs:
+                    members = {f"m{i}" for i in e.group["ids"] if i not in e.group.get("out", [])}
+                    dets[gk] = {}
+                    for k in [k for k in dets if k in members]:
+                        dets[gk].update(dets.pop(k))
         return obs, dets
 
 
@@ -260,7 +497,8 @@ def piece_poses(e: Element, idx: np.ndarray, px: np.ndarray, calib) -> list[Pose
         return [p for p in poses if p.rms_px <= max(3 * best, best + 0.5)]
     if len(obj) < MIN_BOARD_CORNERS:
         return []
-    ok, rvec, tvec = cv2.solvePnP(obj, img, K, dist, flags=cv2.SOLVEPNP_IPPE)
+    planar = np.linalg.svd(obj - obj.mean(0), compute_uv=False)[-1] < 1e-3 * max(1.0, float(np.ptp(obj)))
+    ok, rvec, tvec = cv2.solvePnP(obj, img, K, dist, flags=cv2.SOLVEPNP_IPPE if planar else cv2.SOLVEPNP_SQPNP)
     if not ok:
         return []
     rvec, tvec = cv2.solvePnPRefineLM(obj, img, K, dist, rvec, tvec)
@@ -304,6 +542,7 @@ class RefMapSession:
         # Removed pieces: corners where they were. Ignored while still there; joined again
         # if moved, or put back with put_back.
         self.removed: dict[str, np.ndarray] = removed_pieces(self.map)
+        self._sync_groups()
         self.kept_R: list[np.ndarray] = []
         self.seen: dict[str, int] = {}  # piece -> kept views showing it
         self._prev: Observation | None = None
@@ -389,15 +628,14 @@ class RefMapSession:
             for k, p in new.items():
                 self.map.extras.get("removed", {}).pop(k, None)  # moved and joined again
                 e = self.catalog.elements[k]
-                self.map.elements[k] = Element(k, e.local.copy(), p.R, p.t, e.kind, e.size,
-                                               None if e.board is None else dict(e.board))
+                self.map.elements[k] = e.placed(p.R, p.t)
                 added.append(k)
 
     def _agreed(self, key: str, cands: list[tuple[int, Pose]]) -> Pose | None:
         """The place most views agree on (corners within tolerance), averaged; None
         until min_agree views do."""
         e = self.catalog.elements[key]
-        tol = self.agree_mm if e.kind == "board" else max(self.agree_mm, 0.2 * e.size)
+        tol = self.agree_mm if e.kind != "marker" else max(self.agree_mm, 0.2 * e.size)
         pts = [e.local @ p.R.T + p.t for _, p in cands]
         rms = lambda a, b: float(np.sqrt(np.mean(np.sum((a - b) ** 2, axis=1))))  # noqa: E731
 
@@ -425,19 +663,86 @@ class RefMapSession:
         return chosen
 
     def remove(self, key: str) -> None:
-        """Take a piece out of the map; its views are forgotten, and it rejoins only once
-        it is seen somewhere else (moved to be used again)."""
-        corners = self.map.elements[key].points() if key in self.map.elements else None
+        """Take a piece out of the map (a group's marker: out of its group); its views are
+        forgotten, and it rejoins only once it is seen somewhere else (moved to be used
+        again)."""
+        before = self._groups()
         take_out(self.map, key)
-        self.removed[key] = corners
+        self._changed(before)
         for obs in self.views:
             obs.pop(key, None)
-        self.seen.pop(key, None)
+        self._recount()
 
     def put_back(self, key: str) -> None:
         """A removed piece back where it was measured."""
+        before = self._groups()
         put_back(self.map, key)
-        self.removed.pop(key, None)
+        self._changed(before)
+
+    def group(self, keys: list[str], current: Observation | None = None) -> tuple[str, list[str]]:
+        """Group markers of the map into one rigid piece (``make_group``), then measure
+        where the group is from the views kept (and ``current``, the frame now): one fit
+        of all its corners, much better than the members' places learned one by one."""
+        before = self._groups()
+        prev = self._prev
+        key, lines = make_group(self.map, keys, self.sizes)
+        self._changed(before)
+        frames = list(self.views)
+        for o in (current, prev):
+            if o:
+                frames.append(group_obs(split_obs(o, before), self._groups()))
+        n = self.place_from(key, frames)
+        if n:
+            lines.append(f"  then measured from the camera's view ({n} frame{'s' if n > 1 else ''})")
+        return key, lines
+
+    def place_from(self, key: str, frames: list[Observation]) -> int:
+        """Place a piece of the map from frames where the rest of the map places the
+        camera (the piece itself left out of that). Returns the frames used."""
+        e = self.map.elements[key]
+        rest = MarkerMap(self.map.name, {k: v for k, v in self.map.elements.items() if k != key})
+        cands = []
+        for obs in frames:
+            if key not in obs or len(obs[key][0]) < MIN_BOARD_CORNERS:
+                continue
+            cam = locate_map(rest, obs, self.calib)
+            if cam is None or not cam.rms_px <= self.max_link_px:
+                continue
+            cands += [relative_pose(cam, p) for p in piece_poses(e, *obs[key], self.calib)]
+        if cands:
+            p = mean_pose(cands)
+            self.map.elements[key] = e.placed(p.R, p.t)
+        return len(cands)
+
+    def ungroup(self, key: str) -> list[str]:
+        before = self._groups()
+        lines = ungroup(self.map, key)
+        self.catalog.elements.pop(key, None)
+        self._changed(before)
+        return lines
+
+    def _groups(self) -> dict[str, Element]:
+        """The groups looked for: the map's (in use or removed) and others known."""
+        return groups_of(self.catalog, self.map)
+
+    def _sync_groups(self) -> None:
+        for k, e in groups_of(self.map).items():
+            self.catalog.elements[k] = e
+
+    def _changed(self, before: dict[str, Element]) -> None:
+        """After grouping / removing: the kept views in terms of the pieces now."""
+        self.removed = removed_pieces(self.map)
+        self._sync_groups()
+        after = self._groups()
+        self.views = [group_obs(split_obs(v, before), after) for v in self.views]
+        self._prev = None
+        self._recount()
+
+    def _recount(self) -> None:
+        self.seen = {}
+        for v in self.views:
+            for k in v:
+                self.seen[k] = self.seen.get(k, 0) + 1
 
     def _at_removed_place(self, key: str, seen: tuple, pose: Pose, max_px: float = 4.0) -> bool:
         """Do a removed piece's corners in view sit where it was (the map's pose now)? On
@@ -457,7 +762,7 @@ class RefMapSession:
         if old is None:
             return False
         e = self.catalog.elements[key]
-        tol = self.agree_mm if e.kind == "board" else max(self.agree_mm, 0.2 * e.size)
+        tol = self.agree_mm if e.kind != "marker" else max(self.agree_mm, 0.2 * e.size)
         return float(np.sqrt(np.mean(np.sum((e.local @ p.R.T + p.t - old) ** 2, axis=1)))) <= 2 * tol
 
     def coverage(self) -> tuple[list[str], list[str]]:
@@ -491,6 +796,10 @@ def draw_view(image: np.ndarray, session: RefMapSession, obs: Observation, state
         if k.startswith("m"):
             cv2.polylines(image, [pts], True, color, thick, cv2.LINE_AA)
             at = tuple(int(v) for v in pts[0])
+        elif k.startswith("g:"):  # each member's square
+            for j in sorted(set(np.asarray(idx) // 4)):
+                cv2.polylines(image, [pts[np.asarray(idx) // 4 == j]], True, color, thick, cv2.LINE_AA)
+            at = tuple(int(v) for v in pts.mean(0))
         else:
             for q in pts:
                 cv2.circle(image, tuple(int(v) for v in q), max(2, thick + 1), color, -1, cv2.LINE_AA)
@@ -527,7 +836,7 @@ def build_map(session: RefMapSession, out: Path, cam_name: str) -> list[str]:
              f"({rep.frames_dropped} unusable), {rep.iterations} iterations",
              f"  reprojection RMS {rep.rms_before:.2f} px as linked -> {rep.rms_after:.2f} px measured",
              "  piece              views   centre x / y / z (mm, reference board frame)   moved   fit"]
-    for k in sorted(mmap.elements, key=lambda k: (not k.startswith("b:"), k[2:] if k.startswith("b:") else int(k[1:]))):
+    for k in sorted(mmap.elements, key=piece_order):
         c = mmap.elements[k].points().mean(0)
         fit = rep.element_rms.get(k, float("nan"))
         lines.append(f"  {piece_name(k):<18} {rep.observations.get(k, 0):5d}   "

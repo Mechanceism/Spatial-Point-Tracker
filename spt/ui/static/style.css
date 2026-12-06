@@ -137,3 +137,8 @@ svg.eye { width: 16px; height: 16px; display: block; }
 #pieces .row-x:hover { color: var(--bad); }
 #pieces tr.removed td { color: var(--muted); text-decoration: line-through; }
 #pieces tr.removed td:last-child { text-decoration: none; }
+#pieces .members { display: flex; flex-wrap: wrap; gap: 2px 6px; }
+#pieces .member { white-space: nowrap; }
+#pieces .member.out { color: var(--muted); text-decoration: line-through; }
+#pieces .member .row-x { font-size: 0.85em; padding: 0 2px; }
+#pieces tr.group-members td { padding-bottom: 4px; }
